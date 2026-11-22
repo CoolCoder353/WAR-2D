@@ -270,6 +270,7 @@ namespace WAR2D.Client.Replay
             if (cursor == null) return;
             UpdateCamera();
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f) * Speed; // a hitch slows playback rather than skipping it
+            Effects.Rate = Playing ? Speed : 0f; // tracers, shells and blasts age with the replay, not the wall clock
             if (Playing)
             {
                 cursor.AdvanceTo(cursor.Seconds + dt, Apply);
@@ -452,6 +453,10 @@ namespace WAR2D.Client.Replay
             Destroy(gameObject);
         }
 
-        private void OnDestroy() { if (Instance == this) Instance = null; }
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+            Effects.Rate = 1f;
+        }
     }
 }

@@ -136,12 +136,19 @@ public class MapView : MonoBehaviour
     /// <summary>The largest <see cref="Clearance"/> (a changed tile rewrites its neighbours this far out).</summary>
     public const int MaxClearance = 2;
 
-    /// <summary>A wall tile's owner colour and health as the local client knows them.</summary>
+    /// <summary>
+    /// A wall tile's owner colour and health as the local client knows them. The colour comes from the drawing view's
+    /// <see cref="WAR2D.Client.ClientWorld.ColourIndexOf"/> when there is one: a replay has no lobby players, so only its view
+    /// knows each owner's colour (its walls drew grey without it).
+    /// </summary>
     private static (int colour, int health) LocalWall(int index)
     {
         var terrain = WAR2D.Net.Replication.ClientTerrain.Current;
         int owner = terrain.WallOwner(index);
-        return (owner == 0 ? -1 : PlayerPalette.ColourIndexOf(owner), owner == 0 ? 100 : terrain.WallHealth(index));
+        if (owner == 0) return (-1, 100);
+        var view = WAR2D.Client.ClientWorld.Instance;
+        int colour = view != null && view.ColourIndexOf != null ? view.ColourIndexOf(owner) : PlayerPalette.ColourIndexOf(owner);
+        return (colour, terrain.WallHealth(index));
     }
 
     private void Bake(MapGrid grid)

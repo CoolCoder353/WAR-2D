@@ -352,7 +352,7 @@ public static class Effects
         if (cause == 2) SootPuff(at);
         if (large && delayed.Count < MaxDelayed)
         {
-            delayed.Add(new Delayed { At = Time.time + 0.25f, Position = at + new Vector2(0.3f, 0.2f), Large = true });
+            delayed.Add(new Delayed { At = Clock + 0.25f, Position = at + new Vector2(0.3f, 0.2f), Large = true });
             EnsureRunner();
         }
     }
@@ -380,7 +380,7 @@ public static class Effects
         var at = new Vector3(centre.x, centre.y, 0f);
         r.transform.position = at;
         r.gameObject.SetActive(true);
-        sinking.Add((r, Time.time, at));
+        sinking.Add((r, Clock, at));
     }
 
     private static void Sink(float now)
@@ -420,7 +420,7 @@ public static class Effects
     /// <summary>True (and forgets it) when a burst was drawn here a moment ago; otherwise remembers this one and returns false.</summary>
     private static bool TookBurst(Vector2 at)
     {
-        float now = Time.time;
+        float now = Clock;
         for (int i = recentBursts.Count - 1; i >= 0; i--)
         {
             if (now - recentBursts[i].time > SameDeathSeconds) { recentBursts.RemoveAt(i); continue; }
@@ -611,7 +611,7 @@ public static class Effects
             flameOf[attacker] = stream;
         }
         stream.Target = target;
-        stream.Until = Time.time + seconds;
+        stream.Until = Clock + seconds;
         stream.Partner.Until = stream.Until;
         stream.Partner.Go.transform.localScale = Vector3.one * (splash / EffectGen.FlameSpreadArtTiles);
         PlaceFlame(stream, nozzle, end);
@@ -797,7 +797,7 @@ public static class Effects
             if (finale != null) finale.Go.transform.SetPositionAndRotation(new Vector3(centre.x, centre.y, 0f), Quaternion.identity);
         }
         int follow = tiles * tiles / 2;
-        float now = Time.time, half = tiles * 0.4f;
+        float now = Clock, half = tiles * 0.4f;
         for (int k = 0; k < follow && delayed.Count < MaxDelayed; k++)
         {
             // Spread over the footprint without randomness: a golden-angle spiral from the centre outward.
@@ -929,7 +929,7 @@ public static class Effects
             pool.Next = (pool.Next + 1) % pool.Size;
         }
         s.Active = true;
-        s.Start = Time.time;
+        s.Start = Clock;
         s.Go.transform.localScale = Vector3.one;
         s.ImpactOnLanding = false;
         s.SparkOnLanding = false;
@@ -956,6 +956,15 @@ public static class Effects
     /// </summary>
     public const float StepSeconds = 1f / 144f;
 
+    /// <summary>
+    /// The effects' own clock: seconds advanced by <see cref="Rate"/> times the frame's time. Every effect ages on it, so a replay at
+    /// 4x (or paused) plays its tracers, shells and blasts at 4x (or holds them).
+    /// </summary>
+    public static float Clock { get; private set; }
+
+    /// <summary>How fast <see cref="Clock"/> runs: 1 in a match, the replay's speed while one plays (0 while it is paused).</summary>
+    public static float Rate = 1f;
+
     /// <summary>Advances every playing effect; hides the finished ones.</summary>
     private sealed class Runner : MonoBehaviour
     {
@@ -963,10 +972,11 @@ public static class Effects
 
         private void Update()
         {
+            Clock += Time.deltaTime * Mathf.Max(0f, Rate);
             if (atlas == null) return;
-            float now = Time.time;
+            float now = Clock;
             if (now - lastStep < StepSeconds && now >= lastStep) return;
-            step = float.IsNegativeInfinity(lastStep) ? Time.deltaTime : now - lastStep;
+            step = float.IsNegativeInfinity(lastStep) ? Time.deltaTime * Rate : now - lastStep;
             lastStep = now;
             Animate(Explosions, now, false);
             Animate(Flashes, now, false);

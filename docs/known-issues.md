@@ -2,6 +2,13 @@
 
 Bugs, mismatches and hygiene problems. The first three roadmaps (v0.2 to v0.9, v0.10 to v0.14 with v0.15 and v0.15.1, and v0.16 to v0.18) are complete; open items are backlog, and the sections after "Open" are the log of what past reviews and playtests found and fixed. Code-review findings that were triaged but not fixed are in [bug-review.md](bug-review.md). See the archived roadmaps ([v0.2 to v0.9](archive/roadmap-v0.2-v0.9.md), [v0.10 to v0.14](archive/roadmap-v0.10-v0.14.md), [v0.16 to v0.18](archive/roadmap-v0.16-v0.18.md)) for what each version delivered; the current plan is [roadmap.md](roadmap.md).
 
+## Replay viewer fixes (2026-11-22)
+
+| Item | State |
+| --- | --- |
+| Artillery shells and bullets ignored the replay's speed | **Fixed.** Every effect aged on `Time.time` while the replay ran its own clock at 0.5x to 8x, so at 8x a shell took 8 times too long in the air (and kept flying while paused). Effects now age on `Effects.Clock`, which runs at `Effects.Rate`: 1 in a match, the replay's speed while one plays, 0 while paused. Sound rate limits stay on real time. Not yet seen in a running replay. |
+| Walls drew grey (no owner colour) in replays | **Fixed.** `MapView` took a wall's colour from `PlayerPalette.ColourIndexOf`, which knows only lobby players, and a replay has none. It now asks the drawing view (`ClientWorld.ColourIndexOf`, which a replay fills from the recording's header; in a match it is the same lookup as before). Not yet seen in a running replay. |
+
 ## Asset generation, phases 0 and 1 (2026-11-15, on `asset-gen/phase-0-1`)
 
 - **Fixed: built sounds ignored their `wave`.** `AudioBuild.BuildSfx` read each spec with `JsonUtility.FromJson`, which reads an enum only from a number, so `"wave": "Noise"` stayed the default, `Square` (*checked* in the editor: it returns `Square` for the name and `Noise` for `3`). All 35 specs that asked for Noise (27), Saw (4) or Sine (4) shipped as square waves, including every explosion, and the v0.20 sounds were approved that way. `SfxrTests` set `wave` in code, so they never read it from JSON. Now the specs are read with `SpecJson` (enums by name only, unknown fields and out-of-range numbers refused) and the five song specs name their `mood`; the music is byte-identical. `SpecJsonTests` cover the reader, that a spec's wave is the wave rendered, and that every built WAV is exactly what its spec renders to.
