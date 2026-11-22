@@ -1,0 +1,199 @@
+using System.Collections.Generic;
+using Config;
+using Unity.Mathematics;
+using WAR2D.AiView;
+
+namespace WAR2D.Ai
+{
+    /// <summary>
+    /// Its bases' layouts (v0.21 part 2 §7.1): one for its HQ's base, one per expansion it claims once the expansion's
+    /// centre is explored, and one per forward base. At most one layout is drawn per think; a layout is redrawn when a tile
+    /// in it changes, when its top lane turns (over 30°), or every <c>LayoutSeconds</c>. Their corridors reach the placement
+    /// search (no building but a Miner is placed on one), and <see cref="TryPlot"/> gives a request its plot.
+    /// </summary>
+    public sealed class Layouts
+    {
+        private readonly List<BaseLayout> layouts = new List<BaseLayout>(4);
+        private readonly List<int> wanted = new List<int>(8);
+        private readonly List<float2> lanes = new List<float2>(4);
+        private readonly HashSet<int> dirty = new HashSet<int>();
+        private bool corridorsChanged;
+
+        /// <summary>Fewest seconds between two redraws of a layout for changed tiles (perf: 7 Hard AIs mining redrew every think).</summary>
+        public const double MinRedrawSeconds = 30;
+
+        /// <summary>Seconds between its checks for a layout to draw.</summary>
+        public const double UpdateSeconds = 1.0;
+        private double nextUpdate;
+
+        /// <summary>Every layout it holds now.</summary>
+        public IReadOnlyList<BaseLayout> All => layouts;
+
+        /// <summary>Layouts drawn so far (dev reads).</summary>
+        public int Drawn { get; private set; }
+
+        /// <summary>The home base's layout, or null before it is drawn.</summary>
+        public BaseLayout Home
+        {
+            get { foreach (BaseLayout l in layouts) if (l.Home) return l; return null; }
+        }
+
+        /// <summary>The layout of a region, or null.</summary>
+        public BaseLayout Of(int region)
+        {
+            foreach (BaseLayout l in layouts) if (!l.Home && l.Region == region) return l;
+            return null;
+        }
+
+        /// <summary>The layout whose square holds a tile (home first), or null.</summary>
+        public BaseLayout At(int2 tile)
+        {
+            BaseLayout best = null;
+            foreach (BaseLayout l in layouts)
+                if (math.cmax(math.abs(tile - l.Centre)) <= l.Radius + 4 && (best == null || l.Home)) best = l;
+            return best;
+        }
+
+        /// <summary>Keeps the layouts current (call once a think, after the defence spots are found, before placements).</summary>
+        public void Update(AiContext ai)
+        {
+            TeamView view = ai.View;
+            AiState state = ai.State;
+            if (!state.HasHq || view.State != GameState.Playing) return;
+            AiLayoutConfig cfg = ai.Config.Layout;
+            // Changed tiles are noted every think; drawing is checked once a second (perf: Hard thinks four times a second).
+            foreach (int index in view.TerrainChanged)
+            {
+                int2 c = new int2(index % view.Width, index / view.Width);
+                for (int k = 0; k < layouts.Count; k++)
+                    if (math.cmax(math.abs(c - layouts[k].Centre)) <= layouts[k].Radius) dirty.Add(k);
+            }
+            HomeLanes(ai, state);
+            if (ai.Now < nextUpdate && Home != null) return;
+            nextUpdate = ai.Now + UpdateSeconds;
+
+
+            // Which bases it lays out: home, then claimed (explored), held and forward regions.
+            wanted.Clear();
+            foreach (int r in state.Claimed) if (!wanted.Contains(r) && r >= 0 && r < view.Regions.Length && state.Placement.Explored(view.Regions[r].Centre)) wanted.Add(r);
+            foreach (int r in state.HeldExpansions) if (!wanted.Contains(r)) wanted.Add(r);
+            foreach (int r in state.ForwardRegions) if (!wanted.Contains(r)) wanted.Add(r);
+            int homeRegion = state.RegionAt(state.Home);
+            wanted.Remove(homeRegion);
+
+            // Drop layouts of bases it no longer wants.
+            for (int k = layouts.Count - 1; k >= 0; k--)
+                if (!layouts[k].Home && !wanted.Contains(layouts[k].Region)) { layouts.RemoveAt(k); corridorsChanged = true; dirty.Clear(); }
+
+            // One draw per think: home first, then the first missing base, then the stalest one due.
+            BaseLayout home = Home;
+            if (home == null || Due(ai, home, layouts.IndexOf(home)))
+            {
+                Replace(home, BaseLayout.Draw(ai, homeRegion, (int2)math.floor(state.Home), (int)ai.Config.Play.BaseRadius, true, lanes));
+            }
+            else
+            {
+                bool drew = false;
+                foreach (int r in wanted)
+                {
+                    if (Of(r) != null) continue;
+                    Replace(null, DrawRegion(ai, r));
+                    drew = true;
+                    break;
+                }
+                if (!drew)
+                    for (int k = 0; k < layouts.Count; k++)
+                    {
+                        if (layouts[k].Home || !Due(ai, layouts[k], k)) continue;
+                        Replace(layouts[k], DrawRegion(ai, layouts[k].Region));
+                        break;
+                    }
+            }
+            if (corridorsChanged) { state.Placement.SetCorridors(layouts); corridorsChanged = false; }
+        }
+
+        private bool Due(AiContext ai, BaseLayout l, int index)
+        {
+            // A changed tile redraws it, but not more often than every MinRedrawSeconds (mining changes gem tiles all the time).
+            if (dirty.Contains(index) && ai.Now - l.DrawnAt >= MinRedrawSeconds) return true;
+            if (ai.Now - l.DrawnAt >= ai.Config.Layout.LayoutSeconds) return true;
+            if (l.Home && lanes.Count > 0 && l.LaneDirs.Count > 0 && math.dot(lanes[0], l.LaneDirs[0]) < 0.87f) return true;
+            return false;
+        }
+
+        private void Replace(BaseLayout old, BaseLayout fresh)
+        {
+            int k = old != null ? layouts.IndexOf(old) : -1;
+            if (k >= 0) { layouts[k] = fresh; dirty.Remove(k); }
+            else layouts.Add(fresh);
+            Drawn++;
+            corridorsChanged = true;
+        }
+
+        /// <summary>Per defended spot (the Builder manager's), the home lane it is, or -1 for a spot of another base.</summary>
+        public readonly List<int> HomeLaneOfSpot = new List<int>(8);
+
+        /// <summary>Home lanes: its home defended spots' directions (top threat first), or towards the enemy it knows.</summary>
+        private void HomeLanes(AiContext ai, AiState state)
+        {
+            lanes.Clear();
+            HomeLaneOfSpot.Clear();
+            float near = ai.Config.Play.BaseRadius * 2.5f;
+            for (int s = 0; s < state.DefenceDirs.Count && s < state.DefenceSpots.Count; s++)
+            {
+                bool home = lanes.Count < 3 && math.distance(state.DefenceSpots[s], state.Home) <= near;
+                HomeLaneOfSpot.Add(home ? lanes.Count : -1);
+                if (home) lanes.Add(state.DefenceDirs[s]);
+            }
+            if (lanes.Count == 0) lanes.Add(math.normalizesafe(BuilderManager.ThreatPoint(ai, ai.View, state) - state.Home, new float2(1f, 0f)));
+        }
+
+        private BaseLayout DrawRegion(AiContext ai, int r)
+        {
+            AiRegion region = ai.View.Regions[r];
+            float2 at = (float2)region.Centre + 0.5f;
+            var regionLanes = new List<float2>(2)
+            {
+                math.normalizesafe(BuilderManager.EnemyDirectionPoint(ai, ai.View, ai.State) - at, new float2(1f, 0f)),
+                math.normalizesafe(ai.State.Home - at, new float2(-1f, 0f)),
+            };
+            return BaseLayout.Draw(ai, r, region.Centre, (int)math.ceil(region.Radius + 4f), false, regionLanes);
+        }
+
+        /// <summary>
+        /// A plot for a building near <paramref name="near"/> (in the layout holding it): the first of its kind (and lane, for a
+        /// Defence plot; -1 any) whose ground is still free and passes the placement check. A plot that fails the check
+        /// <c>PlotFailLimit</c> times is dropped. False when there is none (the request falls back to its search).
+        /// </summary>
+        public bool TryPlot(AiContext ai, BuildingType type, int2 near, int lane, out int2 anchor)
+        {
+            anchor = default;
+            if (!BaseLayout.KindOf(type, out PlotKind kind)) return false;
+            BaseLayout l = At(near);
+            if (l == null) return false;
+            Placement placement = ai.State.Placement;
+            int2 size = ai.State.SizeOf(type);
+            foreach (Plot p in l.Plots)
+            {
+                if (p.Dropped || p.Kind != kind || !p.Size.Equals(math.max(p.Size, size)) || (kind == PlotKind.Defence && lane >= 0 && p.Lane != lane)) continue;
+                if (placement.IsUsed(p.Anchor) || ai.State.IsBlocked(p.Anchor)) continue;
+                if (placement.Check(type, p.Anchor, 0f) != PlacementResult.Ok)
+                {
+                    if (++p.Fails >= ai.Config.Layout.PlotFailLimit) p.Dropped = true;
+                    continue;
+                }
+                anchor = p.Anchor;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Plots of a kind in a layout not yet built on (dev reads and tests).</summary>
+        public static int Free(AiState state, BaseLayout l, PlotKind kind)
+        {
+            int n = 0;
+            foreach (Plot p in l.Plots) if (!p.Dropped && p.Kind == kind && !state.Placement.IsUsed(p.Anchor)) n++;
+            return n;
+        }
+    }
+}

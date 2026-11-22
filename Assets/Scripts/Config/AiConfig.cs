@@ -20,6 +20,12 @@ public enum AiStyle : byte
     Balanced,
 }
 
+/// <summary>v0.21 part 2 §5: what an AI is about now; it weighs what it builds next (the planner's strategy).</summary>
+public enum AiStrategy : byte { Open, Grow, Tech, Push, Hold, Recover }
+
+/// <summary>v0.21 part 2 §6.1: what kind of thing a want is, for the strategy's and style's weights.</summary>
+public enum WantCategory : byte { Economy, Production, Army, Defence, Intel, Expansion }
+
 /// <summary>
 /// Who may join the host's lobby (v0.14): a public or friends-only Steam lobby, or a private match nobody can join.
 /// Friends is 0 so a default <see cref="MatchSettings"/> (dev starts, older replay headers) keeps today's behaviour.
@@ -78,6 +84,12 @@ namespace Config
         public AiReachConfig Reach = new AiReachConfig();
         /// <summary>The rest of v0.21 Warpath's numbers: threat axes, posts, raids, spending, forward bases, walls.</summary>
         public AiWarpathConfig Warpath = new AiWarpathConfig();
+        /// <summary>v0.21 part 2: the planner, the decision log and the blueprint rules.</summary>
+        public AiPlannerConfig Planner = new AiPlannerConfig();
+        /// <summary>v0.21 part 2: base layouts.</summary>
+        public AiLayoutConfig Layout = new AiLayoutConfig();
+        /// <summary>v0.21 part 2: defence, expansion packages, alarms.</summary>
+        public AiDefenceConfig Defence = new AiDefenceConfig();
         /// <summary>How every AI plays, whatever its difficulty and style (plan Task 7's managers).</summary>
         public AiPlayConfig Play = new AiPlayConfig();
         /// <summary>
@@ -339,24 +351,13 @@ namespace Config
         public float GatherAngle;
     }
 
-    /// <summary>One step of a style's opening: a building to place or a unit to queue.</summary>
-    public struct AiBuildStep
-    {
-        /// <summary>The building to place, or None for a unit step.</summary>
-        public BuildingType Building;
-        /// <summary>The unit to queue, or None for a building step.</summary>
-        public UnitType Unit;
-
-        public override string ToString() => Building != BuildingType.None ? Building.ToString() : Unit.ToString();
-    }
-
     /// <summary>How one style plays (spec §5.6): the same managers with different weights.</summary>
     public class AiStyleConfig
     {
-        /// <summary>The openings it may play (AI overhaul §6.2), at least one.</summary>
-        public AiBuildStep[][] BuildOrders = System.Array.Empty<AiBuildStep[]>();
-        /// <summary>The opening it plays, in order (the first of <see cref="BuildOrders"/> until a brain varies the style).</summary>
-        public AiBuildStep[] BuildOrder = System.Array.Empty<AiBuildStep>();
+        /// <summary>v0.21 part 2 §5: the producer it builds first (the build orders' role).</summary>
+        public BuildingType FirstProducer;
+        /// <summary>v0.21 part 2 §5: its leaning per <see cref="WantCategory"/> (1 neutral), multiplying the strategy's weights.</summary>
+        public float[] Lean = { 1f, 1f, 1f, 1f, 1f, 1f };
         /// <summary>Army composition weights by unit type (before counters).</summary>
         public Dictionary<UnitType, float> ArmyMix = new Dictionary<UnitType, float>();
         /// <summary>Producers it keeps by type (the HQ aside).</summary>
@@ -415,8 +416,7 @@ namespace Config
         public AiStyleConfig Clone()
         {
             var copy = (AiStyleConfig)MemberwiseClone();
-            copy.BuildOrders = (AiBuildStep[][])BuildOrders.Clone();
-            copy.BuildOrder = (AiBuildStep[])BuildOrder.Clone();
+            copy.Lean = (float[])Lean.Clone();
             copy.ArmyMix = new Dictionary<UnitType, float>(ArmyMix);
             copy.Producers = new Dictionary<BuildingType, int>(Producers);
             return copy;
@@ -443,8 +443,6 @@ namespace Config
         public float OptionTeammateWeight;
         /// <summary>v0.17: tiles of distance from home that halve an expansion candidate's score (its gem worth).</summary>
         public float ExpansionDistanceScale;
-        /// <summary>Match seconds after which the style's build order is dropped, done or not.</summary>
-        public float OpeningSeconds;
         /// <summary>Tiles from the HQ (or an expansion's centre, by its radius) within which buildings are placed.</summary>
         public float BaseRadius;
         /// <summary>Free tiles kept around a new producer, Radar or Jammer, so paths stay open (not Miners, turrets or bombs).</summary>
@@ -541,8 +539,6 @@ namespace Config
         public float ScoutStopSeconds;
         /// <summary>A march's staging wait starts at the latest after its slowest unit's travel time times this (and never before <see cref="MarchSeconds"/>).</summary>
         public float MarchSlack;
-        /// <summary>Defence blueprints (turrets, bombs, Jammers) it keeps standing at once: more would hold its Builders off Miners.</summary>
-        public int MaxDefenceBlueprints;
         /// <summary>A losing fight at the front whose units are under this share of the attack group's strength is a strung-out vanguard: the group regroups instead of retreating.</summary>
         public float RegroupShare;
         /// <summary>A Miner search that found no spot (and nothing to explore) marks that area full for this long (Miner saturation, expansions).</summary>
@@ -635,6 +631,77 @@ namespace Config
         /// done, and at least this many seconds of income in hand (and four times <c>BankHigh</c>).
         /// </summary>
         public float OverflowSeconds;
+    }
+
+    /// <summary>v0.21 part 2: the planner, the decision log and the blueprint rules (spec 2026-11-22-v0.21-planner).</summary>
+    public class AiPlannerConfig
+    {
+        /// <summary>Decision log lines kept per AI (dev only).</summary>
+        public int LogSize;
+        /// <summary>Times in a row a blueprint's Builders may stop short of it before it is cancelled as unreachable.</summary>
+        public int UnreachableTries;
+
+        // ---- strategy (§5) ----
+        /// <summary>Seconds between strategy checks.</summary>
+        public float StrategySeconds;
+        /// <summary>Seconds a strategy is kept at least (Hold and Recover come at once).</summary>
+        public float MinStrategySeconds;
+        /// <summary>Enemy army near its bases over its own by this much: Hold.</summary>
+        public float HoldRatio;
+        /// <summary>Share of its buildings' worth lost within <see cref="RecoverSeconds"/>: Recover.</summary>
+        public float RecoverLoss;
+        public float RecoverSeconds;
+        /// <summary>Income per producer over which, with no threat and a producer type its style wants missing, it techs.</summary>
+        public float TechIncome;
+        /// <summary>Most seconds of Open (it leaves when its first producer and home Miners stand, or after this).</summary>
+        public float OpenSeconds;
+
+        // ---- the timeline (§6) ----
+        /// <summary>Items the timeline keeps.</summary>
+        public int TimelineLength;
+        /// <summary>Seconds of income it counts on when reserving money for items ahead.</summary>
+        public float ProjectSeconds;
+        /// <summary>An item is placed only when a Builder can start it within this many seconds.</summary>
+        public float StartWithinSeconds;
+        /// <summary>Items waiting this long on Builders (not money) add a Builder to what it wants.</summary>
+        public float BuilderWaitSeconds;
+        /// <summary>Most Builders it adds beyond its difficulty's for a backlog.</summary>
+        public int ExtraBuilders;
+        /// <summary>Weights per strategy and category (§6.2), by <see cref="AiStrategy"/> then <see cref="WantCategory"/>.</summary>
+        public float[,] CategoryWeights = new float[6, 6];
+
+        /// <summary>The weight of a category in a strategy.</summary>
+        public float Weight(AiStrategy strategy, WantCategory category) => CategoryWeights[(int)strategy, (int)category];
+    }
+
+    /// <summary>v0.21 part 2 §7.1: base layouts.</summary>
+    public class AiLayoutConfig
+    {
+        /// <summary>Tiles across a corridor kept clear of buildings.</summary>
+        public int CorridorWidth;
+        /// <summary>Most tiles from the nearest own building a defence plot stands.</summary>
+        public float DefenceReach;
+        /// <summary>Times a plot may fail its placement check before it is dropped.</summary>
+        public int PlotFailLimit;
+        /// <summary>Seconds after which a layout is redrawn anyway.</summary>
+        public float LayoutSeconds;
+        /// <summary>Most tiles a layout's route search visits.</summary>
+        public int LayoutTilesPerThink;
+    }
+
+    /// <summary>v0.21 part 2 §7.2, §8: defence, expansion packages, alarms and responses.</summary>
+    public class AiDefenceConfig
+    {
+        /// <summary>Tiles round an own building within which an enemy raises an alarm.</summary>
+        public float AlarmRadius;
+        /// <summary>Seconds with no enemy seen after which an alarm closes.</summary>
+        public float AlarmQuietSeconds;
+        /// <summary>The advantage a response wants over the enemy at an alarm.</summary>
+        public float ResponseAdvantage;
+        /// <summary>An enemy force over this share of its army (or any at home) is the army's to meet.</summary>
+        public float MainResponseShare;
+        /// <summary>Play seconds before Easy builds an expansion's turret.</summary>
+        public float ExpansionTurretAfter;
     }
 
     /// <summary>When the AI surrenders (spec §8).</summary>

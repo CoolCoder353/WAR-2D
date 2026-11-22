@@ -40,13 +40,59 @@ namespace WAR2D.Ai
         private readonly Dictionary<long, double> wallTriedAt = new Dictionary<long, double>();
         private static readonly System.Comparison<BuildRequest> HighestFirst = (a, b) => b.Priority.CompareTo(a.Priority);
         private double nextSpots;
-        private readonly Dictionary<int, (byte progress, double since)> blueprintProgress = new Dictionary<int, (byte, double)>();
-        private readonly List<int> stuck = new List<int>(4);
+        /// <summary>Milliseconds spent in each part of its think so far (dev reads, perf).</summary>
+        public readonly Dictionary<string, double> PartMs = new Dictionary<string, double>();
+
+        private void Part(string name, long t0)
+        {
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            PartMs.TryGetValue(name, out double v);
+            PartMs[name] = v + ms;
+        }
+
+        private readonly List<int> stuck = new List<int>(4), unreachable = new List<int>(4);
+        private readonly HashSet<int> live = new HashSet<int>();
+
+        /// <summary>What it knows of each own blueprint (v0.21 part 2 §4).</summary>
+        internal sealed class BlueprintRecord
+        {
+            public BuildingType Type;
+            public int2 Anchor;
+            public double FirstSeen, AssignedAt = double.NegativeInfinity, ArrivedAt = double.NegativeInfinity, ProgressSince;
+            public byte Progress;
+            public int ShortTries;
+            public bool Started, PastOldLimit;
+            /// <summary>One of its Builders has been seen heading for it since it was last assigned (its order was carried out).</summary>
+            public bool SeenOnTheWay;
+            public readonly HashSet<int> Builders = new HashSet<int>();
+        }
+
+        private readonly Dictionary<int, BlueprintRecord> records = new Dictionary<int, BlueprintRecord>();
+
+        /// <summary>Blueprints cancelled in the last <see cref="RecentCancelSeconds"/> (dev reads for the overlay).</summary>
+        internal readonly List<AiDebugBlueprint> RecentCancels = new List<AiDebugBlueprint>(16);
+        private const double RecentCancelSeconds = 20;
+        private System.Action<IReadOnlyList<int>, AiCancelReason> onCancelled;
+        private AiContext context;
+
+        /// <summary>Seconds from first seen to first progress, over the blueprints that started (dev reads).</summary>
+        public double WaitFirstSum { get; private set; }
+        public int WaitFirstCount { get; private set; }
+        public double WaitFirstMax { get; private set; }
+
+        /// <summary>
+        /// Blueprints that went <c>StuckBlueprintSeconds</c> without progress before any Builder reached them: what the old
+        /// stuck rule (before v0.21 part 2) cancelled (dev reads; the live check of spec §4).
+        /// </summary>
+        public int OldRuleCancels { get; private set; }
 
         public void Think(AiContext ai)
         {
             TeamView view = ai.View;
             AiState state = ai.State;
+            context = ai;
+            onCancelled ??= OnCancelled;
+            ai.Cancelled = onCancelled;
             if (view.State != GameState.Playing || !state.HasHq) return;
             state.BaseRegions.Clear();
             int homeRegion = state.RegionAt(state.Home);
@@ -54,46 +100,165 @@ namespace WAR2D.Ai
             foreach (int r in state.ForwardRegions) if (r != homeRegion && !state.BaseRegions.Contains(r)) state.BaseRegions.Add(r);
             ai.Board.Axes.Observe(ai, state.BaseRegions);
             if (ai.Now >= nextSpots) { FindDefenceSpots(ai, view, state); nextSpots = ai.Now + ai.Config.Play.ReplanSeconds; }
+            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ai.Layouts.Update(ai); Part("layouts", _t); } // v0.21 part 2 §7.1: its bases' plots and corridors
             EarlyTurrets(ai, state);
             HomeTurrets(ai, state);
-            if (state.OpeningDone) WantBuildings(ai, view, state);
+            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); WantBuildings(ai, view, state); Part("wants", _t); }
+            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ExpansionPackages.Want(ai, this, view, state); Part("packages", _t); }
             // v0.21 §4.2: destroyed wall tiles first (a few resources each), before requests claim the money.
             foreach (int2 t in plannedWalls) if (view.TileAt(t) == TileType.PlayerWall) stoodWalls.Add(t);
             if (ai.Now >= nextWallCheck) { RebuildWalls(ai, view, state); nextWallCheck = ai.Now + ai.Config.Warpath.WallCheckSeconds; }
-            ServeRequests(ai, state);
-            CancelStuck(ai, view, state);
-            AssignBuilders(ai, view, state);
+            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ai.Timeline.Plan(ai); Part("timeline", _t); } // v0.21 part 2 §6: the wants that can start soon become requests
+            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ServeRequests(ai, state); Part("serve", _t); }
+            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); CancelStuck(ai, view, state); Part("stuck", _t); }
+            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); AssignBuilders(ai, view, state); Part("assign", _t); }
         }
 
         /// <summary>
-        /// A blueprint that hasn't moved on for <c>StuckBlueprintSeconds</c> (its Builders can't reach it, or keep being
-        /// pulled away) is cancelled and its ground kept out of the search for a while, so it never holds up the rest
-        /// (a Miner blueprint standing stops the Economy's next Miner).
+        /// v0.21 part 2 §4: a blueprint is cancelled only for what its Builders found there. Stuck: one of its Builders has
+        /// stood within work reach for <c>StuckBlueprintSeconds</c> with no progress. Unreachable: its Builders' orders ended
+        /// short of it <c>UnreachableTries</c> times in a row; only then is the ground round it kept out of the search (a
+        /// cave pocket). A blueprint still waiting for a Builder is never cancelled (it used to be, after the same 60 s, so
+        /// defences, which Builders serve last, were placed and revoked unbuilt).
         /// </summary>
         private void CancelStuck(AiContext ai, TeamView view, AiState state)
         {
             stuck.Clear();
+            unreachable.Clear();
             double now = ai.Now;
             float limit = ai.Config.Play.StuckBlueprintSeconds;
+            float reach = ai.Game.Siege.WorkReach + 1.5f;
             foreach (int index in state.Blueprints)
             {
+                if (stuck.Count + unreachable.Count >= SpawnerRules.MaxSpawnersPerCommand) break;
                 AiBuilding b = view.Buildings[index];
-                if (!blueprintProgress.TryGetValue(b.Id, out var seen) || seen.progress != b.Progress) { blueprintProgress[b.Id] = ((byte)b.Progress, now); continue; }
-                if (now - seen.since < limit || stuck.Count >= SpawnerRules.MaxSpawnersPerCommand) continue;
-                stuck.Add(b.Id);
-                // Its Builders couldn't get there: the ground around it is likely as unreachable (a cave pocket), so the
-                // search keeps off the whole patch for a while, not only that anchor.
+                BlueprintRecord r = Record(b, now);
+                Progressed(r, b, now);
+                if (!r.PastOldLimit && !r.Started && r.ArrivedAt < r.FirstSeen && now - r.FirstSeen >= limit)
+                {
+                    r.PastOldLimit = true;
+                    OldRuleCancels++;
+                }
+                if (r.Builders.Count == 0) continue;
+                int2 size = state.SizeOf(b.Type);
+                bool there = false, onTheWay = false, stoppedShort = false;
+                foreach (int i in state.Builders)
+                {
+                    AiUnit u = view.OwnUnits[i];
+                    if (!r.Builders.Contains(u.Id)) continue;
+                    if (FootprintDistance(u.Position, b.Anchor, size) <= reach) there = true;
+                    else if (u.HasOrder && FootprintDistance(u.OrderGoal, b.Anchor, size) <= reach) onTheWay = true;
+                    // Only an idle Builder away from it stopped short: one with another order was given other work.
+                    else if (!u.HasOrder && u.Work == 0) stoppedShort = true;
+                }
+                if (onTheWay) r.SeenOnTheWay = true;
+                if (there)
+                {
+                    if (r.ArrivedAt < r.AssignedAt) r.ArrivedAt = now;
+                    if (now - math.max(r.ArrivedAt, r.ProgressSince) >= limit)
+                    {
+                        stuck.Add(b.Id);
+                        r.Builders.Clear();
+                    }
+                    continue;
+                }
+                // Sent, not there and no longer on its way. Same threshold as AssignBuilders' resend (and this runs first), so a
+                // stop is counted before the Builder is sent again. Builders given other work (or dead) are let go uncounted.
+                if (onTheWay || now - r.AssignedAt < ai.Config.Play.AssignSeconds) continue;
+                r.Builders.Clear();
+                // A Build order the budget dropped never moved it: not a stop (it is simply sent again).
+                if (!stoppedShort || !r.SeenOnTheWay) continue;
+                ai.Log.Add(now, AiLogKind.Order, "Builder", b.Id, b.Anchor, () => $"Builders stopped short of {b.Type} {b.Id} ({r.ShortTries + 1})");
+                if (++r.ShortTries < ai.Config.Planner.UnreachableTries) continue;
+                unreachable.Add(b.Id);
                 int patch = ai.Config.Play.StuckPatch;
                 for (int y = -patch; y <= patch; y++)
                     for (int x = -patch; x <= patch; x++) state.Block(b.Anchor + new int2(x, y), now);
-                blueprintProgress[b.Id] = ((byte)b.Progress, now); // once per limit, if the cancel is refused
             }
-            if (stuck.Count > 0) ai.Propose(AiPriority.High, AiAction.CancelBuildings(stuck), AiKeys.Of(AiKeys.Cancel, 1));
-            if (blueprintProgress.Count > 256)
+            ai.Cancel(stuck, AiCancelReason.Stuck, AiPriority.High, AiKeys.Of(AiKeys.Cancel, 1));
+            ai.Cancel(unreachable, AiCancelReason.Unreachable, AiPriority.High, AiKeys.Of(AiKeys.Cancel, 2));
+            PruneRecords(state, view);
+        }
+
+        /// <summary>Distance from a point to the nearest edge of a footprint (0 inside): a Builder works a big building from its side.</summary>
+        internal static float FootprintDistance(float2 p, int2 anchor, int2 size)
+        {
+            float2 lo = anchor, hi = anchor + size;
+            float2 d = math.max(math.max(lo - p, p - hi), 0f);
+            return math.length(d);
+        }
+
+        /// <summary>Notes a blueprint's progress; true when it moved on since the last look.</summary>
+        private bool Progressed(BlueprintRecord r, in AiBuilding b, double now)
+        {
+            if (r.Progress == b.Progress) return false;
+            if (!r.Started && b.Progress > 0)
             {
-                stale.Clear();
-                foreach (KeyValuePair<int, (byte, double)> e in blueprintProgress) if (now - e.Value.Item2 > limit * 4f) stale.Add(e.Key);
-                foreach (int id in stale) blueprintProgress.Remove(id);
+                r.Started = true;
+                double waited = now - r.FirstSeen;
+                WaitFirstSum += waited;
+                WaitFirstCount++;
+                if (waited > WaitFirstMax) WaitFirstMax = waited;
+            }
+            r.Progress = (byte)b.Progress;
+            r.ProgressSince = now;
+            r.ShortTries = 0;
+            return true;
+        }
+
+        private BlueprintRecord Record(in AiBuilding b, double now)
+        {
+            if (!records.TryGetValue(b.Id, out BlueprintRecord r))
+                records[b.Id] = r = new BlueprintRecord { Type = b.Type, Anchor = b.Anchor, FirstSeen = now, ProgressSince = now, Progress = (byte)b.Progress, Started = b.Progress > 0 };
+            return r;
+        }
+
+        /// <summary>Records of blueprints that are gone (built or cancelled), and cancels older than the overlay shows.</summary>
+        private void PruneRecords(AiState state, TeamView view)
+        {
+            for (int i = RecentCancels.Count - 1; i >= 0; i--) if (view.Time - RecentCancels[i].Since > RecentCancelSeconds) RecentCancels.RemoveAt(i);
+            if (records.Count <= state.Blueprints.Count) return;
+            live.Clear();
+            foreach (int index in state.Blueprints) live.Add(view.Buildings[index].Id);
+            stale.Clear();
+            foreach (int id in records.Keys) if (!live.Contains(id)) stale.Add(id);
+            foreach (int id in stale) records.Remove(id);
+        }
+
+        private void OnCancelled(IReadOnlyList<int> cancelled, AiCancelReason reason)
+        {
+            if (context == null || !context.Log.Enabled) return;
+            foreach (int id in cancelled)
+            {
+                if (!records.TryGetValue(id, out BlueprintRecord r)) continue;
+                if (RecentCancels.Count >= 64) RecentCancels.RemoveAt(0);
+                RecentCancels.Add(new AiDebugBlueprint { Id = id, Type = r.Type, Anchor = r.Anchor, Size = context.State.SizeOf(r.Type), State = AiBlueprintState.Cancelled, Reason = reason, Since = context.Now });
+            }
+        }
+
+        /// <summary>Its blueprints as the overlay colours them (dev reads).</summary>
+        internal void BlueprintStates(AiContext ai, List<AiDebugBlueprint> into)
+        {
+            foreach (int index in ai.State.Blueprints)
+            {
+                AiBuilding b = ai.View.Buildings[index];
+                records.TryGetValue(b.Id, out BlueprintRecord r);
+                AiBlueprintState st = b.Progress > 0 ? AiBlueprintState.Building
+                    : r != null && r.Builders.Count > 0 ? AiBlueprintState.BuilderOnWay : AiBlueprintState.WaitingBuilder;
+                into.Add(new AiDebugBlueprint { Id = b.Id, Type = b.Type, Anchor = b.Anchor, Size = ai.State.SizeOf(b.Type), State = st, Since = r?.FirstSeen ?? ai.Now });
+            }
+            into.AddRange(RecentCancels);
+        }
+
+        /// <summary>Its blueprints not started yet, and seconds since each was first seen (dev reads).</summary>
+        public void Unstarted(AiContext ai, List<(int id, BuildingType type, double waited)> into)
+        {
+            foreach (int index in ai.State.Blueprints)
+            {
+                AiBuilding b = ai.View.Buildings[index];
+                if (b.Progress > 0) continue;
+                double since = records.TryGetValue(b.Id, out BlueprintRecord r) ? r.FirstSeen : ai.Now;
+                into.Add((b.Id, b.Type, ai.Now - since));
             }
         }
 
@@ -106,10 +271,12 @@ namespace WAR2D.Ai
             // A rush expected (AI overhaul §4.3): more of them, sooner and first.
             int wanted = ai.Difficulty.EarlyTurrets + state.ExtraTurrets;
             if (wanted <= 0 || (state.PlayingSeconds < play.EarlyTurretSeconds && !state.RushExpected)) return;
-            if (state.CountNear(BuildingType.GunTurret, state.Home, play.BaseRadius) >= wanted) return;
-            if (DefenceBlueprints(ai.View, state) >= MaxDefenceBlueprints(ai)) return;
-            float priority = state.RushExpected ? AiPriority.High : AiPriority.High - 3f;
-            state.RequestBuilding(BuildingType.GunTurret, Front(state, 0, play.GatherDistance * 0.5f), play.DefenceSpread, priority, AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, 100));
+            int have = state.CountNear(BuildingType.GunTurret, state.Home, play.BaseRadius);
+            if (have >= wanted) return;
+            // v0.21 part 2: a want on the timeline (its top lane's plot when laid out, else in front of its HQ).
+            int2 near = LaneNear(ai, state, 0, Front(state, 0, play.GatherDistance * 0.5f));
+            state.Want(WantCategory.Defence, BuildingType.GunTurret, near, play.DefenceSpread, 1f - (float)have / wanted, AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, 100),
+                lane: HomeLane(ai, 0), urgency: state.RushExpected ? 1f : 0.25f);
         }
 
         /// <summary>
@@ -122,7 +289,6 @@ namespace WAR2D.Ai
             AiPlayConfig play = ai.Config.Play;
             int wanted = ai.Style.HomeTurrets;
             if (wanted <= 0 || state.PlayingSeconds < play.EarlyTurretSeconds || !HasProducer(state)) return;
-            if (DefenceBlueprints(ai.View, state) >= MaxDefenceBlueprints(ai)) return;
             float2 towards = math.normalizesafe(ThreatPoint(ai, ai.View, state) - state.Home, new float2(1f, 0f));
             float start = math.atan2(towards.y, towards.x);
             float reach = state.SizeOf(BuildingType.Base).x + play.DefenceSpread * 0.5f;
@@ -131,7 +297,7 @@ namespace WAR2D.Ai
                 float a = start + k * 2f * math.PI / wanted;
                 float2 spot = state.Home + new float2(math.cos(a), math.sin(a)) * reach;
                 if (state.CountNear(BuildingType.GunTurret, spot, play.DefenceSpread * 0.5f + 1f) > 0) continue;
-                state.RequestBuilding(BuildingType.GunTurret, (int2)math.floor(spot), play.DefenceSpread * 0.5f, AiPriority.Low + 3f, AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, 200 + k));
+                state.Want(WantCategory.Defence, BuildingType.GunTurret, (int2)math.floor(spot), play.DefenceSpread * 0.5f, 0.6f, AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, 200 + k));
                 return;
             }
         }
@@ -140,8 +306,30 @@ namespace WAR2D.Ai
         private static bool HasProducer(AiState state) =>
             state.CompleteCount[(int)BuildingType.Barracks] + state.CompleteCount[(int)BuildingType.HeavyFactory] + state.CompleteCount[(int)BuildingType.SiegeWorkshop] > 0;
 
-        /// <summary>Defence blueprints it lets stand at once: one more for a style that holds its chokes (its Builders put defence first).</summary>
-        private static int MaxDefenceBlueprints(AiContext ai) => ai.Config.Play.MaxDefenceBlueprints + (ai.Style.HoldsChokes ? 1 : 0);
+        /// <summary>
+        /// v0.21 part 2 §8.1: where a home lane's defences go: the home layout's exit for the lane (at its base's edge, where
+        /// the lane leaves it), else <paramref name="fallback"/> (no layout yet).
+        /// </summary>
+        internal static int2 LaneNear(AiContext ai, AiState state, int spot, int2 fallback)
+        {
+            BaseLayout home = ai.Layouts.Home;
+            int lane = HomeLane(ai, spot);
+            if (home == null || lane < 0 || lane >= home.DefencePoints.Count) return fallback;
+            foreach (Plot p in home.Plots) if (p.Kind == PlotKind.Defence && p.Lane == lane && !p.Dropped && !state.Placement.IsUsed(p.Anchor)) return p.Anchor;
+            return home.DefencePoints[lane];
+        }
+
+        /// <summary>The home lane a defended spot is (-1: a spot of another base, defended where it is).</summary>
+        private static int HomeLane(AiContext ai, int spot) =>
+            spot >= 0 && spot < ai.Layouts.HomeLaneOfSpot.Count ? ai.Layouts.HomeLaneOfSpot[spot] : -1;
+
+        /// <summary>v0.21 part 2 §8.1: a home lane's defence point (stable between layouts; turrets are counted round it), else <paramref name="fallback"/>.</summary>
+        internal static int2 LanePoint(AiContext ai, int spot, int2 fallback)
+        {
+            BaseLayout home = ai.Layouts.Home;
+            int lane = HomeLane(ai, spot);
+            return home != null && lane >= 0 && lane < home.DefencePoints.Count ? home.DefencePoints[lane] : fallback;
+        }
 
         private static readonly BuildingType[] ProducerOrder = { BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop };
 
@@ -157,52 +345,70 @@ namespace WAR2D.Ai
                 if (state.BuildingCount[(int)t] > state.CompleteCount[(int)t]) producerBuilding = true;
                 producers += state.BuildingCount[(int)t];
             }
-            // Another producer only once its income carries one more (a producer's upkeep is many units' worth), unless
-            // money is piling up (AI overhaul §3.3): then up to its extra producers beyond the style's, if its upkeep
-            // allows another unit's worth too.
-            bool affordable = ai.Difficulty.IncomePerProducer <= 0f || state.Income >= ai.Difficulty.IncomePerProducer * producers;
-            int extra = 0;
-            if (state.Banked && state.MayAddUpkeep(state.UpkeepOf(UnitType.Tank)))
+            if (!state.OpeningDone)
             {
-                affordable = true;
-                extra = ai.Difficulty.ExtraProducers;
+                // v0.21 part 2 §5 (Open, in place of the build orders): its style's first producer once half its Miners are placed.
+                int miners = state.BuildingCount[(int)BuildingType.Miner];
+                if (producers == 0 && miners * 2 >= ai.Style.Miners)
+                    state.Want(WantCategory.Production, ai.Style.FirstProducer, hq, play.BaseRadius, 1f, AiKeys.Of(AiKeys.Place, (int)ai.Style.FirstProducer, 1000), play.BuildingGap, urgency: 0.5f);
             }
-            if (!producerBuilding && affordable)
+            else
             {
-                BuildingType next = BuildingType.None;
-                float lowest = 1f;
-                int styleProducers = 0;
-                foreach (BuildingType t in ProducerOrder)
-                    if (ai.Style.Producers.TryGetValue(t, out int w) && w > 0) styleProducers += w;
-                foreach (BuildingType t in ProducerOrder)
+                // Another producer only once its income carries one more (a producer's upkeep is many units' worth), unless
+                // money is piling up (AI overhaul §3.3): then up to its extra producers beyond the style's, if its upkeep
+                // allows another unit's worth too.
+                bool affordable = ai.Difficulty.IncomePerProducer <= 0f || state.Income >= ai.Difficulty.IncomePerProducer * producers;
+                int extra = 0;
+                if (state.Banked && state.MayAddUpkeep(state.UpkeepOf(UnitType.Tank)))
                 {
-                    if (!ai.Style.Producers.TryGetValue(t, out int wanted) || wanted <= 0) continue;
-                    // Banking: each type's share of the extra producers, by the style's weight.
-                    float target = wanted + (styleProducers > 0 ? extra * wanted / (float)styleProducers : 0f);
-                    float share = state.BuildingCount[(int)t] / target;
-                    if (share < lowest) { lowest = share; next = t; }
+                    affordable = true;
+                    extra = ai.Difficulty.ExtraProducers;
                 }
-                if (next != BuildingType.None) state.RequestBuilding(next, hq, play.BaseRadius, AiPriority.Normal, AiKeys.Of(AiKeys.Place, (int)next), play.BuildingGap);
+                if (!producerBuilding && affordable)
+                {
+                    BuildingType next = BuildingType.None;
+                    float lowest = 1f;
+                    int styleProducers = 0;
+                    foreach (BuildingType t in ProducerOrder)
+                        if (ai.Style.Producers.TryGetValue(t, out int w) && w > 0) styleProducers += w;
+                    foreach (BuildingType t in ProducerOrder)
+                    {
+                        if (!ai.Style.Producers.TryGetValue(t, out int wanted) || wanted <= 0) continue;
+                        // Banking: each type's share of the extra producers, by the style's weight.
+                        float target = wanted + (styleProducers > 0 ? extra * wanted / (float)styleProducers : 0f);
+                        float share = state.BuildingCount[(int)t] / target;
+                        if (share < lowest) { lowest = share; next = t; }
+                    }
+                    // Tech: a type it has none of comes first.
+                    if (state.Strategy == AiStrategy.Tech)
+                        foreach (BuildingType t in ProducerOrder)
+                            if (ai.Style.Producers.TryGetValue(t, out int w) && w > 0 && state.BuildingCount[(int)t] == 0) { next = t; lowest = 0f; break; }
+                    if (next != BuildingType.None)
+                        state.Want(WantCategory.Production, next, hq, play.BaseRadius, 1f - lowest, AiKeys.Of(AiKeys.Place, (int)next), play.BuildingGap);
+                }
             }
             if (!HasProducer(state)) return;
+            bool hold = state.Strategy == AiStrategy.Hold || state.Strategy == AiStrategy.Recover;
+            if (!state.OpeningDone && !hold) return;
 
             if ((ai.Style.Radar || ai.Difficulty.Scouting == AiScouting.RegularWithRadar) && state.BuildingCount[(int)BuildingType.Radar] == 0)
-                state.RequestBuilding(BuildingType.Radar, Front(state, 0, play.DefenceSpread), play.BaseRadius / 2f, AiPriority.Low, AiKeys.Of(AiKeys.Place, (int)BuildingType.Radar), play.BuildingGap);
+                state.Want(WantCategory.Intel, BuildingType.Radar, Front(state, 0, play.DefenceSpread), play.BaseRadius / 2f, 1f, AiKeys.Of(AiKeys.Place, (int)BuildingType.Radar), play.BuildingGap);
             // v0.21 §5: a Radar style watches its second most threatened lane too (early warning).
             else if (ai.Style.Radar && ai.Difficulty.Scouting == AiScouting.RegularWithRadar && state.DefenceSpots.Count > 1 && state.BuildingCount[(int)BuildingType.Radar] < 2
                 && state.CountNear(BuildingType.Radar, state.DefenceSpots[1], play.BaseRadius) == 0)
-                state.RequestBuilding(BuildingType.Radar, Front(state, 1, play.DefenceSpread), play.BaseRadius / 2f, AiPriority.Low, AiKeys.Of(AiKeys.Place, (int)BuildingType.Radar, 1), play.BuildingGap);
+                state.Want(WantCategory.Intel, BuildingType.Radar, Front(state, 1, play.DefenceSpread), play.BaseRadius / 2f, 0.5f, AiKeys.Of(AiKeys.Place, (int)BuildingType.Radar, 1), play.BuildingGap);
 
-            // Defences: per spot, one missing piece at a time (cheap first), once its army has had its start (sooner for a
-            // style with a DefenceStart under 1), and only a few blueprints at once (its Builders are for Miners first).
-            if (state.PlayingSeconds < play.DefenceAfterSeconds * ai.Style.DefenceStart) return;
-            // v0.21: the blueprint limit holds back turrets and Jammers only; walls and Mines never wait on it.
-            bool room = DefenceBlueprints(view, state) < MaxDefenceBlueprints(ai);
+            // Defences: per lane, one missing piece at a time (cheap first), once its army has had its start (sooner for a
+            // style with a DefenceStart under 1, at once in Hold or Recover). v0.21 part 2 §8: they are timeline wants on the
+            // home layout's lane plots (at its base's edge where the lane leaves it), so they get money and a Builder kept for
+            // them; the old blueprint limit is gone.
+            if (state.PlayingSeconds < play.DefenceAfterSeconds * ai.Style.DefenceStart && !hold) return;
             int turrets = ai.Style.Turrets + (LightEnemies(ai) ? 1 : 0);
             int jammers = (int)math.round(ai.Style.Jammers * ai.Difficulty.SpecialUse);
             int bombs = (int)math.round(ai.Style.Mines * ai.Difficulty.SpecialUse) + (state.Fortify ? ai.Config.Warpath.FortifyMines : 0);
             // v0.21 §4.2: every style walls its top WallLanes lanes (Easy only a style that walls).
             bool walls = ai.Style.Walls || ai.Difficulty.Breaches;
+            float urgency = hold ? 1f : 0f;
             for (int s = 0; s < state.DefenceSpots.Count; s++)
             {
                 float2 spot = state.DefenceSpots[s], dir = state.DefenceDirs[s];
@@ -211,39 +417,36 @@ namespace WAR2D.Ai
                 int spotTurrets = turrets > 0 ? math.max(1, (int)math.round(turrets * weight)) : 0;
                 int spotBombs = (int)math.round(bombs * math.max(0.5f, weight));
                 float spread = play.DefenceSpread;
-                // The wall line crosses the lane WallAhead tiles out; its Mines go beyond it, the turret behind covers the gap.
+                // Where this lane is defended: its plot at the base's edge (a style that holds its chokes keeps its first wall at the choke).
+                int2 at = LaneNear(ai, state, s, (int2)math.floor(spot));
+                float2 where = (float2)LanePoint(ai, s, (int2)math.floor(spot)) + 0.5f;
                 float ahead = ai.Config.Warpath.WallAhead;
-                float2 front = spot + dir * (ahead + 2f + spread * 0.5f), back = spot - dir * spread * 0.5f;
-                if (state.CountNear(BuildingType.GunTurret, spot, spread + 2f) < spotTurrets)
+                float2 front = where + dir * (ahead + 2f + spread * 0.5f), back = where - dir * spread * 0.5f;
+                int have = state.CountNear(BuildingType.GunTurret, where, spread + 4f);
+                if (have < spotTurrets)
                 {
-                    if (room) state.RequestBuilding(BuildingType.GunTurret, (int2)math.floor(spot), spread, AiPriority.Low + 2f, AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, s));
+                    state.Want(WantCategory.Defence, BuildingType.GunTurret, at, spread, (1f - (float)have / spotTurrets) * math.max(0.4f, weight),
+                        AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, s), lane: HomeLane(ai, s), urgency: urgency);
                     continue;
                 }
                 // v0.21 §4.2: once its turret stands, the wall across the lane (a Mine or Jammer it can't place never holds it up).
                 if (walls && s < ai.Style.WallLanes)
                 {
-                    Wall(ai, state, spot + dir * ahead, dir, s, 0);
+                    float2 line = ai.Style.HoldsChokes && s == 0 ? spot + dir * ahead : where + dir * ahead;
+                    Wall(ai, state, line, dir, s, 0);
                     // Fortifying (§7.1): more lines behind the first, while money piles up.
                     if (state.Fortify)
-                        for (int layer = 1; layer < ai.Style.MaxWallLayers; layer++) Wall(ai, state, spot + dir * (ahead - 2f * layer), dir, s, layer);
+                        for (int layer = 1; layer < ai.Style.MaxWallLayers; layer++) Wall(ai, state, line - dir * 2f * layer, dir, s, layer);
                 }
                 if (state.CountNear(BuildingType.Mine, front, spread) < spotBombs)
-                    state.RequestBuilding(BuildingType.Mine, (int2)math.floor(front), spread, AiPriority.Low + 1f, AiKeys.Of(AiKeys.Place, (int)BuildingType.Mine, s));
-                else if (room && state.CountNear(BuildingType.Jammer, back, spread + 2f) < jammers)
-                    state.RequestBuilding(BuildingType.Jammer, (int2)math.floor(back), spread, AiPriority.Low, AiKeys.Of(AiKeys.Place, (int)BuildingType.Jammer, s), play.BuildingGap);
+                    state.Want(WantCategory.Defence, BuildingType.Mine, (int2)math.floor(front), spread, 0.4f, AiKeys.Of(AiKeys.Place, (int)BuildingType.Mine, s));
+                else if (state.CountNear(BuildingType.Jammer, back, spread + 2f) < jammers)
+                    state.Want(WantCategory.Defence, BuildingType.Jammer, (int2)math.floor(back), spread, 0.4f, AiKeys.Of(AiKeys.Place, (int)BuildingType.Jammer, s), play.BuildingGap);
             }
         }
 
         private static bool IsDefence(BuildingType t) => t == BuildingType.GunTurret || t == BuildingType.Mine || t == BuildingType.Jammer;
 
-        /// <summary>Its turret and Jammer blueprints and placements under way (v0.21: Mines, cheap and quick, don't count).</summary>
-        private static int DefenceBlueprints(TeamView view, AiState state)
-        {
-            int n = 0;
-            foreach (int i in state.Blueprints) if (IsDefence(view.Buildings[i].Type) && view.Buildings[i].Type != BuildingType.Mine) n++;
-            foreach (PendingBuilding p in state.Pending) if (IsDefence(p.Type) && p.Type != BuildingType.Mine) n++;
-            return n;
-        }
 
         /// <summary>A point in front of its HQ (towards its first defended spot or gathering point), <paramref name="distance"/> tiles out.</summary>
         private static int2 Front(AiState state, int spot, float distance)
@@ -278,7 +481,7 @@ namespace WAR2D.Ai
         /// <paramref name="layer"/> (v0.21: extra lines behind the first while it fortifies). Its tiles are remembered, to
         /// be put back when destroyed.
         /// </summary>
-        private void Wall(AiContext ai, AiState state, float2 spot, float2 dir, int index, int layer)
+        internal void Wall(AiContext ai, AiState state, float2 spot, float2 dir, int index, int layer)
         {
             long key = ((long)(index * 8 + layer) << 32) | (uint)state.Hq.Id;
             if (walledSpots.Contains(key)) return;
@@ -468,6 +671,15 @@ namespace WAR2D.Ai
                     if (r.Save && state.MayAddUpkeep(upkeep) && state.MayAddBuildingUpkeep(upkeep)) state.Reserve(cost); // saves up: nothing after it is bought
                     continue;
                 }
+                // v0.21 part 2 §7.1: its base layout's plot first.
+                if (ai.Layouts.TryPlot(ai, r.Type, r.Near, r.Lane, out int2 plot))
+                {
+                    searches.Remove(r.Key);
+                    ai.Propose(r.Priority, AiAction.PlaceBuilding(r.Type, plot, 0f), r.Key);
+                    state.AddPending(r.Type, plot);
+                    ai.Log.Add(ai.Now, AiLogKind.Place, "Builder", r.Key, plot, () => $"{r.Type} on its plot");
+                    continue;
+                }
                 if (tries <= 0) continue; // paid for, searched next think
                 int radius = (int)math.ceil(r.Radius);
                 searches.TryGetValue(r.Key, out PlacementSearch search);
@@ -485,6 +697,7 @@ namespace WAR2D.Ai
                 }
                 ai.Propose(r.Priority, AiAction.PlaceBuilding(r.Type, anchor, rotation), r.Key);
                 state.AddPending(r.Type, anchor);
+                ai.Log.Add(ai.Now, AiLogKind.Place, "Builder", r.Key, anchor, () => $"{r.Type} by search");
             }
             // Forget searches nobody asks for any more.
             stale.Clear();
@@ -547,11 +760,12 @@ namespace WAR2D.Ai
                 AiBuilding b = view.Buildings[index];
                 if (assignedAt.TryGetValue(b.Id, out double at) && ai.Now - at < play.AssignSeconds) continue;
                 float2 centre = state.CentreOf(b);
+                int2 size = state.SizeOf(b.Type);
                 int working = 0;
                 foreach (int i in state.Builders)
                 {
                     AiUnit u = view.OwnUnits[i];
-                    if (u.HasOrder && math.distancesq(u.OrderGoal, centre) < reach * reach) working++;
+                    if (u.HasOrder && FootprintDistance(u.OrderGoal, b.Anchor, size) <= reach) working++;
                 }
                 int need = play.BuildersPerBlueprint - working;
                 if (need <= 0) continue;
@@ -559,6 +773,11 @@ namespace WAR2D.Ai
                 if (ids.Count == 0) continue;
                 ai.Propose(AiPriority.High, AiAction.OrderUnits(ids, OrderKind.Build, b.Anchor), AiKeys.Of(AiKeys.Build, b.Id));
                 assignedAt[b.Id] = ai.Now;
+                BlueprintRecord rec = Record(b, ai.Now);
+                rec.AssignedAt = ai.Now;
+                rec.SeenOnTheWay = false;
+                foreach (int id in ids) rec.Builders.Add(id);
+                ai.Log.Add(ai.Now, AiLogKind.Order, "Builder", b.Id, b.Anchor, () => $"{ids.Count} Builder(s) to {b.Type} {b.Id}");
             }
             // Its wall blueprints, one Builder per segment.
             for (int i = wallTiles.Count - 1; i >= 0 && state.IdleBuilders.Count > 0; i--)

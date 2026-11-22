@@ -33,6 +33,9 @@ namespace WAR2D.Ai
         public bool Active => raids.Count > 0;
         public int TargetId => raids.Count > 0 ? raids[0].TargetId : 0;
         public int2 Target => raids.Count > 0 ? raids[0].Target : default;
+
+        /// <summary>Every raid's target (dev reads).</summary>
+        internal void Targets(List<int2> into) { foreach (Raid r in raids) into.Add(r.Target); }
         public int Raids { get; private set; }
 
         /// <summary>Raids out now (dev reads).</summary>
@@ -100,7 +103,7 @@ namespace WAR2D.Ai
             foreach (int i in state.Combat)
             {
                 AiUnit u = view.OwnUnits[i];
-                if (state.Scouts.Contains(u.Id) || state.Raiders.Contains(u.Id) || state.Posted.Contains(u.Id) || state.InAttack.Contains(u.Id) || u.HasOrder) continue;
+                if (state.Scouts.Contains(u.Id) || state.Raiders.Contains(u.Id) || state.Posted.Contains(u.Id) || state.Responding.Contains(u.Id) || state.InAttack.Contains(u.Id) || u.HasOrder) continue;
                 UnitConfig c = state.UnitOf(u.Type);
                 if (c == null || c.MoveSpeed < policy.RaidMinSpeed) continue;
                 float d = math.distancesq(u.Position, home);

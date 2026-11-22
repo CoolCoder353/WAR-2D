@@ -95,3 +95,49 @@ AI bench: 90 matches, map 256/512/1024; exit criteria NOT met
 Still not met from §9: at most 5 caps (the 1024 mirrors still run to 40 minutes), idle and banked halved (idle armies
 were never the problem; the bank is the rich-gem economy's). Each pairing has 18 matches, so a rate moves by about 20
 points within its interval.
+
+## Part 2: the planner (2026-11-22, `release/v0.21-planner`)
+
+Every phase in, on the final build (Miners exempt from the timeline's Builder gate, first in it, at their old priority;
+Open ending on all its Miners; lanes mapped to home spots):
+
+```
+AI bench: 90 matches, map 256/512/1024; exit criteria NOT met
+  Hard-Normal    89% (16/18, 95% 67%–97%) [256: 6/6, 512: 6/6, 1024: 4/6]  caps 2, draws 0, errors 0, median 9.7 min
+  Normal-Easy    83% (15/18, 95% 61%–94%) [256: 6/6, 512: 5/6, 1024: 4/6]  caps 3, draws 0, errors 0, median 6.7 min
+  Hard-Hard      18 games            caps 9, draws 0, errors 0, median 7.1 min
+  Normal-Normal  18 games            caps 5, draws 0, errors 0, median 7.1 min
+  Easy-Easy      18 games            caps 4, draws 0, errors 0, median 8.5 min
+  At 10 min (mean): Hard bank 364837, income 1740/s, upkeep 643/s, army 343 · Normal bank 306483, income 1554/s, upkeep 390/s, army 183 · Easy bank 66264, income 498/s, upkeep 242/s, army 118
+  Mean highest balance: Hard 2499348 · Normal 1725146 · Easy 370478; unpaid s: Hard 3 · Normal 1 · Easy 0
+  Planner: strategy changes/seat Hard 7.4 · Normal 7.3 · Easy 9.0; held expansions with a turret Hard 83% · Normal 72% · Easy 57%; claim to turret (median s) Hard 146 · Normal 117 · Easy 264
+  Alarms/seat Hard 95.5 · Normal 51.6 · Easy 42.1; to response order (median s) Hard 1 · Normal 2 · Easy 3; to arrival Hard 11 · Normal 10 · Easy 9
+  Blueprints/seat: cancels Hard stuck 0.2, unreachable 0.1, upkeep 0.6 · Normal stuck 0.0, unreachable 0.3, upkeep 0.0 · Easy stuck 0.0, unreachable 0.1, upkeep 0.1; old rule would cancel Hard 36.6 · Normal 15.3 · Easy 8.7; wait to start Hard 53 s (longest 1504) · Normal 34 s (longest 1788) · Easy 38 s (longest 808)
+  Unfinished: 23 caps
+```
+
+| Against part 1 (`b961a0cc`) | Part 1 | Part 2 |
+| --- | --- | --- |
+| Hard beats Normal | 83% | 89% |
+| Normal beats Easy | 94% | 83% (inside part 1's interval) |
+| Capped matches | 20 | 23 (9 of them Hard mirrors) |
+| Income at 10 min (Hard, Normal, Easy) | 2385, 1600, 499 /s | 1740, 1554, 498 /s |
+| Army at 10 min (Hard, Normal) | 471, 240 | 343, 183 |
+| Blueprints cancelled unreached | not counted (the old rule would cancel 37 a Hard seat) | about 0 |
+
+On the way: the first part 2 build held Miners to the timeline's Builder budget and income at minute 10 fell to 1082
+(Hard) and 617 (Normal); Miners now keep their own pace, go first in the timeline and keep their old priority. A
+PlayMode test then caught Open waiting for the style's Miners near the HQ only (an AI with 10,000 banked and 5 units at
+three minutes); Open now counts all its Miners. Spec §10 targets: alarms (Hard ≤ 3 s / 25 s, Normal ≤ 5 s / 35 s) met;
+win rates inside their intervals; no cancel of an unreached blueprint met; held expansions with a turret met for Hard
+(83%), not Normal (72%); capped matches (23 of at most 20) and the wait to start (the longest are tens of minutes, far
+expansions) not met. Hard's income at minute 10 is still 27% under part 1's.
+
+**Perf gate, AI form** (`WAR_PERF_AI=Hard tools/perf-run.sh`, seven Hard AIs on 1024), three runs a side, alternating,
+`tools/perf-compare.py`: `perf.part.ai` p95 part 1 (`main`, `456ab3f7`) 2.48 ms (1.9–3.9), part 2 2.44 ms (2.1–5.5),
+within noise; both over the 2 ms budget on this machine. `perf.tick.main` p95 6.30 and 5.51 ms (budget 28). The tool
+marks them not strictly comparable: part 2's AIs field fewer units (1,666 against 2,311). Measured on the build before
+the last Open and lane fixes. Found on the way: alarms looked for threats every think (2.9 ms summed over seven AIs, now
+0.4 by looking once a second), and layouts were redrawn whenever mining changed a gem tile (now at most every 30 s,
+checked once a second). `aistate managerMs` and `builderPartsMs` give each manager's and each Builder step's mean
+milliseconds per think.

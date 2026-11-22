@@ -111,6 +111,41 @@ namespace WAR2D.Ai
 
         /// <summary>Proposes an action (see <see cref="ActionBudget.Propose"/>; a non-zero key replaces the same key's waiting proposal).</summary>
         public void Propose(float priority, in AiAction action, int key = 0) => Budget.Propose(priority, action, key, Now, ArmyPool);
+
+        /// <summary>Its bases' layouts (v0.21 part 2 §7.1).</summary>
+        public Layouts Layouts { get; } = new Layouts();
+
+        /// <summary>Its alarms (v0.21 part 2 §8.3; set by the alarm manager, null without one).</summary>
+        public AlarmManager Alarms { get; internal set; }
+
+        /// <summary>Its build timeline (v0.21 part 2 §6).</summary>
+        public Timeline Timeline { get; } = new Timeline();
+
+        /// <summary>Its decision log (v0.21 part 2 §3.1).</summary>
+        public AiLog Log { get; internal set; } = new AiLog(1);
+
+        /// <summary>The manager thinking now (for the log).</summary>
+        public string Manager { get; internal set; } = "";
+
+        /// <summary>Cancels so far by reason (v0.21 part 2 §4).</summary>
+        public readonly System.Collections.Generic.Dictionary<AiCancelReason, int> Cancels = new System.Collections.Generic.Dictionary<AiCancelReason, int>();
+
+        /// <summary>Called for every cancel, with the ids and reason (the Builder manager keeps recent ones for the overlay).</summary>
+        public System.Action<System.Collections.Generic.IReadOnlyList<int>, AiCancelReason> Cancelled;
+
+        /// <summary>
+        /// Every cancel goes through here (v0.21 part 2 §3.1, §4): proposes <see cref="AiAction.CancelBuildings"/>, counts
+        /// the reason and logs it, so nothing is cancelled without a reason.
+        /// </summary>
+        public void Cancel(System.Collections.Generic.IReadOnlyList<int> ids, AiCancelReason reason, float priority, int key)
+        {
+            if (ids == null || ids.Count == 0) return;
+            Cancels.TryGetValue(reason, out int n);
+            Cancels[reason] = n + ids.Count;
+            Propose(priority, AiAction.CancelBuildings(ids), key);
+            Cancelled?.Invoke(ids, reason);
+            Log.Add(Now, AiLogKind.Cancel, Manager, key, Unity.Mathematics.int2.zero, () => $"cancel {string.Join(",", ids)}: {reason}");
+        }
     }
 
     /// <summary>

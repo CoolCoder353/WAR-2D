@@ -135,6 +135,20 @@ function summarise(games) {
       postsTaken: mean(seats.map((x) => x.postsTaken || 0)),
       forwardBases: mean(seats.map((x) => x.forwardBases || 0)),
       breaches: mean(seats.map((x) => x.breaches || 0)),
+      // v0.21 part 2 fields (absent in older results): cancels by reason, the wait to a blueprint's first progress.
+      hasPlanner: seats.some((x) => x.cancels != null),
+      cancelStuck: mean(seats.map((x) => (x.cancels || {}).Stuck || 0)),
+      cancelUnreachable: mean(seats.map((x) => (x.cancels || {}).Unreachable || 0)),
+      cancelUpkeep: mean(seats.map((x) => (x.cancels || {}).Upkeep || 0)),
+      oldRuleCancels: mean(seats.map((x) => x.oldRuleCancels || 0)),
+      waitFirstMean: mean(seats.filter((x) => x.waitFirstMean > 0).map((x) => x.waitFirstMean)),
+      waitFirstMax: seats.reduce((m, x) => Math.max(m, x.waitFirstMax || 0), 0),
+      strategyChanges: mean(seats.map((x) => x.strategyChanges || 0)),
+      expTurretShare: (() => { const h = seats.reduce((n, x) => n + (x.expansionsHeld || 0), 0), t = seats.reduce((n, x) => n + (x.expansionsTurreted || 0), 0); return h > 0 ? t / h : NaN; })(),
+      claimToTurret: median(seats.filter((x) => x.claimToTurret >= 0).map((x) => x.claimToTurret)),
+      alarms: mean(seats.map((x) => x.alarmsOpened || 0)),
+      alarmResponse: median(seats.filter((x) => x.alarmResponse >= 0).map((x) => x.alarmResponse)),
+      alarmArrival: median(seats.filter((x) => x.alarmArrival >= 0).map((x) => x.alarmArrival)),
       spentShare: (() => { const e = seats.reduce((n, x) => n + (x.earned || 0), 0), k = seats.reduce((n, x) => n + Math.max(0, x.finalResources || 0), 0); return e > 0 ? 1 - k / e : NaN; })(),
     };
     // The economy at minute 10 (seats still playing then): unlike the highest balance, it doesn't grow with match length.
@@ -178,6 +192,10 @@ function formatBrief(s) {
   if (diff.length) out.push(`  Mean highest balance: ${diff.map(([d, x]) => `${d} ${Math.round(x.highestBalance)}`).join(' · ')}; unpaid s: ${diff.map(([d, x]) => `${d} ${Math.round(x.unpaidSeconds)}`).join(' · ')}`);
   if (diff.some(([, x]) => !Number.isNaN(x.tradeRatio))) out.push(`  Killed/lost: ${diff.map(([d, x]) => `${d} ${Number.isNaN(x.tradeRatio) ? '–' : x.tradeRatio.toFixed(2)}`).join(' · ')}; caution: ${diff.map(([d, x]) => `${d} ${Number.isNaN(x.caution) ? '–' : x.caution.toFixed(2)}`).join(' · ')}; raids/seat: ${diff.map(([d, x]) => `${d} ${x.raids.toFixed(1)}`).join(' · ')}; style switches: ${diff.map(([d, x]) => `${d} ${x.switches}`).join(' · ')}`);
   if (diff.some(([, x]) => x.hasV021)) out.push(`  Idle army min/seat: ${diff.map(([d, x]) => `${d} ${x.idleMinutes.toFixed(1)}`).join(' · ')}; give-ups/seat: ${diff.map(([d, x]) => `${d} ${x.giveUps.toFixed(1)}`).join(' · ')}`);
+  const f0 = (v) => (Number.isFinite(v) ? v.toFixed(0) : '–');
+  if (diff.some(([, x]) => x.hasPlanner)) out.push(`  Planner: strategy changes/seat ${diff.map(([d, x]) => `${d} ${x.strategyChanges.toFixed(1)}`).join(' · ')}; held expansions with a turret ${diff.map(([d, x]) => `${d} ${Number.isFinite(x.expTurretShare) ? (x.expTurretShare * 100).toFixed(0) + '%' : '–'}`).join(' · ')}; claim to turret (median s) ${diff.map(([d, x]) => `${d} ${f0(x.claimToTurret)}`).join(' · ')}`);
+  if (diff.some(([, x]) => x.hasPlanner)) out.push(`  Alarms/seat ${diff.map(([d, x]) => `${d} ${x.alarms.toFixed(1)}`).join(' · ')}; to response order (median s) ${diff.map(([d, x]) => `${d} ${f0(x.alarmResponse)}`).join(' · ')}; to arrival ${diff.map(([d, x]) => `${d} ${f0(x.alarmArrival)}`).join(' · ')}`);
+  if (diff.some(([, x]) => x.hasPlanner)) out.push(`  Blueprints/seat: cancels ${diff.map(([d, x]) => `${d} stuck ${x.cancelStuck.toFixed(1)}, unreachable ${x.cancelUnreachable.toFixed(1)}, upkeep ${x.cancelUpkeep.toFixed(1)}`).join(' · ')}; old rule would cancel ${diff.map(([d, x]) => `${d} ${x.oldRuleCancels.toFixed(1)}`).join(' · ')}; wait to start ${diff.map(([d, x]) => `${d} ${Number.isFinite(x.waitFirstMean) ? x.waitFirstMean.toFixed(0) : '–'} s (longest ${x.waitFirstMax.toFixed(0)})`).join(' · ')}`);
   if (diff.some(([, x]) => x.hasV021)) out.push(`  Per seat: posts ${diff.map(([d, x]) => `${d} ${x.postsTaken.toFixed(1)}`).join(' · ')}; forward bases ${diff.map(([d, x]) => `${d} ${x.forwardBases.toFixed(1)}`).join(' · ')}; breaches ${diff.map(([d, x]) => `${d} ${x.breaches.toFixed(1)}`).join(' · ')}`);
   const f = s.failures;
   if (f.files.length) out.push(`  Unfinished: ${f.caps} caps, ${f.draws} draws, ${f.errors} errors (${f.files.slice(0, 4).join(', ')}${f.files.length > 4 ? ', …' : ''})`);

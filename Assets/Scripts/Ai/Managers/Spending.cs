@@ -92,10 +92,10 @@ namespace WAR2D.Ai
                     if (n < least) { least = n; next = t; }
                 }
                 if (next != BuildingType.None)
-                    state.RequestBuilding(next, region.Centre, radius, AiPriority.Low + 4f, AiKeys.Of(AiKeys.Forward, r, (int)next), play.BuildingGap);
+                    state.Want(WantCategory.Expansion, next, region.Centre, radius, 1f - (float)have / math.max(1, wanted), AiKeys.Of(AiKeys.Forward, r, (int)next), play.BuildingGap);
             }
             if ((ai.Style.Radar || ai.Difficulty.Scouting == AiScouting.RegularWithRadar) && state.CountNear(BuildingType.Radar, region.Centre, radius + 4f) == 0)
-                state.RequestBuilding(BuildingType.Radar, region.Centre, radius, AiPriority.Low, AiKeys.Of(AiKeys.Forward, r, (int)BuildingType.Radar), play.BuildingGap);
+                state.Want(WantCategory.Intel, BuildingType.Radar, region.Centre, radius, 0.6f, AiKeys.Of(AiKeys.Forward, r, (int)BuildingType.Radar), play.BuildingGap);
         }
 
         private static bool OwnsAnythingIn(AiContext ai, TeamView view, in AiRegion region)

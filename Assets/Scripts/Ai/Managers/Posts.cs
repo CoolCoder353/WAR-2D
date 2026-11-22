@@ -36,6 +36,9 @@ namespace WAR2D.Ai
         /// <summary>Every post site it has sent units to, oldest first (dev and test reads; public map data: region centres).</summary>
         public readonly List<int2> History = new List<int2>(8);
 
+        /// <summary>Where its posts stand now, and how many units each holds (dev reads).</summary>
+        internal void Positions(List<(int2 site, int units)> into) { foreach (Post p in posts) into.Add((p.Site, p.Units.Count)); }
+
         /// <summary>Where its posts stand (dev reads).</summary>
         public string Sites
         {
@@ -57,7 +60,7 @@ namespace WAR2D.Ai
             // Dead units leave; a post with none left is gone.
             for (int k = posts.Count - 1; k >= 0; k--)
             {
-                posts[k].Units.RemoveWhere(id => IndexOf(view, id) < 0 || state.Raiders.Contains(id) || state.Scouts.Contains(id));
+                posts[k].Units.RemoveWhere(id => IndexOf(view, id) < 0 || state.Raiders.Contains(id) || state.Scouts.Contains(id) || state.Responding.Contains(id));
                 if (posts[k].Units.Count == 0) posts.RemoveAt(k);
             }
             // Its base under attack: every post comes home to help.

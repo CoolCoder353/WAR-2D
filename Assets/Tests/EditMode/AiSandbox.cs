@@ -166,6 +166,16 @@ public sealed class AiSandbox
         return id;
     }
 
+    /// <summary>Ends a unit's order where it stands (a route that stopped short), as the server does.</summary>
+    public void Stop(int id)
+    {
+        int i = Units.FindIndex(u => u.Id == id);
+        AiUnit u = Units[i];
+        u.HasOrder = false; u.Work = 0; u.Stance = 0;
+        Units[i] = u;
+        goals.Remove(id);
+    }
+
     public int AddUnit(int owner, UnitType type, float2 at)
     {
         UnitConfig c = Game.GetUnit(type);

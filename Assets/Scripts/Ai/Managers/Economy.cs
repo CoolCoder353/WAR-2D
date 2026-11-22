@@ -46,28 +46,33 @@ namespace WAR2D.Ai
             bool baseFull = state.IsSaturated(baseKey);
             int held = UpdateExpansions(ai, view, state, capped, baseFull);
             Held = held;
+            state.Claimed.Clear();
+            state.Claimed.AddRange(claimed);
             state.HeldExpansions.Clear();
             foreach (int index in claimed)
                 if (state.CountNear(BuildingType.Miner, view.Regions[index].Centre, view.Regions[index].Radius + 4f) > 0) state.HeldExpansions.Add(index);
 
-            int builders = ai.Difficulty.Builders + ai.Difficulty.BuildersPerExpansion * held;
+            int builders = ai.Difficulty.Builders + ai.Difficulty.BuildersPerExpansion * held + state.ExtraBuilders; // v0.21 part 2 §6.3: plus any its backlog asked for
             if (state.UnitCount[(int)UnitType.Builder] + state.QueuedCount[(int)UnitType.Builder] < builders)
                 state.RequestUnit(UnitType.Builder, AiPriority.High - 1f);
 
             // The style's Miners, and more while its income barely covers its upkeep (it builds Miners before anything else that costs upkeep).
             float baseRadius = play.BaseRadius;
-            // Its projected upkeep ahead of its projected income (AI overhaul §3.2): Miners come first, before anything else.
-            float minerPriority = state.Deficit ? AiPriority.Critical - 1f : AiPriority.High - 2f;
-            if (state.CountNear(BuildingType.Miner, state.Home, baseRadius + 4f) < ai.Style.Miners || ((capped || more || state.Deficit) && !baseFull))
-                state.RequestBuilding(BuildingType.Miner, state.Hq.Anchor, baseRadius, minerPriority, baseKey);
+            // v0.21 part 2 §6: Miners are timeline wants (Economy), most urgent in a deficit.
+            int homeMiners = state.CountNear(BuildingType.Miner, state.Home, baseRadius + 4f);
+            if (homeMiners < ai.Style.Miners || ((capped || more || state.Deficit) && !baseFull))
+                state.Want(WantCategory.Economy, BuildingType.Miner, state.Hq.Anchor, baseRadius,
+                    homeMiners < ai.Style.Miners ? 1f - 0.5f * homeMiners / math.max(1, ai.Style.Miners) : 0.5f, baseKey, urgency: state.Deficit ? 3f : 0f);
 
             foreach (int index in claimed)
             {
                 AiRegion region = view.Regions[index];
                 if (!state.Placement.Explored(region.Centre)) { SendBuilder(ai, state, region.Centre, index); continue; }
                 int key = AiKeys.Of(AiKeys.Place, (int)BuildingType.Miner, index);
-                if (state.CountNear(BuildingType.Miner, region.Centre, region.Radius + 4f) < ai.Style.MinersPerExpansion || ((capped || more) && !state.IsSaturated(key)))
-                    state.RequestBuilding(BuildingType.Miner, region.Centre, region.Radius + 4f, state.Deficit ? minerPriority : ai.Difficulty.SaturatesMiners ? AiPriority.High - 2f : AiPriority.Normal + 5f, key);
+                int there = state.CountNear(BuildingType.Miner, region.Centre, region.Radius + 4f);
+                if (there < ai.Style.MinersPerExpansion || ((capped || more) && !state.IsSaturated(key)))
+                    state.Want(WantCategory.Expansion, BuildingType.Miner, region.Centre, region.Radius + 4f,
+                        there < ai.Style.MinersPerExpansion ? 1f - 0.5f * there / math.max(1, ai.Style.MinersPerExpansion) : 0.5f, key, urgency: state.Deficit ? 3f : 0f);
             }
         }
 
@@ -180,10 +185,13 @@ namespace WAR2D.Ai
             if (!ai.Difficulty.KeepsUpkeepPaid || !state.UpkeepTight || ai.Now < nextEmergency) return;
             nextEmergency = ai.Now + ai.Config.Play.AssignSeconds;
             ids.Clear();
-            foreach (int i in state.Blueprints)
+            // v0.21 part 2 §4: the newest blueprints first (the last ones it placed), never a defence where it was just attacked.
+            for (int k = state.Blueprints.Count - 1; k >= 0 && ids.Count < SpawnerRules.MaxSpawnersPerCommand; k--)
             {
-                AiBuilding b = view.Buildings[i];
-                if (b.Type != BuildingType.Miner && state.UpkeepOf(b.Type) > 0f && ids.Count < SpawnerRules.MaxSpawnersPerCommand) ids.Add(b.Id);
+                AiBuilding b = view.Buildings[state.Blueprints[k]];
+                if (b.Type == BuildingType.Miner || state.UpkeepOf(b.Type) <= 0f) continue;
+                if (IsDefence(b.Type) && (UnderAttackNear(ai, (float2)b.Anchor) || AlarmManager.Near(ai, (float2)b.Anchor, ai.Config.Play.BaseRadius))) continue;
+                ids.Add(b.Id);
             }
             if (ids.Count == 0)
             {
@@ -199,7 +207,19 @@ namespace WAR2D.Ai
                 if (worst < 0) return;
                 ids.Add(view.Buildings[worst].Id);
             }
-            ai.Propose(AiPriority.Critical, AiAction.CancelBuildings(ids), AiKeys.Of(AiKeys.Cancel));
+            ai.Cancel(ids, AiCancelReason.Upkeep, AiPriority.Critical, AiKeys.Of(AiKeys.Cancel));
+        }
+
+        private static bool IsDefence(BuildingType t) => t == BuildingType.GunTurret || t == BuildingType.Mine || t == BuildingType.Jammer;
+
+        /// <summary>An enemy it has seen near <paramref name="at"/> lately (its base radius, three assign periods).</summary>
+        private static bool UnderAttackNear(AiContext ai, float2 at)
+        {
+            float r = ai.Config.Play.BaseRadius;
+            double recent = ai.Config.Play.AssignSeconds * 3f;
+            foreach (Threat t in ai.Board.Threats.Values)
+                if (ai.Now - t.LastSeen <= recent && math.distancesq(t.Position, at) <= r * r) return true;
+            return false;
         }
     }
 }

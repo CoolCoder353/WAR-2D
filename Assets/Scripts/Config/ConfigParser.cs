@@ -540,11 +540,13 @@ namespace Config
                 }
                 if (config.Styles.ContainsKey(style)) { errors.Add($"Ai: style {style} is listed twice."); continue; }
                 string c = $"Ai style {style}";
-                AiBuildStep[][] orders = BuildOrders(node, c, errors);
+                if (node.SelectSingleNode("BuildOrder") != null) errors.Add($"{c}: <BuildOrder> is gone (v0.21 part 2): the planner builds from <FirstProducer> and <Lean>.");
+                BuildingType first = Named(node, "FirstProducer", c, errors, BuildingType.Barracks);
+                if (!SpawnerRules.IsProducer(first) || first == BuildingType.Base) errors.Add($"{c}: <FirstProducer> {first} is not a producer (Barracks, HeavyFactory or SiegeWorkshop).");
                 config.Styles[style] = new AiStyleConfig
                 {
-                    BuildOrders = orders,
-                    BuildOrder = orders.Length > 0 ? orders[0] : System.Array.Empty<AiBuildStep>(),
+                    FirstProducer = first,
+                    Lean = Categories(Require(node, "Lean", errors), c + " lean", errors),
                     ArmyMix = ArmyMix(node, c, errors),
                     Producers = Producers(node, c, errors),
                     Miners = Int(node, "Miners", c, errors, min: 0, max: 100),
@@ -641,6 +643,58 @@ namespace Config
                 w.OverflowSeconds = Float(warpath, "OverflowSeconds", c, errors, min: 0, max: 3600);
             }
 
+            XmlNode planner = Require(ai, "Planner", errors);
+            if (planner != null)
+            {
+                const string c = "Ai planner";
+                AiPlannerConfig p = config.Planner;
+                p.LogSize = Int(planner, "LogSize", c, errors, min: 16, max: 65536);
+                p.UnreachableTries = Int(planner, "UnreachableTries", c, errors, min: 1, max: 16);
+                p.StrategySeconds = Float(planner, "StrategySeconds", c, errors, min: 0.5f, max: 600);
+                p.MinStrategySeconds = Float(planner, "MinStrategySeconds", c, errors, min: 0, max: 3600);
+                p.HoldRatio = Float(planner, "HoldRatio", c, errors, min: 0.1f, max: 100);
+                p.RecoverLoss = Float(planner, "RecoverLoss", c, errors, min: 0.01f, max: 1);
+                p.RecoverSeconds = Float(planner, "RecoverSeconds", c, errors, min: 1, max: 3600);
+                p.TechIncome = Float(planner, "TechIncome", c, errors, min: 0, max: 1e6f);
+                p.OpenSeconds = Float(planner, "OpenSeconds", c, errors, min: 0, max: 3600);
+                p.TimelineLength = Int(planner, "TimelineLength", c, errors, min: 1, max: 64);
+                p.ProjectSeconds = Float(planner, "ProjectSeconds", c, errors, min: 0, max: 3600);
+                p.StartWithinSeconds = Float(planner, "StartWithinSeconds", c, errors, min: 1, max: 3600);
+                p.BuilderWaitSeconds = Float(planner, "BuilderWaitSeconds", c, errors, min: 1, max: 3600);
+                p.ExtraBuilders = Int(planner, "ExtraBuilders", c, errors, min: 0, max: 32);
+                XmlNode weights = Require(planner, "CategoryWeights", errors);
+                if (weights != null)
+                    foreach (AiStrategy st in (AiStrategy[])Enum.GetValues(typeof(AiStrategy)))
+                    {
+                        float[] row = Categories(Require(weights, st.ToString(), errors), $"{c} weights {st}", errors);
+                        for (int k = 0; k < row.Length; k++) p.CategoryWeights[(int)st, k] = row[k];
+                    }
+            }
+
+            XmlNode layout = Require(ai, "Layout", errors);
+            if (layout != null)
+            {
+                const string c = "Ai layout";
+                AiLayoutConfig l = config.Layout;
+                l.CorridorWidth = Int(layout, "CorridorWidth", c, errors, min: 1, max: 9);
+                l.DefenceReach = Float(layout, "DefenceReach", c, errors, min: 1, max: 64);
+                l.PlotFailLimit = Int(layout, "PlotFailLimit", c, errors, min: 1, max: 16);
+                l.LayoutSeconds = Float(layout, "LayoutSeconds", c, errors, min: 1, max: 3600);
+                l.LayoutTilesPerThink = Int(layout, "LayoutTilesPerThink", c, errors, min: 256, max: 1 << 22);
+            }
+
+            XmlNode defence = Require(ai, "Defence", errors);
+            if (defence != null)
+            {
+                const string c = "Ai defence";
+                AiDefenceConfig d = config.Defence;
+                d.AlarmRadius = Float(defence, "AlarmRadius", c, errors, min: 1, max: 128);
+                d.AlarmQuietSeconds = Float(defence, "AlarmQuietSeconds", c, errors, min: 1, max: 600);
+                d.ResponseAdvantage = Float(defence, "ResponseAdvantage", c, errors, min: 0.1f, max: 100);
+                d.MainResponseShare = Float(defence, "MainResponseShare", c, errors, min: 0, max: 10);
+                d.ExpansionTurretAfter = Float(defence, "ExpansionTurretAfter", c, errors, min: 0, max: 7200);
+            }
+
             XmlNode play = Require(ai, "Play", errors);
             if (play != null)
             {
@@ -653,7 +707,6 @@ namespace Config
                 p.OptionExpansionReach = Float(play, "OptionExpansionReach", c, errors, min: 1, max: 4096);
                 p.OptionTeammateWeight = Float(play, "OptionTeammateWeight", c, errors, min: 0, max: 1000);
                 p.ExpansionDistanceScale = Float(play, "ExpansionDistanceScale", c, errors, min: 1, max: 10000);
-                p.OpeningSeconds = Float(play, "OpeningSeconds", c, errors, min: 0, max: 3600);
                 p.BaseRadius = Float(play, "BaseRadius", c, errors, min: 4, max: 128);
                 p.BuildingGap = Int(play, "BuildingGap", c, errors, min: 0, max: 4);
                 p.PlacementTriesPerThink = Int(play, "PlacementTriesPerThink", c, errors, min: 1, max: 100000);
@@ -703,7 +756,6 @@ namespace Config
                 p.ScoutsFullMapSize = Int(play, "ScoutsFullMapSize", c, errors, min: 1, max: 100000);
                 p.ScoutStopSeconds = Float(play, "ScoutStopSeconds", c, errors, min: 5, max: 3600);
                 p.MarchSlack = Float(play, "MarchSlack", c, errors, min: 1, max: 10);
-                p.MaxDefenceBlueprints = Int(play, "MaxDefenceBlueprints", c, errors, min: 1, max: 64);
                 p.RegroupShare = Float(play, "RegroupShare", c, errors, min: 0, max: 1);
                 p.SaturatedSeconds = Float(play, "SaturatedSeconds", c, errors, min: 1, max: 3600);
                 p.StuckPatch = Int(play, "StuckPatch", c, errors, min: 0, max: 32);
@@ -829,33 +881,14 @@ namespace Config
             }
         }
 
-        /// <summary>A style's opening: building and unit names in order (not the HQ, which the opening places first).</summary>
-        /// <summary>A style's openings: every &lt;BuildOrder&gt; it lists (at least one).</summary>
-        private static AiBuildStep[][] BuildOrders(XmlNode node, string ctx, List<string> errors)
+        /// <summary>v0.21 part 2: one number per <see cref="WantCategory"/>, each a child element named after it (0 to 10).</summary>
+        private static float[] Categories(XmlNode node, string ctx, List<string> errors)
         {
-            var orders = new List<AiBuildStep[]>();
-            XmlNodeList nodes = node.SelectNodes("BuildOrder");
-            if (nodes.Count == 0) { errors.Add($"{ctx}: <BuildOrder> is missing or empty."); return orders.ToArray(); }
-            foreach (XmlNode order in nodes) orders.Add(BuildOrder(order.InnerText?.Trim(), ctx, errors));
-            return orders.ToArray();
-        }
-
-        private static AiBuildStep[] BuildOrder(string text, string ctx, List<string> errors)
-        {
-            if (string.IsNullOrEmpty(text)) { errors.Add($"{ctx}: <BuildOrder> is missing or empty."); return System.Array.Empty<AiBuildStep>(); }
-            var steps = new List<AiBuildStep>();
-            foreach (string part in text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (Enum.TryParse(part, false, out BuildingType building) && Enum.IsDefined(typeof(BuildingType), building) && building != BuildingType.None)
-                {
-                    if (building == BuildingType.Base) errors.Add($"{ctx}: <BuildOrder> can't hold Base (the HQ comes first anyway).");
-                    else steps.Add(new AiBuildStep { Building = building });
-                }
-                else if (Enum.TryParse(part, false, out UnitType unit) && Enum.IsDefined(typeof(UnitType), unit) && unit != UnitType.None)
-                    steps.Add(new AiBuildStep { Unit = unit });
-                else errors.Add($"{ctx}: <BuildOrder> step \"{part}\" is not a building or unit type.");
-            }
-            return steps.ToArray();
+            var values = new float[6];
+            if (node == null) return values;
+            foreach (WantCategory k in (WantCategory[])Enum.GetValues(typeof(WantCategory)))
+                values[(int)k] = Float(node, k.ToString(), ctx, errors, min: 0, max: 10);
+            return values;
         }
 
         /// <summary>A style's army weights: <c>Type:weight</c> pairs of combat units (not Builders), each weight above 0.</summary>

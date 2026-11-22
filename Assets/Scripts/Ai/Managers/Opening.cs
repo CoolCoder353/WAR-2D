@@ -7,15 +7,13 @@ namespace WAR2D.Ai
     /// <summary>
     /// Opening (spec §5.3, plan Task 7): while HQs are placed, scores its dealt start options (gems and open ground
     /// around each, rich fields in reach, closeness to its teammates' picks) and places its HQ in the best one through
-    /// <see cref="PlayerActions.PlaceHq"/>, at once (well before the pick deadline). In play it runs the style's build
-    /// order: the first step it doesn't have yet is requested (a building from the Builder manager, a unit from the
-    /// Production manager), saving up for it, until every step is had or <c>OpeningSeconds</c> pass.
+    /// <see cref="PlayerActions.PlaceHq"/>, at once (well before the pick deadline). v0.21 part 2: the build orders are gone;
+    /// the planner's Open strategy and the timeline build its opening.
     /// </summary>
     public sealed class OpeningManager : IAiManager
     {
         private int chosenSite = -2; // -2: not scored yet; -1: no options (dev seats, scene maps)
         private PlacementSearch hqSearch;
-        private readonly int[] have = new int[64];
 
         /// <summary>The option it chose (a start site index), or -1.</summary>
         public int ChosenSite => chosenSite;
@@ -25,9 +23,7 @@ namespace WAR2D.Ai
             TeamView view = ai.View;
             AiState state = ai.State;
             if (view.State == GameState.PlacingHQ) { PlaceHq(ai, view, state); return; }
-            if (view.State != GameState.Playing || state.OpeningDone || !state.HasHq) return;
-            if (state.PlayingSeconds > ai.Config.Play.OpeningSeconds) { state.OpeningDone = true; return; }
-            RunBuildOrder(ai, state);
+            // v0.21 part 2: the opening's building is the planner's (the Open strategy and the timeline); this places the HQ only.
         }
 
         // ---- the HQ ----
@@ -124,64 +120,6 @@ namespace WAR2D.Ai
                 if (o.OwnerId != view.Owner && o.Picked) nearest = math.min(nearest, math.distance(o.Centre, centre));
             if (nearest < float.MaxValue) score -= nearest * play.OptionTeammateWeight;
             return score;
-        }
-
-        // ---- the build order ----
-
-        private void RunBuildOrder(AiContext ai, AiState state)
-        {
-            AiBuildStep[] steps = ai.Style.BuildOrder;
-            System.Array.Clear(have, 0, have.Length);
-            bool pending = false;
-            for (int i = 0; i < steps.Length; i++)
-            {
-                AiBuildStep step = steps[i];
-                int slot = step.Building != BuildingType.None ? (int)step.Building : 32 + (int)step.Unit;
-                if ((uint)slot >= (uint)have.Length) continue;
-                int needed = ++have[slot];
-                if (step.Building != BuildingType.None)
-                {
-                    if (state.BuildingCount[(int)step.Building] >= needed) continue;
-                    // A step its upkeep can't carry yet (Normal, Hard) waits; the steps after it go on meanwhile.
-                    if (!state.MayAddUpkeep(state.UpkeepOf(step.Building))) { pending = true; continue; }
-                    RequestStep(ai, state, step.Building, i);
-                    return;
-                }
-                int units = state.UnitCount[(int)step.Unit] + state.QueuedCount[(int)step.Unit];
-                if (units >= needed) continue;
-                if (!state.MayAddUpkeep(state.UpkeepOf(step.Unit))) { pending = true; continue; }
-                // Nothing finished makes it yet (its producer is still a blueprint): the steps after it go on meanwhile,
-                // so a slow blueprint never holds up the whole opening.
-                if (!CanProduce(state, step.Unit)) { pending = true; continue; }
-                state.RequestUnit(step.Unit, AiPriority.High);
-                state.Reserve(state.CostOf(step.Unit)); // saves up for it
-                return;
-            }
-            if (!pending) state.OpeningDone = true;
-        }
-
-        private static bool CanProduce(AiState state, UnitType unit)
-        {
-            foreach (int i in state.Producers)
-                if (SpawnerRules.MayProduce(state.View.Buildings[i].Type, unit)) return true;
-            return false;
-        }
-
-        private static void RequestStep(AiContext ai, AiState state, BuildingType type, int step)
-        {
-            AiPlayConfig play = ai.Config.Play;
-            int2 near = state.Hq.Anchor;
-            float radius = play.BaseRadius;
-            int gap = 0;
-            if (type == BuildingType.GunTurret || type == BuildingType.Mine || type == BuildingType.Jammer || type == BuildingType.Radar)
-            {
-                // A defence in the opening goes towards its front (the Builder manager's spots, or its gathering point).
-                if (state.DefenceSpots.Count > 0) near = (int2)math.floor(state.DefenceSpots[0]);
-                else if (state.HasGatherPoint) near = state.GatherPoint;
-                radius = play.BaseRadius / 2f;
-            }
-            if (type != BuildingType.Miner && type != BuildingType.GunTurret && type != BuildingType.Mine) gap = play.BuildingGap;
-            state.RequestBuilding(type, near, radius, AiPriority.High, AiKeys.Of(AiKeys.Place, (int)type, 1000 + step), gap, save: true);
         }
     }
 }

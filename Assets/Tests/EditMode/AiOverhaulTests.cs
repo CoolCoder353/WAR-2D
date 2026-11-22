@@ -121,27 +121,25 @@ public class AiOverhaulTests
         AiStyleConfig style = ai.GetStyle(AiStyle.Balanced), varied = variation.Apply(style);
         Assert.That(variation.Varies, Is.False);
         Assert.AreEqual((style.FirstAttackSeconds, style.AttackArmySize, style.AttackIntervalSeconds), (varied.FirstAttackSeconds, varied.AttackArmySize, varied.AttackIntervalSeconds));
-        Assert.That(varied.BuildOrder, Is.EqualTo(style.BuildOrders[0]));
+        Assert.That(varied.Lean, Is.EqualTo(style.Lean));
         Assert.That(varied.ArmyMix, Is.EqualTo(style.ArmyMix));
         Assert.That(variation.GatherAngle, Is.Zero);
     }
 
     [Test]
-    public void VariedStylesStayInBoundsAndPickEveryOpening()
+    public void VariedStylesStayInBounds()
     {
         AiConfig ai = Game().Ai;
         AiStyleConfig style = ai.GetStyle(AiStyle.Balanced);
         float v = ai.Policy.Variation;
-        var openings = new HashSet<int>();
         for (uint seed = 1; seed <= 200; seed++)
         {
             AiStyleConfig s = new AiVariation(new AiDice(seed, 0f, 10f), ai.Policy).Apply(style);
             Assert.That(s.FirstAttackSeconds, Is.InRange(style.FirstAttackSeconds * (1f - v) - 1e-3f, style.FirstAttackSeconds * (1f + v) + 1e-3f));
             Assert.That(s.AttackArmySize, Is.InRange((int)math.floor(style.AttackArmySize * (1f - v)), (int)math.ceil(style.AttackArmySize * (1f + v))));
             foreach (KeyValuePair<UnitType, float> w in style.ArmyMix) Assert.That(s.ArmyMix[w.Key], Is.InRange(w.Value * (1f - v) - 1e-4f, w.Value * (1f + v) + 1e-4f));
-            openings.Add(System.Array.IndexOf(style.BuildOrders, s.BuildOrder));
+            for (int k = 0; k < s.Lean.Length; k++) Assert.That(s.Lean[k], Is.InRange(style.Lean[k] * (1f - v) - 1e-4f, style.Lean[k] * (1f + v) + 1e-4f), "v0.21 part 2: leanings vary like the rest");
         }
-        Assert.That(openings.Count, Is.EqualTo(style.BuildOrders.Length), "every opening gets played");
         AiStyleConfig a = new AiVariation(new AiDice(42, 0f, 10f), ai.Policy).Apply(style), b = new AiVariation(new AiDice(42, 0f, 10f), ai.Policy).Apply(style);
         Assert.AreEqual((a.FirstAttackSeconds, a.AttackArmySize), (b.FirstAttackSeconds, b.AttackArmySize), "same seed, same AI");
         Assert.That(style.ArmyMix, Is.Not.SameAs(a.ArmyMix), "the config's style is never changed");

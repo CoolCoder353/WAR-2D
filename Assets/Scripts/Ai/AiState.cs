@@ -19,6 +19,24 @@ namespace WAR2D.Ai
         public int Gap;
         /// <summary>True when it saves up for it: while it can't afford it, nothing requested after it is bought.</summary>
         public bool Save;
+        /// <summary>v0.21 part 2: the lane whose defence plot it takes (-1 any).</summary>
+        public int Lane;
+    }
+
+    /// <summary>v0.21 part 2 §6.1: a building a manager wants; the timeline decides when it becomes a request.</summary>
+    public struct Want
+    {
+        public WantCategory Category;
+        public BuildingType Type;
+        public int2 Near;
+        public float Radius;
+        /// <summary>0 to 1: how far below its target (1: none of it yet).</summary>
+        public float Need;
+        /// <summary>Extra weight on top of the strategy's (a deficit for Miners, an alarm for defences).</summary>
+        public float Urgency;
+        public int Key, Gap, Lane;
+        /// <summary>Its score this think (set by the timeline).</summary>
+        public float Score;
     }
 
     /// <summary>A unit a manager wants made (plan Task 7): the Production manager queues it on a producer that makes it.</summary>
@@ -98,7 +116,7 @@ namespace WAR2D.Ai
         public double PlayingSince = double.NaN;
         public double PlayingSeconds;
 
-        /// <summary>True once the style's build order is done or dropped (producers, defences and the army start then).</summary>
+        /// <summary>True once the planner leaves Open (its first producer and home Miners stand, or <c>OpenSeconds</c> pass): defences, raids and posts start then.</summary>
         public bool OpeningDone;
 
         // ---- counts this think ----
@@ -178,6 +196,18 @@ namespace WAR2D.Ai
         public readonly List<int> BaseRegions = new List<int>(4);
         /// <summary>v0.21 §7.2: the expansions (regions) it holds, a Miner of its own there (set by the Economy manager).</summary>
         public readonly List<int> HeldExpansions = new List<int>(4);
+        /// <summary>v0.21 part 2: the expansions (regions) it has claimed, held or not (set by the Economy manager).</summary>
+        public readonly List<int> Claimed = new List<int>(4);
+        /// <summary>v0.21 part 2 §5: its strategy now, since when, and why (set by the planner).</summary>
+        public AiStrategy Strategy = AiStrategy.Open;
+        public double StrategySince;
+        public string StrategyReason = "";
+        /// <summary>v0.21 part 2 §6: what the managers want built this think (cleared each think; the timeline picks from them).</summary>
+        public readonly List<Want> Wants = new List<Want>(32);
+        /// <summary>v0.21 part 2 §6.3: Builders added beyond its difficulty's while its backlog waits on Builders.</summary>
+        public int ExtraBuilders;
+        /// <summary>v0.21 part 2 §8.3: unit ids answering an alarm (the army leaves them alone).</summary>
+        public readonly HashSet<int> Responding = new HashSet<int>();
         /// <summary>v0.21 §7.2: the regions it grows into forward bases (set by the Spending manager).</summary>
         public readonly List<int> ForwardRegions = new List<int>(4);
         /// <summary>v0.21 §7.1: money piles up past every other way to spend it: it fortifies (more Mines, wall layers).</summary>
@@ -221,6 +251,7 @@ namespace WAR2D.Ai
             Combat.Clear();
             BuildRequests.Clear();
             UnitRequests.Clear();
+            Wants.Clear();
 
             HasHq = false;
             float upkeep = 0f, income = 0f, buildingUpkeep = 0f;
@@ -397,8 +428,16 @@ namespace WAR2D.Ai
         // ---- requests ----
 
         /// <summary>Asks the Builder manager for a building near a tile (it searches, pays and places it this think or a later one).</summary>
-        public void RequestBuilding(BuildingType type, int2 near, float radius, float priority, int key, int gap = 0, bool save = false) =>
-            BuildRequests.Add(new BuildRequest { Type = type, Near = near, Radius = radius, Priority = priority, Key = key, Gap = gap, Save = save });
+        public void RequestBuilding(BuildingType type, int2 near, float radius, float priority, int key, int gap = 0, bool save = false, int lane = -1) =>
+            BuildRequests.Add(new BuildRequest { Type = type, Near = near, Radius = radius, Priority = priority, Key = key, Gap = gap, Save = save, Lane = lane });
+
+        /// <summary>
+        /// v0.21 part 2 §6.1: something a manager wants built. The timeline scores it by the strategy and style, budgets money
+        /// and Builders, and turns the best into requests (<see cref="RequestBuilding"/>) when they can start soon.
+        /// <paramref name="need"/>: 0 to 1, how far below its target; <paramref name="urgency"/>: extra weight (a deficit, an alarm).
+        /// </summary>
+        public void Want(WantCategory category, BuildingType type, int2 near, float radius, float need, int key, int gap = 0, int lane = -1, float urgency = 0f) =>
+            Wants.Add(new Want { Category = category, Type = type, Near = near, Radius = radius, Need = need, Key = key, Gap = gap, Lane = lane, Urgency = urgency });
 
         /// <summary>
         /// Its own buildings of a type within a square of half-side <paramref name="radius"/> around a point (blueprints and

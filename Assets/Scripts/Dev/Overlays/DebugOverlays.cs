@@ -14,7 +14,7 @@ namespace WAR2D.Dev.Overlays
 {
     /// <summary>
     /// Development-build overlays over the map: one point-filtered sprite per grid layer and one line mesh. Server
-    /// layers draw only in the host process. Toggled from the API (<c>overlay</c>), the console, or F1–F9.
+    /// layers draw only in the host process. Toggled from the API (<c>overlay</c>), the console, or F1–F10.
     /// With every layer off it does nothing.
     /// </summary>
     public sealed class DebugOverlays : MonoBehaviour
@@ -25,6 +25,7 @@ namespace WAR2D.Dev.Overlays
         {
             new FootprintsLayer(), new FogLayer(), new HashLayer(),
             new FlowLayer(), new RoutesLayer(), new TargetsLayer(), new SectorsLayer(), new InterestLayer(), new TerrainChangesLayer(),
+            new AiLayer(),
         };
         private readonly HashSet<OverlayLayer> on = new HashSet<OverlayLayer>();
         private readonly Dictionary<OverlayLayer, (SpriteRenderer sprite, Texture2D texture, OverlayCanvas canvas)> views = new Dictionary<OverlayLayer, (SpriteRenderer, Texture2D, OverlayCanvas)>();
@@ -51,7 +52,7 @@ namespace WAR2D.Dev.Overlays
             if (enable && layer.ServerOnly && !NetworkServer.active) throw new DebugError($"'{layer.Name}' reads server data: use the host process");
             if (args != null) layer.Args = args;
             if (enable && on.Add(layer)) SettledSnapshot.Wanted++;
-            if (!enable && on.Remove(layer)) { SettledSnapshot.Wanted--; Hide(layer); }
+            if (!enable && on.Remove(layer)) { SettledSnapshot.Wanted--; Hide(layer); if (layer is AiLayer ai) ai.Release(); }
             return Enabled.ToArray();
         }
 
@@ -61,7 +62,11 @@ namespace WAR2D.Dev.Overlays
             if (k != null)
                 foreach (OverlayLayer l in layers)
                     if (KeyFor(l.Hotkey) is Key key && k[key].wasPressedThisFrame)
+                    {
+                        // Shift+F10 with the AI layer on: the next AI seat, not off.
+                        if (l is AiLayer ai && on.Contains(l) && k.shiftKey.isPressed) { ai.NextSeat(); continue; }
                         try { Set(l.Name, !on.Contains(l), null); } catch (DebugError e) { Logging.WarLog.Warn(Logging.LogCategory.Dev, e.Message); }
+                    }
 
             // Playtest 2026-11-10: a layer switched on in a match stayed on in the main menu, over the menu battle. Leaving the
             // match (no networking left) switches every layer off.
@@ -106,6 +111,15 @@ namespace WAR2D.Dev.Overlays
             DrawLines(lines);
         }
 
+        /// <summary>v0.21 part 2 §3.3: the AI layer's side panel, at the screen's right edge.</summary>
+        private void OnGUI()
+        {
+            if (on.Count == 0) return;
+            foreach (OverlayLayer l in on)
+                if (l is AiLayer ai && ai.Brain is IAiBrainDebug brain && brain.Snapshot is AiDebugSnapshot s)
+                    AiPanel.Draw(s, brain, new Rect(Screen.width - 452, 12, 440, Screen.height - 24));
+        }
+
         private SpriteRenderer NewSprite(string name)
         {
             var go = new GameObject("Overlay " + name);
@@ -140,7 +154,7 @@ namespace WAR2D.Dev.Overlays
         private static Key? KeyFor(KeyCode code) => code switch
         {
             KeyCode.F1 => Key.F1, KeyCode.F2 => Key.F2, KeyCode.F3 => Key.F3, KeyCode.F4 => Key.F4, KeyCode.F5 => Key.F5,
-            KeyCode.F6 => Key.F6, KeyCode.F7 => Key.F7, KeyCode.F8 => Key.F8, KeyCode.F9 => Key.F9, _ => null,
+            KeyCode.F6 => Key.F6, KeyCode.F7 => Key.F7, KeyCode.F8 => Key.F8, KeyCode.F9 => Key.F9, KeyCode.F10 => Key.F10, _ => null,
         };
 
         private void OnDestroy() { Detach(); if (Instance == this) Instance = null; }

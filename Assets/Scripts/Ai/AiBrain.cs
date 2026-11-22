@@ -9,7 +9,7 @@ namespace WAR2D.Ai
     /// asks every manager for proposals, and spends its <see cref="ActionBudget"/> on them, highest priority first.
     /// It acts only through <see cref="AiAction.Execute"/> (that is, <see cref="PlayerActions"/>).
     /// </summary>
-    public sealed class AiBrain : IAiBrain, IAiBrainStatus
+    public sealed class AiBrain : IAiBrain, IAiBrainStatus, IAiBrainDebug
     {
         private readonly IAiManager[] managers;
 
@@ -30,6 +30,12 @@ namespace WAR2D.Ai
             Context = new AiContext(owner, Difficulty, start, Style, config, game, Board, Budget, Dice, Variation);
             Context.SwitchStyle = SetStyle;
             this.managers = managers ?? StandardManagers();
+            managerNames = new string[this.managers.Length];
+            managerTicks = new long[this.managers.Length];
+            for (int i = 0; i < this.managers.Length; i++) managerNames[i] = this.managers[i].GetType().Name.Replace("Manager", "");
+            Context.Log = new AiLog(config.Planner.LogSize);
+            Budget.Dropped = (action, key, priority) =>
+                Context.Log.Add(Context.Now, AiLogKind.Dropped, "Budget", key, action.Tile, () => $"{action.Kind} (priority {priority:0.#}) waited too long");
             Execute = action => action.Execute(Owner);
             take = action =>
             {
@@ -64,8 +70,8 @@ namespace WAR2D.Ai
         /// <summary>The managers every brain runs, in the order they propose (spec §5.3).</summary>
         public static IAiManager[] StandardManagers() => new IAiManager[]
         {
-            new OpeningManager(), new StrategyManager(), new EconomyManager(), new SpendingManager(), new BuilderManager(), new ProductionManager(),
-            new ScoutingManager(), new RaidManager(), new PostManager(), new ArmyManager(), new DiplomacyManager(), new ConcedeManager(),
+            new OpeningManager(), new StrategyManager(), new PlannerManager(), new EconomyManager(), new SpendingManager(), new BuilderManager(), new ProductionManager(),
+            new ScoutingManager(), new RaidManager(), new PostManager(), new AlarmManager(), new ArmyManager(), new DiplomacyManager(), new ConcedeManager(),
         };
 
         public int Owner { get; }
@@ -148,6 +154,20 @@ namespace WAR2D.Ai
                 ["forwardStarted"] = Manager<SpendingManager>()?.ForwardBasesStarted ?? 0,
                 ["postsTaken"] = Manager<PostManager>()?.Taken ?? 0,
                 ["breaches"] = army?.BreachesStarted ?? 0,
+                ["managerMs"] = ManagerMs(),
+                ["builderPartsMs"] = BuilderParts(),
+                ["cancels"] = CancelCounts(),
+                ["unstarted"] = Unstarted(),
+                ["waitFirstMean"] = WaitFirst(mean: true),
+                ["waitFirstMax"] = WaitFirst(mean: false),
+                ["oldRuleCancels"] = Manager<BuilderManager>()?.OldRuleCancels ?? 0,
+                ["strategy"] = s.Strategy.ToString(), ["strategyReason"] = s.StrategyReason, ["strategyChanges"] = Manager<PlannerManager>()?.Changes ?? 0,
+                ["timeline"] = TimelineLines(), ["extraBuilders"] = s.ExtraBuilders, ["layouts"] = Context.Layouts.All.Count, ["layoutsDrawn"] = Context.Layouts.Drawn,
+                ["expansionsTurreted"] = ExpansionPackages.Readout(Context).turreted, ["expansionsHeld"] = ExpansionPackages.Readout(Context).held,
+                ["claimToTurret"] = Round(ExpansionPackages.Readout(Context).claimToTurret),
+                ["alarmsOpened"] = Manager<AlarmManager>()?.Opened ?? 0, ["alarmsOpen"] = Manager<AlarmManager>()?.Open.Count ?? 0,
+                ["alarmResponse"] = Round(Mean(Manager<AlarmManager>()?.ResponseSum ?? 0, Manager<AlarmManager>()?.Responses ?? 0)),
+                ["alarmArrival"] = Round(Mean(Manager<AlarmManager>()?.ArrivalSum ?? 0, Manager<AlarmManager>()?.Arrivals ?? 0)),
                 ["need"] = army != null ? army.Need(Context) : 0f,
             };
         }
@@ -207,19 +227,101 @@ namespace WAR2D.Ai
             Context.View = view;
             Budget.Refill(view.Time);
             Context.Attentive = Dice.Next() < Difficulty.Attention;
+            long b0 = System.Diagnostics.Stopwatch.GetTimestamp();
             Board.Observe(view);
             if (view.State == GameState.Playing && !double.IsNaN(lastViewTime)) Earned += view.Income * (view.Time - lastViewTime);
             lastViewTime = view.Time;
             UpdateReach(view);
             Context.State.Update(view);
             Board.UpdateModels(view, Context.State.PlayingSeconds, Context.Policy, Context.Game);
-            foreach (IAiManager manager in managers)
+            brainTicks += System.Diagnostics.Stopwatch.GetTimestamp() - b0;
+            for (int i = 0; i < managers.Length; i++)
             {
-                Context.ArmyPool = manager is ArmyManager || manager is ScoutingManager || manager is RaidManager || manager is PostManager;
+                IAiManager manager = managers[i];
+                Context.ArmyPool = manager is ArmyManager || manager is ScoutingManager || manager is RaidManager || manager is PostManager || manager is AlarmManager;
+                Context.Manager = managerNames[i];
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 manager.Think(Context);
+                managerTicks[i] += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
             }
             Context.ArmyPool = false;
+            Context.Manager = "";
             Budget.Spend(view.Time, take);
+            if (DebugEnabled)
+            {
+                snapshot ??= new AiDebugSnapshot();
+                AiDebugView.Fill(this, snapshot);
+                snapshot.Time = view.Time;
+            }
         }
+
+        private string[] TimelineLines()
+        {
+            var lines = new System.Collections.Generic.List<string>();
+            Context.Timeline.Describe(lines);
+            return lines.ToArray();
+        }
+
+        private static double Mean(double sum, int n) => n > 0 ? sum / n : double.NaN;
+
+        private static double Round(double v) => double.IsNaN(v) ? -1 : System.Math.Round(v, 1);
+
+        private System.Collections.Generic.Dictionary<string, int> CancelCounts()
+        {
+            var d = new System.Collections.Generic.Dictionary<string, int>();
+            foreach (var e in Context.Cancels) d[e.Key.ToString()] = e.Value;
+            return d;
+        }
+
+        private System.Collections.Generic.List<object> Unstarted()
+        {
+            var raw = new System.Collections.Generic.List<(int id, BuildingType type, double waited)>();
+            Manager<BuilderManager>()?.Unstarted(Context, raw);
+            var list = new System.Collections.Generic.List<object>();
+            foreach (var u in raw) list.Add(new System.Collections.Generic.Dictionary<string, object> { ["id"] = u.id, ["type"] = u.type.ToString(), ["waited"] = System.Math.Round(u.waited, 1) });
+            return list;
+        }
+
+        private double WaitFirst(bool mean)
+        {
+            BuilderManager b = Manager<BuilderManager>();
+            if (b == null || b.WaitFirstCount == 0) return 0;
+            return System.Math.Round(mean ? b.WaitFirstSum / b.WaitFirstCount : b.WaitFirstMax, 1);
+        }
+
+        private readonly string[] managerNames;
+        private System.Collections.Generic.Dictionary<string, double> BuilderParts()
+        {
+            var d = new System.Collections.Generic.Dictionary<string, double>();
+            BuilderManager b = Manager<BuilderManager>();
+            if (b != null && Thinks > 0) foreach (var e in b.PartMs) d[e.Key] = System.Math.Round(e.Value / Thinks, 3);
+            return d;
+        }
+
+        private long[] managerTicks;
+        private long brainTicks;
+
+        /// <summary>Mean milliseconds per think spent in each manager so far (dev reads, for the perf gate's AI part).</summary>
+        private System.Collections.Generic.Dictionary<string, double> ManagerMs()
+        {
+            var d = new System.Collections.Generic.Dictionary<string, double>();
+            d["(view, reach, state)"] = Thinks > 0 ? System.Math.Round(brainTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Thinks, 3) : 0;
+            for (int i = 0; i < managers.Length; i++)
+                d[managerNames[i]] = Thinks > 0 ? System.Math.Round(managerTicks[i] * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Thinks, 3) : 0;
+            return d;
+        }
+        private AiDebugSnapshot snapshot;
+
+        /// <inheritdoc/>
+        public bool DebugEnabled { get => Context.Log.Enabled; set => Context.Log.Enabled = value; }
+
+        /// <inheritdoc/>
+        public AiDebugSnapshot Snapshot => snapshot;
+
+        /// <inheritdoc/>
+        public void ReadLog(double since, AiLogKind? kind, int limit, System.Collections.Generic.List<AiLogLine> into) => Context.Log.Read(since, kind, limit, into);
+
+        /// <inheritdoc/>
+        public System.Collections.Generic.IReadOnlyDictionary<AiCancelReason, int> Cancels => Context.Cancels;
     }
 }

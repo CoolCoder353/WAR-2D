@@ -284,8 +284,8 @@
     <!-- BuildOrder: buildings to place and units to queue, in order, after the HQ (several: one is picked per match). ArmyMix: unit weights before counters.
          Producers: producer buildings kept (the HQ aside). Turrets, Jammers and Bombs: per defended spot. -->
     <Style name="Rusher">  <!-- early Barracks, Scouts and Tanks, attacks early and often, expands late -->
-      <BuildOrder>Miner Miner Barracks Builder Scout Tank Tank Miner Barracks Tank Tank Tank Flamethrower</BuildOrder>  <!-- two Barracks -->
-      <BuildOrder>Miner Barracks Miner Scout Scout Tank Builder Tank Miner Tank Flamethrower Tank</BuildOrder>          <!-- Scouts first, one Barracks longer -->
+      <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
+      <Lean><Economy>0.9</Economy><Production>1.3</Production><Army>1.4</Army><Defence>0.6</Defence><Intel>0.6</Intel><Expansion>0.7</Expansion></Lean>  <!-- v0.21 part 2: leaning per want category (early Barracks and army, little defence); multiplies the strategy weights -->
       <ArmyMix>Scout:2 Tank:6 Flamethrower:2 Bomber:1 Heavy:1</ArmyMix>
       <Producers>Barracks:3 HeavyFactory:1 SiegeWorkshop:1</Producers>
       <Miners>4</Miners>
@@ -313,8 +313,8 @@
       <MaxWallLayers>1</MaxWallLayers>      <!-- v0.21: wall lines per walled lane while money piles up -->
     </Style>
     <Style name="Turtle">  <!-- walls, turrets, Jammers and bombs at its chokepoints; a big Heavy and Artillery army later -->
-      <BuildOrder>Miner Miner Builder Miner Barracks GunTurret Miner Builder HeavyFactory Radar Jammer</BuildOrder>  <!-- a turret first (v0.20: one, at 400) -->
-      <BuildOrder>Miner Miner Builder Miner Miner HeavyFactory GunTurret Builder Heavy Heavy Radar</BuildOrder>         <!-- Heavies first -->
+      <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
+      <Lean><Economy>1.0</Economy><Production>0.9</Production><Army>0.9</Army><Defence>1.5</Defence><Intel>1.2</Intel><Expansion>0.8</Expansion></Lean>  <!-- v0.21 part 2: leaning per want category (defence and watching first); multiplies the strategy weights -->
       <ArmyMix>Tank:2 Heavy:4 Artillery:4 Sniper:2 Flamethrower:1 Digger:1</ArmyMix>
       <Producers>Barracks:1 HeavyFactory:2 SiegeWorkshop:1</Producers>
       <Miners>6</Miners>
@@ -342,8 +342,8 @@
       <MaxWallLayers>3</MaxWallLayers>      <!-- v0.21: wall lines per walled lane while money piles up -->
     </Style>
     <Style name="Expander">  <!-- takes expansions early, more Miners, a mid-game army -->
-      <BuildOrder>Miner Miner Builder Miner Miner Builder Barracks Miner Tank Tank Scout</BuildOrder>  <!-- Miners, then a Barracks -->
-      <BuildOrder>Miner Miner Barracks Builder Miner Tank Miner Builder Miner Tank Scout</BuildOrder>   <!-- an early Barracks for safety -->
+      <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
+      <Lean><Economy>1.3</Economy><Production>0.9</Production><Army>0.9</Army><Defence>0.9</Defence><Intel>0.8</Intel><Expansion>1.5</Expansion></Lean>  <!-- v0.21 part 2: leaning per want category (Miners and expansions first); multiplies the strategy weights -->
       <ArmyMix>Scout:1 Tank:5 Flamethrower:2 Heavy:2 Artillery:1 Sniper:1</ArmyMix>
       <Producers>Barracks:2 HeavyFactory:1 SiegeWorkshop:1</Producers>
       <Miners>6</Miners>
@@ -371,9 +371,8 @@
       <MaxWallLayers>2</MaxWallLayers>      <!-- v0.21: wall lines per walled lane while money piles up -->
     </Style>
     <Style name="Balanced">  <!-- a bit of each; what Random picks by default -->
-      <BuildOrder>Miner Miner Builder Barracks Miner Scout Tank Tank Miner HeavyFactory Tank Heavy</BuildOrder>  <!-- fast Heavy Factory -->
-      <BuildOrder>Miner Miner Builder Barracks Miner Scout Tank Barracks Tank Miner Tank Flamethrower</BuildOrder>  <!-- two Barracks -->
-      <BuildOrder>Miner Miner Builder Miner Miner Barracks Builder Miner Scout Tank Tank Tank</BuildOrder>          <!-- greedy -->
+      <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
+      <Lean><Economy>1</Economy><Production>1</Production><Army>1</Army><Defence>1</Defence><Intel>1</Intel><Expansion>1</Expansion></Lean>  <!-- v0.21 part 2: leaning per want category (even); multiplies the strategy weights -->
       <ArmyMix>Scout:1 Tank:4 Flamethrower:2 Heavy:2 Artillery:1 Sniper:1 Digger:1 Bomber:1</ArmyMix>
       <Producers>Barracks:2 HeavyFactory:1 SiegeWorkshop:1</Producers>
       <Miners>5</Miners>
@@ -445,6 +444,44 @@
       <FortifyMines>2</FortifyMines>           <!-- Mines added per defended spot while it fortifies -->
       <OverflowSeconds>60</OverflowSeconds>    <!-- more expansions, forward bases and fortifying wait for this much income in hand (and 4 x BankHigh), past the opening -->
     </Warpath>
+    <Planner>  <!-- v0.21 part 2: the planner, the decision log, blueprint rules -->
+      <LogSize>512</LogSize>                   <!-- decision log lines kept per AI (dev only) -->
+      <UnreachableTries>2</UnreachableTries>   <!-- a blueprint's Builders stopping short of it this many times in a row cancel it as unreachable -->
+      <StrategySeconds>5</StrategySeconds>     <!-- seconds between strategy checks (Open, Grow, Tech, Push, Hold, Recover) -->
+      <MinStrategySeconds>20</MinStrategySeconds> <!-- a strategy is kept this long at least (Hold and Recover come at once) -->
+      <HoldRatio>1.3</HoldRatio>               <!-- enemy army near its bases over its own by this: Hold -->
+      <RecoverLoss>0.25</RecoverLoss>          <!-- this share of its buildings' worth lost ... -->
+      <RecoverSeconds>90</RecoverSeconds>      <!-- ... within this many seconds: Recover -->
+      <TechIncome>120</TechIncome>             <!-- income per producer over which (no threat, a producer type missing) it techs -->
+      <OpenSeconds>180</OpenSeconds>           <!-- Open ends when its first producer and its style's Miners stand, or after this -->
+      <TimelineLength>8</TimelineLength>       <!-- items on its build timeline -->
+      <ProjectSeconds>60</ProjectSeconds>      <!-- seconds of income it counts on when reserving money ahead -->
+      <StartWithinSeconds>20</StartWithinSeconds> <!-- it places a blueprint only when a Builder can start it this soon -->
+      <BuilderWaitSeconds>30</BuilderWaitSeconds> <!-- items waiting this long on Builders add a Builder -->
+      <ExtraBuilders>2</ExtraBuilders>         <!-- most Builders added beyond its difficulty's for a backlog -->
+      <CategoryWeights>  <!-- weight per strategy and want category (Economy, Production, Army, Defence, Intel, Expansion) -->
+        <Open><Economy>2</Economy><Production>1.5</Production><Army>0.8</Army><Defence>0.5</Defence><Intel>0.3</Intel><Expansion>0.2</Expansion></Open>
+        <Grow><Economy>1.5</Economy><Production>1.2</Production><Army>1</Army><Defence>0.8</Defence><Intel>0.6</Intel><Expansion>1.2</Expansion></Grow>
+        <Tech><Economy>1</Economy><Production>1.6</Production><Army>1</Army><Defence>0.8</Defence><Intel>0.8</Intel><Expansion>0.8</Expansion></Tech>
+        <Push><Economy>1</Economy><Production>1.4</Production><Army>1.5</Army><Defence>0.6</Defence><Intel>0.5</Intel><Expansion>0.6</Expansion></Push>
+        <Hold><Economy>1</Economy><Production>0.8</Production><Army>1.5</Army><Defence>2</Defence><Intel>0.6</Intel><Expansion>0.3</Expansion></Hold>
+        <Recover><Economy>2</Economy><Production>1</Production><Army>1.2</Army><Defence>1.5</Defence><Intel>0.5</Intel><Expansion>0.3</Expansion></Recover>
+      </CategoryWeights>
+    </Planner>
+    <Layout>  <!-- v0.21 part 2: base layouts -->
+      <CorridorWidth>3</CorridorWidth>         <!-- tiles across a corridor kept free of buildings (base to gems, exits, expansions) -->
+      <DefenceReach>10</DefenceReach>          <!-- a defence plot stands at most this far past its base's buildings -->
+      <PlotFailLimit>2</PlotFailLimit>         <!-- a plot failing its placement check this often is dropped -->
+      <LayoutSeconds>120</LayoutSeconds>       <!-- a layout is redrawn at least this often (perf: 60 was costly with 7 AIs) -->
+      <LayoutTilesPerThink>4096</LayoutTilesPerThink> <!-- most tiles a layout's route search visits -->
+    </Layout>
+    <Defence>  <!-- v0.21 part 2: alarms, responses, expansion turrets -->
+      <AlarmRadius>12</AlarmRadius>            <!-- an enemy this close to an own building raises an alarm -->
+      <AlarmQuietSeconds>10</AlarmQuietSeconds> <!-- an alarm closes after this long with no enemy seen -->
+      <ResponseAdvantage>1.3</ResponseAdvantage> <!-- a response wants this advantage over the enemy there -->
+      <MainResponseShare>0.5</MainResponseShare> <!-- an enemy over this share of its army is the main army's to meet -->
+      <ExpansionTurretAfter>300</ExpansionTurretAfter> <!-- Easy builds expansion turrets from this play second -->
+    </Defence>
     <Play>  <!-- plan Task 7: how every AI plays, the same at every difficulty and style (sizes and pacing; behaviour is above) -->
       <OptionRadius>18</OptionRadius>                  <!-- tiles around a start option counted for gems and open ground -->
       <OptionGemWeight>1.0</OptionGemWeight>           <!-- score per gem tile there -->
@@ -453,7 +490,6 @@
       <OptionExpansionReach>140</OptionExpansionReach>
       <OptionTeammateWeight>0.3</OptionTeammateWeight> <!-- score lost per tile from the nearest teammate's pick -->
       <ExpansionDistanceScale>120</ExpansionDistanceScale> <!-- v0.17: tiles from home that halve an expansion's score (gem worth over distance) -->
-      <OpeningSeconds>300</OpeningSeconds>             <!-- the build order is dropped after this, done or not -->
       <BaseRadius>24</BaseRadius>                      <!-- tiles from the HQ buildings go within -->
       <BuildingGap>1</BuildingGap>                     <!-- free tiles kept around producers, Radars and Jammers -->
       <PlacementTriesPerThink>600</PlacementTriesPerThink> <!-- anchors a placement search tries per think; longer searches go on next think -->
@@ -499,13 +535,12 @@
       <ScoutStopSeconds>90</ScoutStopSeconds>          <!-- a scout gives up a route stop it hasn't reached or seen in this long -->
       <ScoutsFullMapSize>1024</ScoutsFullMapSize>      <!-- a difficulty's Scouts all run on maps this big; smaller maps get fewer, at least one -->
       <MaxedAttackResources>1500</MaxedAttackResources> <!-- Normal, Hard: no upkeep room for another unit and this much in hand: attack without the strength check -->
-      <StuckBlueprintSeconds>60</StuckBlueprintSeconds> <!-- a blueprint with no progress this long is cancelled and its spot avoided -->
+      <StuckBlueprintSeconds>60</StuckBlueprintSeconds> <!-- a blueprint whose Builder stands at it this long with no progress is cancelled -->
       <RecallShare>0.3</RecallShare>                   <!-- a threat at its base worth this share of its attack group (and more than home holds) calls the attack back -->
       <MarchSlack>1.5</MarchSlack>                     <!-- the staging wait starts at the latest after the slowest unit's travel time times this -->
-      <MaxDefenceBlueprints>2</MaxDefenceBlueprints>   <!-- defence blueprints standing at once (more would hold Builders off Miners) -->
       <RegroupShare>0.5</RegroupShare>                 <!-- a lost fight at the front holding under this share of the group regroups instead of retreating -->
       <SaturatedSeconds>45</SaturatedSeconds>          <!-- a Miner search with no spot and nothing to explore marks that area full this long -->
-      <StuckPatch>4</StuckPatch>                       <!-- anchors this far around a cancelled stuck blueprint stay out of the search -->
+      <StuckPatch>4</StuckPatch>                       <!-- anchors this far around a blueprint cancelled as unreachable stay out of the search -->
     </Play>
     <Policy>  <!-- AI overhaul: the best play the managers know; Hard plays it as is, Easy and Normal through their handicaps -->
       <Builders>7</Builders>                         <!-- Builders at its base, at full Ambition (at least 2) -->

@@ -59,6 +59,9 @@ namespace WAR2D.Ai
 
         public int ActionsPerMinute { get; }
 
+        /// <summary>Called for each proposal that waited past <c>ProposalWaitSeconds</c> unspent (action, key, priority); dev log only.</summary>
+        public Action<AiAction, int, float> Dropped;
+
         /// <summary>Actions it may take now (both pools).</summary>
         public float Tokens => economyTokens + armyTokens;
 
@@ -111,7 +114,11 @@ namespace WAR2D.Ai
         public int Spend(double now, Func<AiAction, bool> execute)
         {
             for (int i = pending.Count - 1; i >= 0; i--)
-                if (now - pending[i].Since > waitSeconds) pending.RemoveAt(i);
+                if (now - pending[i].Since > waitSeconds)
+                {
+                    Dropped?.Invoke(pending[i].Action, pending[i].Key, pending[i].Priority);
+                    pending.RemoveAt(i);
+                }
             if (pending.Count == 0) return 0;
             pending.Sort(HighestFirst);
             int taken = 0;

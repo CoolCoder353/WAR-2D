@@ -54,6 +54,25 @@ namespace WAR2D.Dev.DebugApi
                 }
                 return list;
             });
+            r.Add("ailog", DebugRole.Server, "ailog owner [since=seconds] [kind=Cancel|Place|Order|Dropped|...] [limit=100]: an AI's decision log, oldest first (turns its log on; dev only)", a =>
+            {
+                GameCore core = GameCore.Instance ?? throw new DebugError("no GameCore");
+                int owner = DebugArgs.Int(a, "owner");
+                if (!core.AiPlayers.TryGetValue(owner, out AiSeat seat) || !(seat.Brain is IAiBrainDebug brain)) throw new DebugError($"no AI brain for owner {owner}");
+                brain.DebugEnabled = true;
+                AiLogKind? kind = null;
+                if (DebugArgs.Has(a, "kind"))
+                {
+                    if (!System.Enum.TryParse(DebugArgs.Str(a, "kind"), true, out AiLogKind k)) throw new DebugError("kind: Strategy, Plan, Place, Cancel, Dropped, Order or Alarm");
+                    kind = k;
+                }
+                var lines = new System.Collections.Generic.List<AiLogLine>();
+                brain.ReadLog(DebugArgs.Has(a, "since") ? DebugArgs.Float(a, "since") : 0, kind, DebugArgs.Has(a, "limit") ? DebugArgs.Int(a, "limit") : 100, lines);
+                var list = new System.Collections.Generic.List<object>();
+                foreach (AiLogLine l in lines)
+                    list.Add(new System.Collections.Generic.Dictionary<string, object> { ["t"] = System.Math.Round(l.Time, 1), ["kind"] = l.Kind.ToString(), ["by"] = l.Manager, ["tile"] = new[] { l.Tile.x, l.Tile.y }, ["text"] = l.Text });
+                return list;
+            });
             r.Add("timescale", DebugRole.Server, "timescale [n]: run the match n times faster (the tick runs up to n times per frame; dev only); no n answers the current scale", a =>
             {
                 if (!DevApi.Allowed) throw new DebugError("dev only (-perf, the editor or a dev build)");

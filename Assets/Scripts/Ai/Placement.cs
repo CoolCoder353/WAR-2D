@@ -43,6 +43,9 @@ namespace WAR2D.Ai
     {
         private readonly AiState state;
         private byte[] used = Array.Empty<byte>();
+        /// <summary>v0.21 part 2 §7.1: tiles its layouts keep free (corridors); no building but a Miner goes on one.</summary>
+        private byte[] corridor = Array.Empty<byte>();
+        private readonly List<int> corridorMarked = new List<int>(1024);
         private readonly List<int> marked = new List<int>(1024);
         private TeamView view;
         private readonly Func<int2, TileType> tileAt;
@@ -72,6 +75,28 @@ namespace WAR2D.Ai
             }
             foreach (PendingBuilding p in state.Pending) Mark(p.Anchor, state.SizeOf(p.Type));
         }
+
+        /// <summary>Marks every layout's corridors (call when a layout is drawn or dropped).</summary>
+        public void SetCorridors(IReadOnlyList<BaseLayout> layouts)
+        {
+            if (view == null) return;
+            int cells = view.Width * view.Height;
+            if (corridor.Length != cells) { corridor = new byte[cells]; corridorMarked.Clear(); }
+            foreach (int i in corridorMarked) corridor[i] = 0;
+            corridorMarked.Clear();
+            foreach (BaseLayout l in layouts)
+                foreach (int2 t in l.Corridor)
+                {
+                    if (t.x < 0 || t.y < 0 || t.x >= view.Width || t.y >= view.Height) continue;
+                    int i = t.y * view.Width + t.x;
+                    if (corridor[i] != 0) continue;
+                    corridor[i] = 1;
+                    corridorMarked.Add(i);
+                }
+        }
+
+        /// <summary>True when a layout keeps the tile free.</summary>
+        public bool IsCorridor(int2 t) => t.x >= 0 && t.y >= 0 && view != null && t.x < view.Width && t.y < view.Height && corridor.Length == view.Width * view.Height && corridor[t.y * view.Width + t.x] != 0;
 
         /// <summary>Reserves a footprint it is about to place (so this think's other searches avoid it).</summary>
         public void Reserve(BuildingType type, int2 anchor) => Mark(anchor, state.SizeOf(type));
@@ -188,6 +213,7 @@ namespace WAR2D.Ai
                     bool inside = x >= 0 && y >= 0 && x < size.x && y < size.y;
                     if (!inside) { if (IsUsed(t)) return false; continue; }
                     if (view.TileAt(t) != TileType.Ground || IsUsed(t)) return false;
+                    if (avoidGems && !hq && IsCorridor(t)) return false; // v0.21 part 2: corridors stay free (Miners pass avoidGems false)
                     if (!hq && !Explored(t)) return false;
                     if (hq && options && !InOwnOptions(t)) return false;
                     if (avoidGems && (TileRules.IsGem(view.TileAt(t + new int2(1, 0))) || TileRules.IsGem(view.TileAt(t - new int2(1, 0))) ||

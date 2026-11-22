@@ -99,6 +99,9 @@ namespace WAR2D.Ai
         public int BreachesStarted { get; private set; }
 
         /// <summary>The breach it is making, for <c>aistate</c> (dev reads), or empty.</summary>
+        /// <summary>The breach tiles it plans to break (dev reads).</summary>
+        internal IReadOnlyList<int2> Breach => breach;
+
         public string BreachStatus => breach.Count > 0 ? $"{breach[0].x},{breach[0].y} ({breach.Count} tiles){(double.IsNaN(breachReached) ? "" : " at the wall")}" : "";
 
         /// <summary>Where the group's orders go: the breach while there is one, else the target.</summary>
@@ -122,7 +125,7 @@ namespace WAR2D.Ai
         private bool recordTurrets;
         private int2 recordTarget;
 
-        private static bool Busy(AiState state, int id) => state.Scouts.Contains(id) || state.Raiders.Contains(id) || state.Posted.Contains(id);
+        private static bool Busy(AiState state, int id) => state.Scouts.Contains(id) || state.Raiders.Contains(id) || state.Posted.Contains(id) || state.Responding.Contains(id);
 
         public void Think(AiContext ai)
         {

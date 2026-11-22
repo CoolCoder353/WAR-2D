@@ -45,6 +45,13 @@ public sealed class AiBench : MonoBehaviour
         public int giveUps;
         /// <summary>v0.21: posts taken, forward bases started, breaches started.</summary>
         public int postsTaken, forwardBases, breaches;
+        /// <summary>v0.21 part 2: cancels by reason, seconds from a blueprint's placement to its first progress (mean, longest), and blueprints the old stuck rule would have cancelled.</summary>
+        public Dictionary<string, int> cancels = new Dictionary<string, int>();
+        public float waitFirstMean, waitFirstMax;
+        public int oldRuleCancels;
+        /// <summary>v0.21 part 2 phases 2 to 4: strategy changes, held expansions with a turret (at the end), seconds from a claim to its first turret, alarms and the seconds to their response order and to arrival (-1: none).</summary>
+        public int strategyChanges, expansionsTurreted, expansionsHeld, alarmsOpened;
+        public float claimToTurret = -1f, alarmResponse = -1f, alarmArrival = -1f;
         [JsonIgnore] public int nextMinute;
     }
 
@@ -220,6 +227,17 @@ public sealed class AiBench : MonoBehaviour
         if (status.TryGetValue("postsTaken", out object pt)) r.postsTaken = Convert.ToInt32(pt);
         if (status.TryGetValue("forwardStarted", out object fs)) r.forwardBases = Convert.ToInt32(fs);
         if (status.TryGetValue("breaches", out object br)) r.breaches = Convert.ToInt32(br);
+        if (status.TryGetValue("cancels", out object cn) && cn is Dictionary<string, int> cancels) r.cancels = new Dictionary<string, int>(cancels);
+        if (status.TryGetValue("waitFirstMean", out object wm)) r.waitFirstMean = Convert.ToSingle(wm);
+        if (status.TryGetValue("waitFirstMax", out object wx)) r.waitFirstMax = Convert.ToSingle(wx);
+        if (status.TryGetValue("oldRuleCancels", out object oc)) r.oldRuleCancels = Convert.ToInt32(oc);
+        if (status.TryGetValue("strategyChanges", out object sc2)) r.strategyChanges = Convert.ToInt32(sc2);
+        if (status.TryGetValue("expansionsTurreted", out object et) && seat.Player.state == PlayerState.Playing) r.expansionsTurreted = Convert.ToInt32(et);
+        if (status.TryGetValue("expansionsHeld", out object eh) && seat.Player.state == PlayerState.Playing) r.expansionsHeld = Convert.ToInt32(eh);
+        if (status.TryGetValue("claimToTurret", out object ct)) r.claimToTurret = Convert.ToSingle(ct);
+        if (status.TryGetValue("alarmsOpened", out object ao)) r.alarmsOpened = Convert.ToInt32(ao);
+        if (status.TryGetValue("alarmResponse", out object ar)) r.alarmResponse = Convert.ToSingle(ar);
+        if (status.TryGetValue("alarmArrival", out object aa)) r.alarmArrival = Convert.ToSingle(aa);
         if (seat.Player.state == PlayerState.Playing) r.finalResources = seat.Player.Resources;
         if (played >= r.nextMinute * 60f && seat.Player.state == PlayerState.Playing)
         {
