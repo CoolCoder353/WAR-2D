@@ -173,8 +173,8 @@ if [[ -n "${AI_BENCH_CONFIG:-}" ]]; then cp "$AI_BENCH_CONFIG" "$dir/GameConfig.
 [[ -n "${AI_BENCH_SPEED:-}" ]] && extra+=(-benchSpeed "$AI_BENCH_SPEED")
 [[ -n "${AI_BENCH_MISTAKES:-}" ]] && extra+=(-benchMistakes "$AI_BENCH_MISTAKES")
 if [[ -n "${AI_BENCH_CHAMPION:-}" ]]; then
-  node tools/ai-champion.js merge "$AI_BENCH_CHAMPION" "${AI_BENCH_CONFIG:-Assets/Resources/GameConfig.xml}" "$dir/champion.xml"
-  extra+=(-benchChampion "$dir/champion.xml")
+  node tools/ai-champion.js merge "$AI_BENCH_CHAMPION" "${AI_BENCH_CONFIG:-Assets/Resources/GameConfig.xml}" "$dir/$AI_BENCH_CHAMPION.xml"
+  extra+=(-benchChampion "$dir/$AI_BENCH_CHAMPION.xml")
 fi
 
 # The job list: name, size, seed, seat A, seat B (Difficulty:Style).
