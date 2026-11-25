@@ -1,0 +1,206 @@
+using System.Collections.Generic;
+using Config;
+using Unity.Mathematics;
+using WAR2D.AiView;
+
+namespace WAR2D.Ai
+{
+    /// <summary>v0.21.3 §6.1 steps 4 to 6, §6.2: deadlines, fitting plans into the projection, and dispatching due steps.</summary>
+    public sealed partial class CommanderManager
+    {
+        /// <summary>Seconds between log lines that a plan doesn't fit.</summary>
+        private const double UnfitLogSeconds = 30;
+
+        private static readonly System.Comparison<Objective> FitOrder = (a, b) =>
+        {
+            bool da = a.Kind == ObjectiveKind.Defend, db = b.Kind == ObjectiveKind.Defend;
+            if (da != db) return da ? -1 : 1;
+            int c = b.Value.CompareTo(a.Value);
+            return c != 0 ? c : a.Id.CompareTo(b.Id);
+        };
+
+        private readonly Dictionary<BuildingType, int> producerCounts = new Dictionary<BuildingType, int>();
+        private readonly List<double> finishes = new List<double>(8);
+        private readonly List<Objective> fitScratch = new List<Objective>(16);
+        /// <summary>True once this think's projection holds the running plans (for trying methods).</summary>
+        private bool prepared;
+
+        // ---- deadlines (step 4) ----
+
+        /// <summary>A running objective past its deadline ends Deadline unless committed (or its plan is complete: it ends Done at the next round).</summary>
+        private void Deadlines(AiContext ai)
+        {
+            double now = ai.Now;
+            foreach (Objective o in objectives)
+            {
+                if (!o.Running || o.Committed || !(now > o.Deadline)) continue;
+                if (o.Plan != null && o.Plan.Complete) continue;
+                End(ai, o, ObjectiveEnd.Deadline);
+            }
+        }
+
+        // ---- the projection (step 5) ----
+
+        /// <summary>
+        /// Starts the projection from what it has now (§6.2): its bank, income and upkeep, the money it keeps back for upkeep
+        /// (<see cref="AiState.UpkeepReserve"/>; the policy has no other money reserve), its Builders, its finished producers
+        /// by type and its army's strength.
+        /// </summary>
+        private void ResetProjection(AiContext ai)
+        {
+            AiState s = ai.State;
+            TeamView view = ai.View;
+            producerCounts.Clear();
+            foreach (int i in s.Producers)
+            {
+                if (i < 0 || i >= view.Buildings.Count) continue;
+                BuildingType t = view.Buildings[i].Type;
+                producerCounts.TryGetValue(t, out int n);
+                producerCounts[t] = n + 1;
+            }
+            float strength = StrengthEstimate.Own(ai.Game, view, float2.zero, 0f);
+            projection.Reset(ai.Now, view.Resources, s.Income, s.Upkeep, s.UpkeepReserve, s.Builders.Count, producerCounts, strength);
+        }
+
+        /// <summary>Before methods are tried this think: the projection with every running plan reserved (once a think).</summary>
+        private void PrepareProjection(AiContext ai)
+        {
+            if (prepared) return;
+            prepared = true;
+            Fit(ai, apply: false);
+        }
+
+        /// <summary>
+        /// True when a new plan for <paramref name="o"/> fits the projection beside the running plans and finishes before
+        /// the objective's deadline. A plan that fits keeps its reservation (later searches this think see it).
+        /// </summary>
+        private bool FitsNew(AiContext ai, Objective o, Plan p)
+        {
+            PrepareProjection(ai);
+            projection.Snapshot();
+            double last = Reserve(ai, p, apply: false);
+            if (!double.IsNaN(last) && last <= o.Deadline) return true;
+            projection.Restore();
+            return false;
+        }
+
+        /// <summary>
+        /// Rebuilds the projection and fits every running plan, Defend first, then by value. A plan that doesn't fit holds
+        /// nothing this think (it keeps its place; its steps get no start). With <paramref name="apply"/> the steps get their
+        /// estimated start and finish, and a newly fitted objective its deadline.
+        /// </summary>
+        private void Fit(AiContext ai, bool apply)
+        {
+            ResetProjection(ai);
+            double now = ai.Now;
+            fitScratch.Clear();
+            foreach (Objective o in objectives) if (o.Running && o.Plan != null) fitScratch.Add(o);
+            fitScratch.Sort(FitOrder);
+            foreach (Objective o in fitScratch)
+            {
+                projection.Snapshot();
+                double last = Reserve(ai, o.Plan, apply);
+                if (double.IsNaN(last))
+                {
+                    projection.Restore(keepFailures: true);
+                    if (!apply) continue;
+                    foreach (Step s in o.Plan.Steps)
+                        if (!s.Done && s.State != StepState.Running) { s.Start = double.NaN; s.Finish = double.NaN; }
+                    if (now - o.UnfitLogged >= UnfitLogSeconds)
+                    {
+                        o.UnfitLogged = now;
+                        Objective obj = o;
+                        ai.Log.Add(now, AiLogKind.Plan, Name, o.Id, o.At, () => $"{obj}: {obj.Plan.Method.Name} doesn't fit the next {ai.Config.Commander.GoalHorizonSeconds:0} s; waits");
+                    }
+                    continue;
+                }
+                if (apply && double.IsPositiveInfinity(o.Deadline))
+                    o.Deadline = now + (last - now) * ai.Config.Commander.DeadlineSlack;
+            }
+        }
+
+        /// <summary>
+        /// Reserves a plan's steps not yet done, in order: each at the earliest time after the step it follows. A running
+        /// step's money is spent: it holds only its Builders, producer and strength for what is left of its estimate. A
+        /// planned Miner adds its income from its finish. Returns the last finish, or NaN when a step doesn't fit.
+        /// </summary>
+        private double Reserve(AiContext ai, Plan plan, bool apply)
+        {
+            double now = ai.Now;
+            double last = now;
+            finishes.Clear();
+            for (int i = 0; i < plan.Steps.Count; i++) finishes.Add(now);
+            for (int i = 0; i < plan.Steps.Count; i++)
+            {
+                Step s = plan.Steps[i];
+                if (s.Done) continue;
+                double after = s.After >= 0 && s.After < plan.Steps.Count && !plan.Steps[s.After].Done ? finishes[s.After] : now;
+                double notBefore = math.max(now, after);
+                if (s.State == StepState.Running)
+                {
+                    double end = double.IsNaN(s.Finish) ? now : math.max(now, s.Finish);
+                    Needs rest = s.Needs;
+                    rest.Money = 0f;
+                    rest.Seconds = (float)(end - now);
+                    if (rest.Builders > 0 || rest.Strength != 0f || (rest.Producer != BuildingType.None && rest.Seconds > 0f))
+                        projection.TryReserve(rest, now); // best effort: it is under way either way
+                    finishes[i] = end;
+                    last = math.max(last, end);
+                    continue;
+                }
+                double start = projection.TryReserve(s.Needs, notBefore);
+                if (double.IsNaN(start)) return double.NaN;
+                double finish = start + s.Needs.Seconds;
+                if (apply) { s.Start = start; s.Finish = finish; }
+                if (s.Kind == StepKind.Place && s.Building == BuildingType.Miner) projection.AddIncome(finish, ai.Game.Resources.MiningRate);
+                finishes[i] = finish;
+                last = math.max(last, finish);
+            }
+            return last;
+        }
+
+        // ---- dispatch (step 6) ----
+
+        /// <summary>
+        /// Hands every ready step whose start has come (or that is under way) to the executor for its kind and takes the
+        /// state it returns. A step with no executor yet waits. A finished step records how late it was against its estimate.
+        /// </summary>
+        private void Dispatch(AiContext ai)
+        {
+            double now = ai.Now;
+            foreach (Objective o in objectives)
+            {
+                if (!o.Running || o.Plan == null) continue;
+                Plan plan = o.Plan;
+                foreach (Step s in plan.Steps)
+                {
+                    if (s.State == StepState.Done || s.State == StepState.Failed) continue;
+                    bool running = s.State == StepState.Running;
+                    if (!running)
+                    {
+                        if (!plan.Ready(s)) { s.State = StepState.Waiting; continue; }
+                        s.State = StepState.Due;
+                        if (!(s.Start <= now)) continue;
+                    }
+                    IStepExecutor e = ExecutorFor(s.Kind);
+                    if (e == null) continue;
+                    StepState r = e.Run(ai, o, s);
+                    if (r == StepState.Failed) s.Fails++;
+                    s.State = r;
+                    if (r == StepState.Done && !double.IsNaN(s.Finish))
+                    {
+                        if (StepLateness.Count >= LatenessKept) StepLateness.RemoveAt(0);
+                        StepLateness.Add((float)(now - s.Finish));
+                    }
+                }
+            }
+        }
+
+        /// <summary>The registered executor that carries out steps of this kind, or null.</summary>
+        private IStepExecutor ExecutorFor(StepKind kind)
+        {
+            foreach (IStepExecutor e in executors) if (e.Handles(kind)) return e;
+            return null;
+        }
+    }
+}

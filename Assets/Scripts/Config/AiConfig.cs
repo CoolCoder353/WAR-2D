@@ -758,6 +758,17 @@ namespace Config
         public float JoinStrength, JoinSeconds;
         /// <summary>Forecasts act (a Defend goal, the army waiting, an attack held) only once this share of the attacks it saw were forecast, after <c>3</c> attacks.</summary>
         public float ForecastTrust;
+        // ---- v0.21.3 objectives and plans (§4.2, §6) ----
+        /// <summary>Objectives running at once (Defend runs besides them).</summary>
+        public int MaxObjectives;
+        /// <summary>Seconds between ambition rounds (objectives proposed and chosen).</summary>
+        public float AmbitionSeconds;
+        /// <summary>Seconds per bucket of the projection (it spans <see cref="GoalHorizonSeconds"/>).</summary>
+        public float BucketSeconds;
+        /// <summary>Seconds a dropped objective's key rests before it may start again.</summary>
+        public float RestSeconds;
+        /// <summary>Method weights by name (&lt;Methods&gt;&lt;Method name="..."&gt;weight&lt;/Method&gt;).</summary>
+        public System.Collections.Generic.Dictionary<string, float> Methods = new System.Collections.Generic.Dictionary<string, float>();
     }
 
     /// <summary>v0.21 part 2 §7.1: base layouts.</summary>

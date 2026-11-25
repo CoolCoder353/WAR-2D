@@ -94,6 +94,12 @@ namespace WAR2D.Ai
         /// </summary>
         public double TryReserve(in Needs needs, double notBefore)
         {
+            // NaN, infinity or a time past the horizon never fits (and must not reach the cast to a bucket index).
+            if (!(notBefore < _now + Buckets * (double)BucketSeconds))
+            {
+                _failures++;
+                return double.NaN;
+            }
             int span = Math.Max(1, (int)Math.Ceiling(needs.Seconds / BucketSeconds - 1e-6));
             int first = (int)Math.Ceiling((notBefore - _now) / BucketSeconds - 1e-6);
             if (first < 0) first = 0;
@@ -191,7 +197,8 @@ namespace WAR2D.Ai
         }
 
         /// <summary>Restores the state saved by the last <see cref="Snapshot"/>.</summary>
-        public void Restore()
+        /// <param name="keepFailures">True keeps the fit failures counted since (a plan that didn't fit this think still counts).</param>
+        public void Restore(bool keepFailures = false)
         {
             Array.Copy(_moneyS, _money, Buckets);
             Array.Copy(_buildersS, _builders, Buckets);
@@ -199,7 +206,7 @@ namespace WAR2D.Ai
             Array.Copy(_builderWorkS, _builderWork, Buckets);
             foreach (KeyValuePair<BuildingType, float[]> kv in _production)
                 Array.Copy(_productionS[kv.Key], kv.Value, Buckets);
-            _failures = _failuresS;
+            if (!keepFailures) _failures = _failuresS;
         }
     }
 }

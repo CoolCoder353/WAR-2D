@@ -58,6 +58,16 @@ namespace WAR2D.Ai
         public string Detail = "";
         /// <summary>Set when the objective was seen in the latest planning pass.</summary>
         internal bool Seen;
+        /// <summary>When the commander last checked its plan (plans are checked oldest first).</summary>
+        internal double Checked = double.NegativeInfinity;
+        /// <summary>The plan given up at the last repair, kept so the next method keeps its done steps (Plan.KeepDone).</summary>
+        internal Plan Replaced;
+        /// <summary>The best plan built so far that didn't fit (kept, waiting, when no method fits).</summary>
+        internal Plan Waiting;
+        /// <summary>Methods tried in this search for a plan (a search may span thinks when plan steps run out).</summary>
+        internal readonly HashSet<string> Tried = new HashSet<string>();
+        /// <summary>When it last logged that its plan didn't fit.</summary>
+        internal double UnfitLogged = double.NegativeInfinity;
         /// <summary>True while the objective is under way.</summary>
         public bool Running => State == ObjectiveState.Running;
 

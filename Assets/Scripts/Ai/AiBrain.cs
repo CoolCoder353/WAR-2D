@@ -33,6 +33,14 @@ namespace WAR2D.Ai
             this.managers = managers ?? StandardManagers();
             // v0.21 part 3 §4: the goal planner it runs is the one every manager proposes to (a fresh one without it).
             foreach (IAiManager m in this.managers) if (m is GoalPlanner g) Context.Goals = g;
+            // v0.21.3 §6.1: the commander it runs drives every manager that carries out steps.
+            foreach (IAiManager m in this.managers)
+            {
+                if (m is not CommanderManager commander) continue;
+                Context.Commander = commander;
+                foreach (IAiManager e in this.managers) if (e is IStepExecutor executor) commander.Register(executor);
+                break;
+            }
             Context.Brain = this;
             managerNames = new string[this.managers.Length];
             managerTicks = new long[this.managers.Length];
@@ -83,10 +91,10 @@ namespace WAR2D.Ai
             Context.StyleName = style;
         }
 
-        /// <summary>The managers every brain runs, in the order they propose (spec §5.3).</summary>
+        /// <summary>The managers every brain runs, in the order they propose (spec §5.3; v0.21.3 §6.1: the commander first).</summary>
         public static IAiManager[] StandardManagers() => new IAiManager[]
         {
-            new OpeningManager(), new StrategyManager(), new GoalPlanner(), new EconomyManager(), new SpendingManager(), new BuilderManager(), new ProductionManager(),
+            new CommanderManager(), new OpeningManager(), new StrategyManager(), new GoalPlanner(), new EconomyManager(), new SpendingManager(), new BuilderManager(), new ProductionManager(),
             new ScoutingManager(), new ForecastManager(), new AllyManager(), new ForceCommander(), new RaidManager(), new PostManager(), new AlarmManager(), new ArmyManager(), new DiplomacyManager(), new ConcedeManager(),
         };
 

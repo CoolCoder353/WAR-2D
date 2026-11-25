@@ -1,0 +1,142 @@
+using System.Collections.Generic;
+using Config;
+using NUnit.Framework;
+using Unity.Mathematics;
+using WAR2D.Ai;
+
+/// <summary>v0.21.3 §6: objectives start, plan, run, repair, switch method and end with a reason.</summary>
+public class CommanderLoopTests
+{
+    [TearDown] public void TearDown() => ConfigLoader.ResetForTests();
+
+    private sealed class FakeAmbitions : Ambitions
+    {
+        public System.Action<AiContext, CommanderManager> Do;
+        public override void Think(AiContext ai, CommanderManager c) => Do?.Invoke(ai, c);
+    }
+
+    private sealed class Flag : IAssumption
+    {
+        public bool Value = true;
+        public string Name => "flag";
+        public bool Holds(AiContext ai, Objective o) => Value;
+    }
+
+    private sealed class FakeMethod : IMethod
+    {
+        public string Name { get; set; } = "A";
+        public float W = 1f;
+        public int Steps = 2;
+        public float Money = 0f;
+        public readonly Flag Flag = new Flag();
+        public ObjectiveKind For => ObjectiveKind.Know;
+        public bool Applies(AiContext ai, Objective o) => true;
+        public float Weight(AiContext ai, Objective o) => W;
+        public Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            for (int i = 0; i < Steps; i++) p.Add(new Step { Kind = StepKind.Scout, After = i - 1, Needs = new Needs { Money = Money, Seconds = 5f }, ShareKey = 100 + i, Text = $"step {i}" });
+            return p;
+        }
+        public IReadOnlyList<IAssumption> Assumptions => new IAssumption[] { Flag };
+    }
+
+    private sealed class FakeExecutor : IStepExecutor
+    {
+        public StepState Result = StepState.Done;
+        public int Runs, Releases;
+        public bool Handles(StepKind kind) => kind == StepKind.Scout;
+        public StepState Run(AiContext ai, Objective o, Step s) { Runs++; return Result; }
+        public void Release(AiContext ai, Objective o, Step s) => Releases++;
+    }
+
+    private static (AiSandbox world, CommanderManager c, FakeExecutor exec, FakeMethod a, FakeMethod b) Setup(float speed = 1f, float mistakes = 0f)
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c);
+        world.Brain.SetDials(speed, mistakes);
+        var exec = new FakeExecutor();
+        c.Register(exec);
+        var a = new FakeMethod { Name = "A", W = 2f };
+        var b = new FakeMethod { Name = "B", W = 1f };
+        var lib = new MethodLibrary(); lib.Add(a); lib.Add(b);
+        c.Methods = lib;
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f, new int2(10, 10)) };
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.State = GameState.Playing;
+        return (world, c, exec, a, b);
+    }
+
+    [Test]
+    public void AnObjectiveStartsWithItsBestMethodAndFinishes()
+    {
+        var (world, c, exec, a, _) = Setup();
+        world.Run(10.0);
+        Assert.AreEqual(1, c.Started);
+        Assert.AreEqual(1, c.Finished);
+        Assert.AreEqual(2, exec.Runs);
+        Assert.AreEqual(ObjectiveEnd.Done, c.All[0].End);
+        Assert.AreEqual("A", c.All[0].Plan.Method.Name);
+    }
+
+    [Test]
+    public void ABrokenAssumptionSwitchesMethodKeepingDoneSteps()
+    {
+        var (world, c, exec, a, b) = Setup();
+        exec.Result = StepState.Running;
+        world.Run(4.0);
+        Objective o = c.Find(ObjectiveKind.Know);
+        o.Plan.Steps[0].State = StepState.Done;
+        a.Flag.Value = false;
+        world.Run(4.0);
+        Assert.AreEqual("B", o.Plan.Method.Name);
+        Assert.True(o.Plan.Steps[0].Done, "step 0 shares its key: kept across the switch");
+        Assert.AreEqual(1, c.Switches);
+    }
+
+    [Test]
+    public void WhenNoMethodHoldsTheObjectiveDrops()
+    {
+        var (world, c, exec, a, b) = Setup();
+        exec.Result = StepState.Running;
+        world.Run(4.0);
+        a.Flag.Value = false; b.Flag.Value = false;
+        world.Run(8.0);
+        Assert.AreEqual(1, c.Dropped);
+        Assert.That(c.Ends.TryGetValue(ObjectiveEnd.NoMethod, out int n) && n == 1, "dropped for NoMethod");
+    }
+
+    [Test]
+    public void AFailedStepIsRetriedThenTreatedAsBroken()
+    {
+        var (world, c, exec, _, _) = Setup();
+        exec.Result = StepState.Failed;
+        world.Run(10.0);
+        Assert.GreaterOrEqual(c.Repairs, 2);
+        Assert.GreaterOrEqual(c.Switches, 1);
+    }
+
+    [Test]
+    public void PlanStepsLimitTheWorkAThink()
+    {
+        var (world, c, _, _, _) = Setup(speed: -10f); // PlanSteps resolves to 1
+        c.Ambitions = new FakeAmbitions
+        {
+            Do = (ai, cm) => { for (int i = 0; i < 6; i++) cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f + i, new int2(10 + i, 10), target: i + 1); },
+        };
+        world.Run(2.0);
+        Assert.LessOrEqual(c.StepsSpentLastThink, 1);
+    }
+
+    [Test]
+    public void AnUnaffordablePlanWaitsInsteadOfStarting()
+    {
+        var (world, c, exec, a, b) = Setup();
+        a.Money = 1e9f; b.Money = 1e9f;
+        world.Resources = 0f;
+        world.Run(6.0);
+        Assert.AreEqual(0, exec.Runs);
+        Assert.Greater(c.Projection.Failures, 0);
+    }
+}

@@ -64,7 +64,21 @@ public class MistakeTests
         Assert.AreEqual(0, dice.Total);
     }
 
-    // ---------- v0.21.3 §7: beliefs (Task 2.2); NoAlarmOrDefendStartsWithoutASighting comes with the commander (Task 3.3) ----------
+    [Test]
+    public void NoAlarmOrDefendStartsWithoutASighting()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Easy, AiStyle.Balanced);
+        world.Brain.SetDials(speed: 1f, mistakes: 100f);
+        world.ThinkNow();
+        world.Run(2.0);
+        world.State = GameState.Playing;
+        world.Run(120.0); // no enemy ever comes near
+        Assert.AreEqual(0, world.Brain.Manager<AlarmManager>().Opened);
+        Assert.False(world.Brain.Context.Commander.Running(ObjectiveKind.Defend), "a Defend with nothing seen");
+    }
+
+    // ---------- v0.21.3 §7: beliefs (Task 2.2) ----------
 
     /// <summary>A playing match whose brain runs at Speed 1 and these Mistakes.</summary>
     private static AiSandbox PlayingAt(float mistakes)

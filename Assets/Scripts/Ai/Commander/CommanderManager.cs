@@ -1,0 +1,341 @@
+using System.Collections.Generic;
+using Config;
+using Unity.Mathematics;
+using WAR2D.AiView;
+
+namespace WAR2D.Ai
+{
+    /// <summary>
+    /// v0.21.3 §6.1: the commander, first manager of every think. Each ambition round the ambitions propose objectives and
+    /// it chooses which run (<c>MaxObjectives</c>, Defend besides; a newcomer must beat the weakest by <c>SwitchMargin</c>).
+    /// Then it spends the think's plan steps (<c>PlanSteps</c>): one per method tried for an objective without a plan, one
+    /// per running plan checked (broken assumption: repair, else switch method, else drop). It ends objectives past their
+    /// deadline, fits every plan into the projection (§6.2) and hands the steps due now to their executors (§6.4).
+    /// Every start, method, repair, finish and drop is logged with its reason. The loop lives in three files:
+    /// this one (the API, choosing and ending), <c>CommanderManager.Plan.cs</c> (methods and checks) and
+    /// <c>CommanderManager.Fit.cs</c> (the projection and dispatch).
+    /// </summary>
+    public sealed partial class CommanderManager : IAiManager, IAiSections
+    {
+        private const string Name = "Commander";
+        /// <summary>Seconds an ended objective stays listed for the panel.</summary>
+        private const double KeepEndedSeconds = 60;
+        /// <summary>Step lateness samples kept.</summary>
+        private const int LatenessKept = 200;
+        /// <summary>A choice slip picks among this many of the best.</summary>
+        private const int ChoiceTop = 3;
+
+        private static readonly System.Comparison<Objective> ByValue = (a, b) =>
+        {
+            int c = b.Value.CompareTo(a.Value);
+            return c != 0 ? c : a.Id.CompareTo(b.Id);
+        };
+
+        private readonly List<Objective> objectives = new List<Objective>(16);
+        private readonly Dictionary<long, Objective> proposed = new Dictionary<long, Objective>();
+        private readonly Dictionary<long, double> resting = new Dictionary<long, double>();
+        /// <summary>Keys of objectives that ended Done while still proposed: not started again until a round passes without them.</summary>
+        private readonly HashSet<long> doneKeys = new HashSet<long>();
+        private readonly List<long> keyScratch = new List<long>(8);
+        private readonly List<IStepExecutor> executors = new List<IStepExecutor>(8);
+        private readonly List<Objective> scratch = new List<Objective>(16);
+        private int nextId = 1;
+        private double nextAmbitions;
+        private AiContext context;
+        private Projection projection;
+
+        /// <summary>Objectives started, done and dropped so far; step repairs and method switches; plan steps spent last think (dev reads).</summary>
+        public int Started, Finished, Dropped, Repairs, Switches, StepsSpentLastThink;
+        /// <summary>Objectives ended so far by reason (dev reads).</summary>
+        public readonly Dictionary<ObjectiveEnd, int> Ends = new Dictionary<ObjectiveEnd, int>();
+        /// <summary>Objectives started and done so far per kind (dev reads).</summary>
+        public readonly Dictionary<ObjectiveKind, int> StartedByKind = new Dictionary<ObjectiveKind, int>(), DoneByKind = new Dictionary<ObjectiveKind, int>();
+        /// <summary>How late steps finished against their estimate (finish − estimate, seconds), the last 200 (dev reads).</summary>
+        public readonly List<float> StepLateness = new List<float>(LatenessKept);
+
+        /// <summary>Running objectives and those that ended in the last minute (dev reads, the panel).</summary>
+        public IReadOnlyList<Objective> All => objectives;
+
+        /// <summary>This think's projection (null before its first think while playing).</summary>
+        public Projection Projection => projection;
+
+        /// <summary>Methods (tests may replace the library).</summary>
+        internal MethodLibrary Methods { get; set; } = MethodLibrary.Standard();
+
+        /// <summary>Ambitions (tests may replace them).</summary>
+        internal Ambitions Ambitions { get; set; } = new Ambitions();
+
+        /// <summary>An ambition's weight now.</summary>
+        public float AmbitionValue(AmbitionKind kind) => Ambitions?.Value(kind) ?? 0f;
+
+        /// <summary>Executors by step kind (filled by the brain from its managers that implement IStepExecutor).</summary>
+        internal void Register(IStepExecutor executor)
+        {
+            if (executor != null && !executors.Contains(executor)) executors.Add(executor);
+        }
+
+        /// <summary>An ambition (or a test) proposes an objective this round; the best value per key is kept.</summary>
+        public Objective Propose(ObjectiveKind kind, AmbitionKind ambition, float value, int2 at, int region = -1, int lane = -1,
+                                 int owner = 0, int target = 0, CapabilityKind capability = CapabilityKind.None, bool ally = false,
+                                 float strength = 0f, double by = double.PositiveInfinity, int parent = 0, string detail = "")
+        {
+            long key = Objective.KeyOf(kind, region, lane, owner, target, capability, ally);
+            if (proposed.TryGetValue(key, out Objective o))
+            {
+                if (value > o.Value)
+                {
+                    o.Value = value; o.Ambition = ambition; o.At = at; o.Strength = strength; o.By = by; o.Parent = parent; o.Detail = detail ?? "";
+                }
+                return o;
+            }
+            o = new Objective
+            {
+                Kind = kind, Ambition = ambition, Value = value, At = at, Region = region, Lane = lane, Owner = owner, Target = target,
+                Capability = capability, Ally = ally, Strength = strength, By = by, Parent = parent, Detail = detail ?? "",
+                Proposed = context?.Now ?? 0, State = ObjectiveState.Proposed,
+            };
+            proposed[key] = o;
+            return o;
+        }
+
+        /// <summary>True while an objective of this kind runs (at this region and lane when given; -2 any).</summary>
+        public bool Running(ObjectiveKind kind, int region = -2, int lane = -2) => Find(kind, region, lane) != null;
+
+        /// <summary>The running objective of this kind (at this region and lane when given; -2 any), or null.</summary>
+        public Objective Find(ObjectiveKind kind, int region = -2, int lane = -2)
+        {
+            foreach (Objective o in objectives)
+                if (o.Running && o.Kind == kind && (region == -2 || o.Region == region) && (lane == -2 || o.Lane == lane)) return o;
+            return null;
+        }
+
+        /// <summary>One think of the loop (§6.1), in order: ambitions, choose, plan steps, deadlines, fit, dispatch.</summary>
+        public void Think(AiContext ai)
+        {
+            context = ai;
+            TeamView view = ai.View;
+            if (view == null || view.State != GameState.Playing || !ai.State.HasHq) return;
+            AiCommanderConfig cfg = ai.Config.Commander;
+            projection ??= new Projection(cfg.GoalHorizonSeconds, cfg.BucketSeconds);
+            double now = ai.Now;
+            prepared = false;
+
+            if (now >= nextAmbitions)
+            {
+                Ambitions?.Think(ai, this);
+                nextAmbitions = now + cfg.AmbitionSeconds;
+                Choose(ai, cfg);
+                proposed.Clear();
+                Prune(now);
+            }
+            SpendPlanSteps(ai);
+            Deadlines(ai);
+            Fit(ai, apply: true);
+            Dispatch(ai);
+        }
+
+        // ---- choose (§6.1 step 2) ----
+
+        /// <summary>
+        /// The choose round: running objectives proposed again are seen (and take the new value); a complete plan ends Done
+        /// unless its kind stays running while proposed (Hold lane, Defend); one not seen ends NoLongerNeeded unless
+        /// committed. Then the best proposals start: Defend always, the rest while there is room, else by outscoring the
+        /// weakest running objective that is past its commitment.
+        /// </summary>
+        private void Choose(AiContext ai, AiCommanderConfig cfg)
+        {
+            double now = ai.Now;
+            // A key that ended Done while proposed stays blocked only while the proposals go on without a gap.
+            keyScratch.Clear();
+            foreach (long k in doneKeys) if (!proposed.ContainsKey(k)) keyScratch.Add(k);
+            foreach (long k in keyScratch) doneKeys.Remove(k);
+
+            for (int i = 0; i < objectives.Count; i++)
+            {
+                Objective o = objectives[i];
+                if (!o.Running) continue;
+                long key = o.Key;
+                o.Seen = proposed.TryGetValue(key, out Objective p);
+                if (o.Seen)
+                {
+                    o.Value = p.Value; o.Ambition = p.Ambition; o.At = p.At; o.Strength = p.Strength; o.By = p.By; o.Parent = p.Parent; o.Detail = p.Detail;
+                    proposed.Remove(key);
+                }
+                bool complete = o.Plan != null && o.Plan.Complete;
+                if (complete && (!o.Seen || !StaysWhileProposed(o.Kind)))
+                {
+                    End(ai, o, ObjectiveEnd.Done);
+                    if (o.Seen) doneKeys.Add(key);
+                }
+                else if (!o.Seen && !o.Committed) End(ai, o, ObjectiveEnd.NoLongerNeeded);
+            }
+
+            scratch.Clear();
+            foreach (Objective p in proposed.Values)
+            {
+                long key = p.Key;
+                if (doneKeys.Contains(key)) continue;
+                if (resting.TryGetValue(key, out double until) && now < until) continue;
+                scratch.Add(p);
+            }
+            scratch.Sort(ByValue);
+
+            for (int i = 0; i < scratch.Count; i++)
+                if (scratch[i].Kind == ObjectiveKind.Defend) Start(ai, scratch[i]);
+            scratch.RemoveAll(o => o.Kind == ObjectiveKind.Defend);
+
+            while (scratch.Count > 0)
+            {
+                int free = cfg.MaxObjectives - RunningCount();
+                int pick = 0;
+                if (scratch.Count > 1 && free < scratch.Count && Slip(ai, AiMistake.Choice, "objective")) pick = PickTop(ai, scratch.Count, i => scratch[i].Value);
+                Objective p = scratch[pick];
+                scratch.RemoveAt(pick);
+                if (free > 0) { Start(ai, p); continue; }
+                Objective weakest = Weakest(now, cfg);
+                if (weakest != null && p.Value > weakest.Value * (1f + cfg.SwitchMargin))
+                {
+                    End(ai, weakest, ObjectiveEnd.Outscored);
+                    Start(ai, p);
+                }
+            }
+        }
+
+        /// <summary>Kinds that keep running while proposed even with their plan complete (re-checked instead).</summary>
+        private static bool StaysWhileProposed(ObjectiveKind kind) => kind == ObjectiveKind.HoldLane || kind == ObjectiveKind.Defend;
+
+        private int RunningCount()
+        {
+            int n = 0;
+            foreach (Objective o in objectives) if (o.Running && o.Kind != ObjectiveKind.Defend) n++;
+            return n;
+        }
+
+        /// <summary>The lowest-valued running objective that may be outscored (not Defend, not committed, past <c>CommitSeconds</c>).</summary>
+        private Objective Weakest(double now, AiCommanderConfig cfg)
+        {
+            Objective weakest = null;
+            foreach (Objective o in objectives)
+            {
+                if (!o.Running || o.Kind == ObjectiveKind.Defend || o.Committed || now - o.Started <= cfg.CommitSeconds) continue;
+                if (weakest == null || o.Value < weakest.Value) weakest = o;
+            }
+            return weakest;
+        }
+
+        private void Start(AiContext ai, Objective o)
+        {
+            o.Id = nextId++;
+            o.State = ObjectiveState.Running;
+            o.End = ObjectiveEnd.None;
+            o.Started = ai.Now;
+            o.Deadline = double.PositiveInfinity;
+            o.Plan = null;
+            objectives.Add(o);
+            Started++;
+            StartedByKind.TryGetValue(o.Kind, out int n);
+            StartedByKind[o.Kind] = n + 1;
+            ai.Log.Add(ai.Now, AiLogKind.Goal, Name, o.Id, o.At, () => $"start {o} ({o.Ambition}, {o.Value:0.00}){(o.Detail.Length > 0 ? ": " + o.Detail : "")}");
+        }
+
+        /// <summary>
+        /// Ends an objective for any reason: lets go of its running steps, logs and counts the reason, and rests its key
+        /// for <c>RestSeconds</c> unless it is done.
+        /// </summary>
+        private void End(AiContext ai, Objective o, ObjectiveEnd why)
+        {
+            if (!o.Running) return;
+            ReleaseRunning(ai, o, o.Plan);
+            o.Replaced = null;
+            o.Waiting = null;
+            o.Tried.Clear();
+            o.State = why == ObjectiveEnd.Done ? ObjectiveState.Done : ObjectiveState.Dropped;
+            o.End = why;
+            o.Ended = ai.Now;
+            Ends.TryGetValue(why, out int n);
+            Ends[why] = n + 1;
+            if (why == ObjectiveEnd.Done)
+            {
+                Finished++;
+                DoneByKind.TryGetValue(o.Kind, out int d);
+                DoneByKind[o.Kind] = d + 1;
+                ai.Log.Add(ai.Now, AiLogKind.Goal, Name, o.Id, o.At, () => $"done {o}{(o.Plan != null ? " by " + o.Plan.Method.Name : "")}");
+            }
+            else
+            {
+                Dropped++;
+                resting[o.Key] = ai.Now + ai.Config.Commander.RestSeconds;
+                ai.Log.Add(ai.Now, AiLogKind.Drop, Name, o.Id, o.At, () => $"drop {o}: {why}");
+            }
+        }
+
+        /// <summary>Lets go of the running steps of a plan through their executors.</summary>
+        private void ReleaseRunning(AiContext ai, Objective o, Plan plan)
+        {
+            if (plan == null) return;
+            foreach (Step s in plan.Steps)
+            {
+                if (s.State != StepState.Running) continue;
+                ExecutorFor(s.Kind)?.Release(ai, o, s);
+            }
+        }
+
+        /// <summary>Removes objectives that ended over a minute ago and rests that are over.</summary>
+        private void Prune(double now)
+        {
+            objectives.RemoveAll(o => !o.Running && now - o.Ended > KeepEndedSeconds);
+            keyScratch.Clear();
+            foreach (KeyValuePair<long, double> r in resting) if (now >= r.Value) keyScratch.Add(r.Key);
+            foreach (long k in keyScratch) resting.Remove(k);
+        }
+
+        // ---- mistakes ----
+
+        /// <summary>A mistake of this kind now (the text is built only when mistakes can happen at all).</summary>
+        private static bool Slip(AiContext ai, AiMistake kind, string what, bool windowed = true) =>
+            ai.Dice.Chance(kind) > 0f && ai.Mistake(kind, what, windowed);
+
+        /// <summary>A Choice slip: one of the top three (of a list sorted best first) by weighted chance on their shares.</summary>
+        private static int PickTop(AiContext ai, int count, System.Func<int, float> weight)
+        {
+            int n = System.Math.Min(ChoiceTop, count);
+            float sum = 0f;
+            for (int i = 0; i < n; i++) sum += math.max(0f, weight(i));
+            if (sum <= 0f) return ai.Dice.Index(n);
+            float r = ai.Dice.Next() * sum;
+            for (int i = 0; i < n; i++)
+            {
+                r -= math.max(0f, weight(i));
+                if (r < 0f) return i;
+            }
+            return n - 1;
+        }
+
+        // ---- the panel ----
+
+        /// <summary>The panel's Commander section: ambitions with their values; each objective with its value, method and deadline, and its steps.</summary>
+        public string Describe(AiContext ai, List<string> into)
+        {
+            double now = ai.Now;
+            var sb = new System.Text.StringBuilder("ambitions:");
+            foreach (AmbitionKind k in System.Enum.GetValues(typeof(AmbitionKind))) sb.Append(' ').Append(k).Append(' ').Append(AmbitionValue(k).ToString("0.00"));
+            into.Add(sb.ToString());
+            foreach (Objective o in objectives)
+            {
+                if (!o.Running) continue;
+                string method = o.Plan != null ? o.Plan.Method.Name : "no method";
+                string deadline = double.IsInfinity(o.Deadline) ? "no deadline" : $"{o.Deadline - now:0} s left";
+                into.Add($"{o.Kind} {o} ({o.Value:0.00}) {method}, {deadline}{(o.Committed ? ", committed" : "")}");
+                if (o.Plan == null) continue;
+                foreach (Step s in o.Plan.Steps)
+                {
+                    string when = double.IsNaN(s.Start) ? "unfitted" : $"{s.Start - now:0}–{s.Finish - now:0} s";
+                    into.Add($"  {s.Kind} {s.Text}: {s.State}, {when}");
+                }
+            }
+            foreach (Objective o in objectives)
+                if (!o.Running) into.Add($"{(o.State == ObjectiveState.Done ? "done" : "dropped")} {o} ({o.End}) {now - o.Ended:0} s ago");
+            return Name;
+        }
+    }
+}

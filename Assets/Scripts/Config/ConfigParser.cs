@@ -705,6 +705,12 @@ namespace Config
                 m.JoinStrength = Float(commander, "JoinStrength", c, errors, min: 0, max: 100);
                 m.JoinSeconds = Float(commander, "JoinSeconds", c, errors, min: 0, max: 600);
                 m.ForecastTrust = Float(commander, "ForecastTrust", c, errors, min: 0, max: 1);
+                m.MaxObjectives = Int(commander, "MaxObjectives", c, errors, min: 1, max: 32);
+                m.AmbitionSeconds = Float(commander, "AmbitionSeconds", c, errors, min: 0.25f, max: 600);
+                m.BucketSeconds = Float(commander, "BucketSeconds", c, errors, min: 1, max: 600);
+                if (m.BucketSeconds > m.GoalHorizonSeconds) errors.Add($"{c}: <BucketSeconds> {m.BucketSeconds} is longer than <GoalHorizonSeconds> {m.GoalHorizonSeconds}.");
+                m.RestSeconds = Float(commander, "RestSeconds", c, errors, min: 0, max: 3600);
+                MethodWeights(commander, m, errors);
             }
 
             XmlNode layout = Require(ai, "Layout", errors);
@@ -885,6 +891,33 @@ namespace Config
             p.EconomyShare = Float(node, "EconomyShare", c, errors, min: 0.05f, max: 0.95f);
             p.Variation = Float(node, "Variation", c, errors, min: 0, max: 0.9f);
             p.GatherAngle = Float(node, "GatherAngle", c, errors, min: 0, max: 90);
+        }
+
+        /// <summary>
+        /// &lt;Commander&gt;&lt;Methods&gt; (v0.21.3 §4.3): one &lt;Method name="..."&gt;weight&lt;/Method&gt; per method, each name
+        /// once, weights in [0, 100]. Empty is allowed until the methods exist (phase 4 checks the names).
+        /// </summary>
+        private static void MethodWeights(XmlNode commander, AiCommanderConfig m, List<string> errors)
+        {
+            const string c = "Ai commander methods";
+            m.Methods.Clear();
+            XmlNode node = Require(commander, "Methods", errors);
+            if (node == null) return;
+            foreach (XmlNode child in node.ChildNodes)
+            {
+                if (child.NodeType != XmlNodeType.Element) continue;
+                if (child.Name != "Method") { errors.Add($"{c}: unknown element <{child.Name}>."); continue; }
+                string name = child.Attributes?["name"]?.Value?.Trim();
+                if (string.IsNullOrEmpty(name)) { errors.Add($"{c}: a <Method> needs a name=\"...\"."); continue; }
+                if (m.Methods.ContainsKey(name)) { errors.Add($"{c}: <Method name=\"{name}\"> is listed twice."); continue; }
+                string text = child.InnerText?.Trim();
+                if (!float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float w) || float.IsNaN(w) || float.IsInfinity(w) || w < 0f || w > 100f)
+                {
+                    errors.Add($"{c}: <Method name=\"{name}\"> \"{text}\" must be a number in [0, 100].");
+                    continue;
+                }
+                m.Methods[name] = w;
+            }
         }
 
         /// <summary>&lt;Policy&gt;&lt;Mistakes&gt; (v0.21.3 §3.2): one child per <see cref="AiMistake"/>, each with Rate and optional MaxSpread and Seconds.</summary>

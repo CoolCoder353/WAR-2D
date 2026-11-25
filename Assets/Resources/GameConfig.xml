@@ -466,6 +466,13 @@
       <JoinStrength>0.5</JoinStrength>         <!-- a human ally's army over this share of its own Main force, heading for an enemy base, is joined -->
       <JoinSeconds>10</JoinSeconds>            <!-- ... after heading there this long -->
       <ForecastTrust>0.3</ForecastTrust>       <!-- forecasts act only once this share of the attacks it saw (3 or more) were forecast -->
+      <!-- v0.21.3: objectives and plans (SwitchMargin, CommitSeconds, DeadlineSlack and GoalHorizonSeconds above apply to objectives too) -->
+      <MaxObjectives>8</MaxObjectives>         <!-- objectives running at once (Defend runs besides them) -->
+      <AmbitionSeconds>3</AmbitionSeconds>     <!-- seconds between ambition rounds (objectives proposed and chosen) -->
+      <BucketSeconds>10</BucketSeconds>        <!-- seconds per bucket of the projection over GoalHorizonSeconds -->
+      <RestSeconds>60</RestSeconds>            <!-- a dropped objective is not started again for this long -->
+      <Methods>                                <!-- method weights by name: <Method name="TakeRegion.Full">1</Method> (phase 4 lists every method) -->
+      </Methods>
     </Commander>
     <Layout>  <!-- v0.21 part 2: base layouts -->
       <CorridorWidth>3</CorridorWidth>         <!-- tiles across a corridor kept free of buildings (base to gems, exits, expansions) -->

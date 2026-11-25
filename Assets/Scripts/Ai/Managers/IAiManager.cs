@@ -172,6 +172,9 @@ namespace WAR2D.Ai
         /// <summary>Its goals (v0.21 part 3 §4; set by the brain, the goal planner it runs).</summary>
         public GoalPlanner Goals { get; internal set; } = new GoalPlanner();
 
+        /// <summary>v0.21.3 §6.1: its commander (set by the brain to the one it runs; a fresh one without it).</summary>
+        public CommanderManager Commander { get; internal set; } = new CommanderManager();
+
         /// <summary>Its build timeline (v0.21 part 2 §6).</summary>
         public Timeline Timeline { get; } = new Timeline();
 
