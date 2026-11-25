@@ -37,7 +37,7 @@ WAR-2D is a Unity `6000.4.1f1` multiplayer 2D RTS (free-for-all or teams, 2 to 8
 - **IDs:** entity `id` comes from `WorldStateManager.Ids` (`NetIdAllocator`: `(generation << 20) | index`, indices are reused with a new generation), and `ownerId` is the player's `netId` as int. Per-unit arrays are indexed by `NetIdAllocator.IndexOf(id)`. Don't confuse either with ECS `Entity.Index`.
 - **Steam** code sits behind `ISteamBackend` (`Net/Steam/`); the real backend is the separate `WAR2D.Steam` assembly (define `WAR2D_STEAM`), and tests use `FakeSteamBackend`, so nothing but a release build needs the Steam client. Direct (KCP) connections need the editor, `-perf` or `-direct`.
 - **Dev-only APIs** (bots, free units and buildings for the perf harness) check `DevApi.Allowed` and refuse without `-perf`.
-- **Teams and diplomacy:** `GameCore.Teams` (owner → team, fixed at match start) is only the *starting* state. Who attacks and shares vision with whom lives in `SimContext.Diplomacy` (per owner slot, one-way), copied to `SimData.AttackMask` / `ShareVisionMask` at the boundary; change it only through the `SetAttack` / `SetShareVision` `SimCommand`s. "Enemy" means an owner on my attack mask, never just a different owner or team. A player learns only their own row (`ClientPlayer.TargetDiplomacy`).
+- **Teams and diplomacy:** `GameCore.Teams` (owner → team, fixed at match start) is only the _starting_ state. Who attacks and shares vision with whom lives in `SimContext.Diplomacy` (per owner slot, one-way), copied to `SimData.AttackMask` / `ShareVisionMask` at the boundary; change it only through the `SetAttack` / `SetShareVision` `SimCommand`s. "Enemy" means an owner on my attack mask, never just a different owner or team. A player learns only their own row (`ClientPlayer.TargetDiplomacy`).
 - **Game state** is `GameCore.CurrentState`. Resource and win/loss systems only run in `GameState.Playing`.
 
 ## Adding content
@@ -55,3 +55,4 @@ WAR-2D is a Unity `6000.4.1f1` multiplayer 2D RTS (free-for-all or teams, 2 to 8
 - Match the surrounding code: XML `/// <summary>` comments on public members, PascalCase methods, Mirror attributes (`[Server]`, `[Client]`, `[ServerCallback]`, `[ClientCallback]`) on every networked method.
 - Logging uses `WarLog` with a category (`WarLog.Info(LogCategory.Net, ...)`); never `Debug.Log` in game code.
 - Keep the docs in `docs/` up to date when you change behaviour, especially `known-issues.md` when you fix or find an issue.
+- Update the game version and version name in the `GameConfig.xml` with each version change
