@@ -42,12 +42,12 @@ namespace WAR2D.Ai
             return f;
         }
 
-        /// <summary>The finished enemy turrets it knows (seen now or as ghosts) within <paramref name="radius"/> of a point (of one owner when <paramref name="owner"/> ≥ 0).</summary>
+        /// <summary>The finished enemy turrets it believes in (seen now, ghosts, or Stale; v0.21.3 §7) within <paramref name="radius"/> of a point (of one owner when <paramref name="owner"/> ≥ 0).</summary>
         public static Force KnownTurrets(AiContext ai, float2 at, float radius, int owner = -1)
         {
             var f = new Force();
             float r2 = radius * radius;
-            foreach (AiBuilding b in ai.Board.EnemyBuildings.Values)
+            foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
             {
                 if (owner >= 0 && b.OwnerId != owner) continue;
                 if (b.Progress < 100 || !IsAttacker(ai.Game, b.Type)) continue;
@@ -58,22 +58,19 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// An enemy's army as the AI remembers it (AI overhaul §4.2): its model's peak counts at full health, else its last
-        /// sighting, else nothing.
+        /// An enemy's army as the AI believes it (AI overhaul §4.2, v0.21.3 §7): its model's peak counts at full health (as
+        /// it may misread them), else its last sighting (unless forgotten), else nothing.
         /// </summary>
         public static Force EnemyArmy(AiContext ai, int owner)
         {
             var f = new Force();
-            if (ai.Board.Models.TryGetValue(owner, out EnemyModel m))
+            foreach (KeyValuePair<UnitType, float> seen in ai.Beliefs.MakeupOf(owner))
             {
-                for (int t = 0; t < m.Peak.Length; t++)
-                {
-                    int n = (int)math.round(m.Peak[t]);
-                    for (int k = 0; k < n; k++) FightModel.AddUnit(ref f, ai.Game, (UnitType)t, 1f, ai.Policy);
-                }
-                if (!f.Empty) return f;
+                int n = (int)math.round(seen.Value);
+                for (int k = 0; k < n; k++) FightModel.AddUnit(ref f, ai.Game, seen.Key, 1f, ai.Policy);
             }
-            if (ai.Board.Armies.TryGetValue(owner, out ArmySighting s) && s.ByType != null)
+            if (!f.Empty) return f;
+            if (ai.Beliefs.TryGetArmy(owner, out ArmySighting s) && s.ByType != null)
                 for (int t = 0; t < s.ByType.Length; t++)
                     for (int k = 0; k < s.ByType[t]; k++) FightModel.AddUnit(ref f, ai.Game, (UnitType)t, 1f, ai.Policy);
             return f;
@@ -81,10 +78,10 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Our advantage over <paramref name="theirs"/> as this AI judges it: the fight model with its range weight, times
-        /// its estimate noise (exact at full insight).
+        /// how it misjudges <paramref name="owner"/> (<see cref="Beliefs.Sight"/>: what it sees now; exact at Mistakes 0).
         /// </summary>
-        public static float Advantage(AiContext ai, in Force ours, in Force theirs) =>
-            FightModel.Advantage(ours, theirs, ai.Policy.RangeWeight) * ai.Noise();
+        public static float Advantage(AiContext ai, in Force ours, in Force theirs, int owner = Beliefs.Sight) =>
+            FightModel.Advantage(ours, theirs, ai.Policy.RangeWeight) * ai.Beliefs.Misjudge(owner);
 
         private static bool IsAttacker(GameConfigData game, BuildingType t) => game.Buildings.TryGetValue(t, out BuildingConfig c) && c.IsAttacker;
 

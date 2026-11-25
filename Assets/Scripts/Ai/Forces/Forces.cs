@@ -121,7 +121,7 @@ namespace WAR2D.Ai
             foreach (Goal g in ai.Goals.All)
             {
                 if (!g.Running || g.Kind != GoalKind.Clear) continue;
-                foreach (AiBuilding b in ai.Board.EnemyBuildings.Values)
+                foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
                 {
                     if (forces.Count >= max) break;
                     if (b.OwnerId != g.Owner || Targeted(b.Id)) continue;
@@ -296,13 +296,13 @@ namespace WAR2D.Ai
                 }
                 case ForceKind.Clear:
                 {
-                    if (f.TargetId != 0 && !ai.Board.EnemyBuildings.ContainsKey(f.TargetId))
+                    if (f.TargetId != 0 && !ai.Beliefs.Knows(f.TargetId))
                     {
                         // Its building is gone: the next of that owner no force has.
                         AiBuilding next = default;
                         float best = float.MaxValue;
                         bool found = false;
-                        foreach (AiBuilding b in ai.Board.EnemyBuildings.Values)
+                        foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
                         {
                             if (b.OwnerId != f.TargetOwner || Targeted(b.Id)) continue;
                             float d = math.distancesq(state.CentreOf(b), centre);
@@ -417,12 +417,12 @@ namespace WAR2D.Ai
         {
             float2 ab = b - a;
             float len2 = math.max(1e-3f, math.lengthsq(ab)), best = 0f;
-            foreach (ArmySighting s in ai.Board.Armies.Values)
+            foreach (ArmySighting s in ai.Beliefs.Armies)
             {
                 if (!ai.View.IsEnemy(s.OwnerId)) continue;
                 float t = math.saturate(math.dot(s.Centre - a, ab) / len2);
                 if (math.distancesq(s.Centre, a + ab * t) > radius * radius) continue;
-                best = math.max(best, StrengthEstimate.Of(ai.Game, s));
+                best = math.max(best, ai.Beliefs.StrengthOf(s));
             }
             return best;
         }
@@ -437,7 +437,7 @@ namespace WAR2D.Ai
             nextClearCheck = ai.Now + ai.Config.Commander.GoalSeconds;
             if (!state.OpeningDone || state.Holding) return;
             counts.Clear();
-            foreach (AiBuilding b in ai.Board.EnemyBuildings.Values)
+            foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
             {
                 if (!view.IsEnemy(b.OwnerId)) continue;
                 counts.TryGetValue(b.OwnerId, out int n);
@@ -450,10 +450,10 @@ namespace WAR2D.Ai
                 // The end-game only: few left, and at most half of the most it ever knew (not an enemy still building up).
                 if (c.Value > ClearBuildings || peak < 4 || c.Value * 2 > peak) continue;
                 bool army2 = false;
-                foreach (ArmySighting s in ai.Board.Armies.Values) if (s.OwnerId == c.Key && StrengthEstimate.Of(ai.Game, s) > 0f) army2 = true;
+                foreach (ArmySighting s in ai.Beliefs.Armies) if (s.OwnerId == c.Key && StrengthEstimate.Of(ai.Game, s) > 0f) army2 = true;
                 if (army2) continue;
                 AiBuilding first = default;
-                foreach (AiBuilding b in ai.Board.EnemyBuildings.Values) if (b.OwnerId == c.Key) { first = b; break; }
+                foreach (AiBuilding b in ai.Beliefs.EnemyBuildings) if (b.OwnerId == c.Key) { first = b; break; }
                 ai.Goals.Propose(GoalKind.Clear, first.Anchor, 1.8f, 300f, state.RegionAt(state.CentreOf(first)), target: c.Key, owner: c.Key, detail: $"{c.Value} building(s) left, no army seen");
             }
         }

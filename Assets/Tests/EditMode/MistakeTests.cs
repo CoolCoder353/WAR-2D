@@ -61,4 +61,40 @@ public class MistakeTests
                 Assert.False(dice.Roll(k, i), k.ToString());
         Assert.AreEqual(0, dice.Total);
     }
+
+    // ---------- v0.21.3 §7: beliefs (Task 2.2); NoAlarmOrDefendStartsWithoutASighting comes with the commander (Task 3.3) ----------
+
+    [Test]
+    public void BeliefsNeverHoldAnythingNotSeen()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Easy, AiStyle.Balanced);
+        world.Brain.SetDials(speed: 1f, mistakes: 100f);
+        world.ThinkNow();
+        world.Run(2.0);
+        world.State = GameState.Playing;
+        world.AddBuilding(world.Enemy, BuildingType.Base, world.Sites[1]);
+        for (int i = 0; i < 8; i++) world.AddUnit(world.Enemy, UnitType.Tank, (Unity.Mathematics.float2)world.Sites[1] + new Unity.Mathematics.float2(3 + i, 3));
+        world.RevealAll();
+        world.Run(20.0);
+        AiContext ai = world.Brain.Context;
+        var seenIds = new HashSet<int>(world.Brain.Context.Board.EverSeenIds());
+        foreach (BelievedBuilding b in ai.Beliefs.Buildings) Assert.That(seenIds.Contains(b.Id), $"building {b.Id} believed but never seen");
+        foreach (BelievedForce f in ai.Beliefs.Forces) Assert.Greater(f.Strength, 0f);
+    }
+
+    [Test]
+    public void AtZeroBeliefsAreTheTruth()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced);
+        world.ThinkNow();
+        world.Run(2.0);
+        world.State = GameState.Playing;
+        world.AddBuilding(world.Enemy, BuildingType.Base, world.Sites[1]);
+        world.RevealAll();
+        world.Run(10.0);
+        Assert.AreEqual(0, world.Brain.Context.Beliefs.Hallucinated);
+        Assert.AreEqual(0, world.Brain.Context.Dice.Total);
+    }
 }

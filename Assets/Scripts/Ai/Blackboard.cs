@@ -183,6 +183,11 @@ namespace WAR2D.Ai
         /// <summary>Its active plans.</summary>
         public readonly List<AiPlan> Plans = new List<AiPlan>();
 
+        private readonly HashSet<int> everSeen = new HashSet<int>();
+
+        /// <summary>v0.21.3 §7: the ids of every enemy building and unit it has ever recorded (tests: beliefs hold nothing else).</summary>
+        public IReadOnlyCollection<int> EverSeenIds() => everSeen;
+
         // ---- AI overhaul §4: what it learns ----
 
         /// <summary>
@@ -363,7 +368,7 @@ namespace WAR2D.Ai
         {
             seenNow.Clear();
             foreach (AiUnit unit in view.OtherUnits)
-                if (view.IsEnemy(unit.OwnerId)) { seenNow.TryGetValue(unit.OwnerId, out int n); seenNow[unit.OwnerId] = n + 1; }
+                if (view.IsEnemy(unit.OwnerId)) { seenNow.TryGetValue(unit.OwnerId, out int n); seenNow[unit.OwnerId] = n + 1; everSeen.Add(unit.Id); }
             foreach (KeyValuePair<int, int> seen in seenNow)
             {
                 int enemy = seen.Key;
@@ -401,6 +406,7 @@ namespace WAR2D.Ai
             {
                 if (b.OwnerId == Owner || !view.IsEnemy(b.OwnerId)) continue;
                 EnemyBuildings[b.Id] = b;
+                everSeen.Add(b.Id);
                 bool hq = b.Type == BuildingType.Base;
                 if (hq) KnownHqs[b.OwnerId] = b.Anchor;
                 if (EnemyBases.TryGetValue(b.OwnerId, out EnemyBase known) && (known.IsHq || !hq)) continue;

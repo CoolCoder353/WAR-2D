@@ -413,7 +413,7 @@ namespace WAR2D.Ai
             Force ours = AiForces.Own(ai);
             Force theirs = AiForces.EnemyArmy(ai, owner);
             theirs.Add(AiForces.KnownTurrets(ai, (float2)target + 0.5f, play.ArmyRadius, owner));
-            float advantage = AiForces.Advantage(ai, ours, theirs);
+            float advantage = AiForces.Advantage(ai, ours, theirs, owner);
             if (advantage < need) return false;
             group.Clear();
             holding.Clear();
@@ -605,7 +605,6 @@ namespace WAR2D.Ai
             owner = 0;
             target = default;
             Force ours = AiForces.Own(ai);
-            float noise = ai.Noise();
             AttackMemory memory = ai.Difficulty.AttackMemory ? ai.Brain?.Manager<ArmyManager>()?.Memory : null;
             float best = 0f, second = 0f;
             int bestId = 0, bestOwner = 0, secondId = 0, secondOwner = 0;
@@ -624,7 +623,7 @@ namespace WAR2D.Ai
                         worth /= 1f + breachCost / ai.Config.Reach.BreachCostScale;
                     }
                 }
-                float score = ScoreTarget(ai, ours, from, candidateOwner, at, worth, need, noise);
+                float score = ScoreTarget(ai, ours, from, candidateOwner, at, worth, need, ai.Beliefs.Misjudge(candidateOwner));
                 // v0.21 part 3 §11: a place it gave up on is skipped; one it failed at from this side wants more.
                 if (memory != null)
                 {
@@ -644,7 +643,8 @@ namespace WAR2D.Ai
                 }
                 else if (score > second) { second = score; secondId = candidateId; secondOwner = candidateOwner; secondAt = at; }
             }
-            foreach (AiBuilding b in ai.Board.EnemyBuildings.Values)
+            // v0.21.3 §7: what it believes (a Stale building, an army it forgot), not the records.
+            foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
             {
                 if (b.Type == BuildingType.Mine) continue;
                 Consider(b.Id, b.OwnerId, b.Anchor, WorthOf(ai, ai.View, b));
@@ -653,11 +653,11 @@ namespace WAR2D.Ai
             foreach (KeyValuePair<int, int2> hq in ai.Board.KnownHqs)
             {
                 bool shown = false;
-                foreach (AiBuilding b in ai.Board.EnemyBuildings.Values) if (b.OwnerId == hq.Key && b.Type == BuildingType.Base) { shown = true; break; }
+                foreach (AiBuilding b in ai.Beliefs.EnemyBuildings) if (b.OwnerId == hq.Key && b.Type == BuildingType.Base) { shown = true; break; }
                 if (!shown) Consider(-1, hq.Key, hq.Value, ai.Policy.HqValue);
             }
-            foreach (ArmySighting army in ai.Board.Armies.Values)
-                Consider(0, army.OwnerId, (int2)math.floor(army.Centre), StrengthEstimate.Of(ai.Game, army));
+            foreach (ArmySighting army in ai.Beliefs.Armies)
+                Consider(0, army.OwnerId, (int2)math.floor(army.Centre), ai.Beliefs.StrengthOf(army));
             if (best <= 0f) return false;
             bool slip = second > 0f && ai.Mistake(AiMistake.Choice, "second-best target");
             id = slip ? secondId : bestId;
@@ -694,7 +694,7 @@ namespace WAR2D.Ai
             float radius = ai.Config.Play.ArmyRadius;
             float2 centre = (float2)at + 0.5f;
             Force defence = AiForces.KnownTurrets(ai, centre, radius, owner);
-            if (ai.Board.Armies.TryGetValue(owner, out ArmySighting seen) && math.distancesq(seen.Centre, centre) <= 4f * radius * radius)
+            if (ai.Beliefs.TryGetArmy(owner, out ArmySighting seen) && math.distancesq(seen.Centre, centre) <= 4f * radius * radius)
                 defence.Add(AiForces.EnemyArmy(ai, owner));
             if (need > 0f && FightModel.Advantage(ours, defence, ai.Policy.RangeWeight) * noise < need) return 0f;
             float score = worth / (1f + math.distance(from, centre) / ai.Policy.TargetDistanceScale);
@@ -711,9 +711,9 @@ namespace WAR2D.Ai
             float2 centre = GroupCentre(view, false);
 
             // The target is gone (seen gone, or the army moved on): the next one, nearest the army.
-            bool known = TargetId > 0 ? ai.Board.EnemyBuildings.ContainsKey(TargetId)
+            bool known = TargetId > 0 ? ai.Beliefs.Knows(TargetId)
                 : TargetId < 0 ? ai.Board.KnownHqs.TryGetValue(TargetOwner, out int2 hqAt) && hqAt.Equals(Target)
-                : ai.Board.Armies.ContainsKey(TargetOwner);
+                : ai.Beliefs.TryGetArmy(TargetOwner, out _);
             bool reachedEmpty = TargetId == 0 && math.distancesq(centre, Target) < play.ArmyRadius * play.ArmyRadius && EnemiesNear(view, centre, play.ArmyRadius) == 0;
             // A last-seen army it reached and doesn't find there any more: it forgets that sighting (else it picks it again).
             if (reachedEmpty) ai.Board.Armies.Remove(TargetOwner);
@@ -771,7 +771,7 @@ namespace WAR2D.Ai
                 Force local = engaged ? AiForces.Own(ai, group, centre, 2f * play.ArmyRadius) : AiForces.Own(ai, group);
                 Force all = AiForces.Own(ai, group);
                 Force theirs = AiForces.EnemyNear(ai, centre, play.ArmyRadius);
-                float noise = ai.Noise();
+                float noise = ai.Beliefs.Misjudge(Beliefs.Sight);
                 float localAdvantage = FightModel.Advantage(local, theirs, ai.Policy.RangeWeight) * noise;
                 float allAdvantage = FightModel.Advantage(all, theirs, ai.Policy.RangeWeight) * noise;
                 float retreatAt = ai.Difficulty.RetreatAdvantage;

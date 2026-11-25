@@ -175,7 +175,7 @@ namespace WAR2D.Ai
         {
             AiDiplomacyConfig d = ai.Config.Diplomacy;
             float mine = StrengthEstimate.Own(ai.Game, view, default, 0f);
-            float theirs = StrengthEstimate.Enemy(ai.Game, ai.Board, other, ai.State.Home, 1e6f, ai.Config.Play.TurretStrength);
+            float theirs = ai.Beliefs.StrengthOf(other); // v0.21.3 §7: as it believes (it may misjudge it)
             // Unknown strength (never seen their army) is neither clearly winning nor losing.
             bool known = theirs > 0f;
             float ratio = known ? mine / theirs : 1f;

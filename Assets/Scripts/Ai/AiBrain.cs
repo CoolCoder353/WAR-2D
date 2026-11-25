@@ -18,6 +18,7 @@ namespace WAR2D.Ai
         public AiBrain(int owner, AiDifficulty difficulty, AiStyle style, AiConfig config, IAiManager[] managers = null, GameConfigData game = null, uint seed = 0)
         {
             game ??= ConfigLoader.LoadConfig();
+            this.config = config;
             Owner = owner;
             Difficulty = config.GetDifficulty(difficulty);
             Dice = new AiDice(seed, Difficulty.Mistakes, config.Policy.SlipSeconds, config.Policy.Mistakes);
@@ -57,6 +58,7 @@ namespace WAR2D.Ai
         }
 
         private readonly Func<AiAction, bool> take;
+        private readonly AiConfig config;
         private readonly System.Collections.Generic.Dictionary<AiStyle, AiStyleConfig> styles = new System.Collections.Generic.Dictionary<AiStyle, AiStyleConfig>();
 
         /// <summary>The styles a brain can play (and switch between).</summary>
@@ -69,7 +71,7 @@ namespace WAR2D.Ai
         public static AiBrain ForWith(AiSeat seat, AiConfig ai) => new AiBrain(seat.OwnerId, seat.Difficulty, seat.ResolvedStyle, ai, seed: seat.VariationSeed);
 
         /// <summary>Its random stream and its per-match variation.</summary>
-        public AiDice Dice { get; }
+        public AiDice Dice { get; private set; }
         public AiVariation Variation { get; }
 
         /// <summary>Plays another style from now on (its varied copy; AI overhaul §4.4). Everything built stays.</summary>
@@ -89,7 +91,20 @@ namespace WAR2D.Ai
         };
 
         public int Owner { get; }
-        public AiDifficultyConfig Difficulty { get; }
+        public AiDifficultyConfig Difficulty { get; private set; }
+
+        /// <summary>
+        /// Tests and the bench: re-resolve this brain at other dials (rebuilds its dice; the action budget follows the new
+        /// speed). Its style variation, reaction delay and army memory stay as made.
+        /// </summary>
+        internal void SetDials(float speed, float mistakes)
+        {
+            Difficulty = AiPolicy.Resolve(config.Policy, new AiDialsConfig { Speed = speed, Mistakes = mistakes }, config.Brain, config.Commander);
+            Dice = new AiDice(Dice.Seed, Difficulty.Mistakes, config.Policy.SlipSeconds, config.Policy.Mistakes);
+            Budget.SetRate(Difficulty.ActionsPerMinute, config.Brain.BudgetBurstSeconds);
+            Context.Difficulty = Difficulty;
+            Context.Dice = Dice;
+        }
         /// <summary>The style it plays now.</summary>
         public AiStyleConfig Style { get; private set; }
         public ActionBudget Budget { get; }
@@ -344,6 +359,7 @@ namespace WAR2D.Ai
             UpdateReach(view);
             Context.State.Update(view);
             Board.UpdateModels(view, Context.State.PlayingSeconds, Context.Policy, Context.Game);
+            Context.Beliefs.Refresh(Context);
             brainTicks += System.Diagnostics.Stopwatch.GetTimestamp() - b0;
             for (int i = 0; i < managers.Length; i++)
             {

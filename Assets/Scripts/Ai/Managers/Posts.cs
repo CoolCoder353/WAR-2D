@@ -147,7 +147,7 @@ namespace WAR2D.Ai
             int bestRegion = -1;
             float bestScore = 0f;
             int2 bestSite = default;
-            float noise = ai.Noise();
+            float noise = ai.Beliefs.Misjudge(Beliefs.Sight);
             float rich = ai.Game.Resources.RichGemMultiplier;
             for (int r = 0; r < view.Regions.Length; r++)
             {
@@ -158,13 +158,13 @@ namespace WAR2D.Ai
                 if (ai.Board.IsAvoided(region.Centre, region.Radius)) continue;
                 if (ai.Reach != null && ai.Reach.Query((int2)math.floor(home), region.Centre, view.Tiles, ai.WallCostFn, null, out _, snap: 8) != Reach.Open) continue;
                 float worth = region.Worth(rich);
-                foreach (AiBuilding b in ai.Board.EnemyBuildings.Values)
+                foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
                     if (b.Type == BuildingType.Miner && math.distancesq((float2)b.Anchor, (float2)region.Centre) <= (region.Radius + 4f) * (region.Radius + 4f))
                         worth += ai.Policy.MinerIncomeValue / 10f;
                 if (worth <= 0f) continue;
                 float2 at = (float2)region.Centre + 0.5f;
                 Force defence = AiForces.KnownTurrets(ai, at, region.Radius + 4f);
-                foreach (ArmySighting seen in ai.Board.Armies.Values)
+                foreach (ArmySighting seen in ai.Beliefs.Armies)
                     if (view.IsEnemy(seen.OwnerId) && math.distancesq(seen.Centre, at) <= (region.Radius + 16f) * (region.Radius + 16f)) defence.Add(AiForces.EnemyArmy(ai, seen.OwnerId));
                 if (!defence.Empty && FightModel.Advantage(ours, defence, ai.Policy.RangeWeight) * noise < ai.Policy.RaidAdvantage) continue;
                 float score = worth / (1f + math.distance(home, at) / ai.Policy.TargetDistanceScale);

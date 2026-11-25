@@ -100,7 +100,7 @@ namespace WAR2D.Ai
             {
                 if (!ai.View.IsEnemy(m.Owner)) continue;
                 any = true;
-                if (AiForces.Advantage(ai, ours, AiForces.EnemyArmy(ai, m.Owner)) < 1f) return false;
+                if (AiForces.Advantage(ai, ours, AiForces.EnemyArmy(ai, m.Owner), m.Owner) < 1f) return false;
             }
             return any;
         }

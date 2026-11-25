@@ -586,12 +586,12 @@ namespace WAR2D.Ai
             foreach (EnemyModel model in ai.Board.Models.Values)
             {
                 if (!ai.View.IsEnemy(model.Owner)) continue;
-                for (int t = 0; t < model.Peak.Length; t++)
+                foreach (KeyValuePair<UnitType, float> seen in ai.Beliefs.MakeupOf(model.Owner)) // v0.21.3 §7: as believed
                 {
-                    if (model.Peak[t] <= 0f || (UnitType)t == UnitType.Builder) continue;
-                    all += model.Peak[t];
-                    UnitConfig c = ai.State.UnitOf((UnitType)t);
-                    if (c != null && c.Armour == TargetClass.LightUnit) light += model.Peak[t];
+                    if (seen.Value <= 0f || seen.Key == UnitType.Builder) continue;
+                    all += seen.Value;
+                    UnitConfig c = ai.State.UnitOf(seen.Key);
+                    if (c != null && c.Armour == TargetClass.LightUnit) light += seen.Value;
                 }
             }
             return all > 0 && light >= all * ai.Config.Play.LightTurretShare;

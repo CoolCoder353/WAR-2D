@@ -354,7 +354,7 @@ namespace WAR2D.Ai
             var f = new Force();
             float r = ai.Config.Play.BaseRadius * 2f;
             double recent = ai.Config.Brain.EventMemorySeconds;
-            foreach (ArmySighting s in ai.Board.Armies.Values)
+            foreach (ArmySighting s in ai.Beliefs.Armies) // v0.21.3 §7: it never forgets one inside its bases
             {
                 if (!view.IsEnemy(s.OwnerId) || ai.Now - s.Time > recent) continue;
                 bool near = math.distance(s.Centre, state.Home) <= r;

@@ -26,7 +26,8 @@ namespace WAR2D.Ai
         }
 
         private readonly List<Proposal> pending = new List<Proposal>(32);
-        private readonly float perSecond, capacity, waitSeconds, economyShare;
+        private float perSecond, capacity;
+        private readonly float waitSeconds, economyShare;
         private float economyTokens, armyTokens;
         private double lastRefill = double.NaN;
         private long sequence;
@@ -57,7 +58,20 @@ namespace WAR2D.Ai
         public float EconomyTokens => economyTokens;
         public float ArmyTokens => armyTokens;
 
-        public int ActionsPerMinute { get; }
+        public int ActionsPerMinute { get; private set; }
+
+        /// <summary>
+        /// Tests and the bench (<see cref="AiBrain.SetDials"/>): earns at another rate from now on; the tokens it holds are
+        /// kept, cut to the new capacity.
+        /// </summary>
+        internal void SetRate(int actionsPerMinute, float burstSeconds)
+        {
+            ActionsPerMinute = Math.Max(0, actionsPerMinute);
+            perSecond = ActionsPerMinute / 60f;
+            capacity = Math.Max(1f, perSecond * Math.Max(0f, burstSeconds));
+            economyTokens = Math.Min(economyTokens, EconomyCapacity);
+            armyTokens = Math.Min(armyTokens, ArmyCapacity);
+        }
 
         /// <summary>Called for each proposal that waited past <c>ProposalWaitSeconds</c> unspent (action, key, priority); dev log only.</summary>
         public Action<AiAction, int, float> Dropped;

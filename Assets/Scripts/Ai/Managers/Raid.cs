@@ -73,7 +73,7 @@ namespace WAR2D.Ai
             Force ours = AiForces.Own(ai, r.Units);
             Force theirs = AiForces.EnemyNear(ai, centre, ai.Config.Play.ArmyRadius);
             bool losing = !theirs.Empty && AiForces.Advantage(ai, ours, theirs) < 1f;
-            bool gone = !ai.Board.EnemyBuildings.ContainsKey(r.TargetId);
+            bool gone = !ai.Beliefs.Knows(r.TargetId);
             if (losing || gone || ai.Now - r.Started > policy.RaidSeconds) { ComeHome(ai, state, k); return; }
             if (!ai.Attentive || ai.Now - r.OrderedAt < ai.Config.Play.OrderSeconds) return;
             ids.Clear();
@@ -117,17 +117,16 @@ namespace WAR2D.Ai
             float best = 0f;
             int bestId = 0;
             int2 bestAt = default;
-            float noise = ai.Noise();
-            foreach (AiBuilding b in ai.Board.EnemyBuildings.Values)
+            foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
             {
                 if (b.Type != BuildingType.Miner && !AtExpansion(view, b.Anchor)) continue;
                 if (b.Type == BuildingType.Mine || ai.Board.IsAvoided(b.Anchor, play.ArmyRadius) || Taken(ai, state, b.Anchor)) continue;
                 if (ai.Reach != null && ai.Reach.Query((int2)math.floor(home), b.Anchor, view.Tiles, ai.WallCostFn, null, out _, snap: 8) != Reach.Open) continue;
                 float2 at = (float2)b.Anchor + 0.5f;
                 Force defence = AiForces.KnownTurrets(ai, at, play.ArmyRadius);
-                if (ai.Board.Armies.TryGetValue(b.OwnerId, out ArmySighting seen) && math.distancesq(seen.Centre, at) <= 4f * r2)
+                if (ai.Beliefs.TryGetArmy(b.OwnerId, out ArmySighting seen) && math.distancesq(seen.Centre, at) <= 4f * r2)
                     defence.Add(AiForces.EnemyArmy(ai, b.OwnerId));
-                if (FightModel.Advantage(ours, defence, policy.RangeWeight) * noise < policy.RaidAdvantage) continue;
+                if (FightModel.Advantage(ours, defence, policy.RangeWeight) * ai.Beliefs.Misjudge(b.OwnerId) < policy.RaidAdvantage) continue;
                 float score = ArmyManager.WorthOf(ai, view, b) / (1f + math.distance(home, at) / policy.TargetDistanceScale);
                 if (score > best) { best = score; bestId = b.Id; bestAt = b.Anchor; }
             }
@@ -138,7 +137,7 @@ namespace WAR2D.Ai
             raids.Add(raid);
             Raids++;
             float cooldown = policy.RaidSeconds / math.max(1, ai.MaxRaids);
-            if (ai.Board.EnemyBuildings.TryGetValue(bestId, out AiBuilding target) && ai.Board.Models.TryGetValue(target.OwnerId, out EnemyModel model) && model.Guess == EnemyStyleGuess.Turtle)
+            if (ai.Beliefs.TryGetBuilding(bestId, out AiBuilding target) && ai.Board.Models.TryGetValue(target.OwnerId, out EnemyModel model) && model.Guess == EnemyStyleGuess.Turtle)
                 cooldown *= state.RaidCooldownFactor;
             nextRaid = ai.Now + cooldown;
             foreach (int id in raid.Units) state.Raiders.Add(id);

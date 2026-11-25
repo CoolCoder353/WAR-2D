@@ -33,6 +33,7 @@ namespace WAR2D.Ai
             Dice = dice;
             Variation = variation;
             State = new AiState(this);
+            Beliefs = new Beliefs(this);
             WallCostFn = WallCost;
         }
 
@@ -42,7 +43,7 @@ namespace WAR2D.Ai
         /// <summary>The AI's owner id.</summary>
         public int Owner { get; }
 
-        public AiDifficultyConfig Difficulty { get; }
+        public AiDifficultyConfig Difficulty { get; internal set; }
 
         /// <summary>The style it plays now (Random already resolved; varied, and maybe switched mid-game, AI overhaul §4.4).</summary>
         public AiStyleConfig Style { get; internal set; }
@@ -51,7 +52,7 @@ namespace WAR2D.Ai
         public AiStyle StyleName { get; internal set; }
 
         /// <summary>Its random stream: slips, noise, attention.</summary>
-        public AiDice Dice { get; }
+        public AiDice Dice { get; internal set; }
 
         /// <summary>Its per-match variation (gathering angle; style numbers are already varied).</summary>
         public AiVariation Variation { get; }
@@ -82,8 +83,11 @@ namespace WAR2D.Ai
         /// <summary>The game's public numbers (unit and building costs, sizes, upkeep): what every client's config holds.</summary>
         public GameConfigData Game { get; }
 
-        /// <summary>Its memory.</summary>
+        /// <summary>Its memory: the true records of what it saw.</summary>
         public Blackboard Board { get; }
+
+        /// <summary>v0.21.3 §7: what it believes about its enemies (its memory with its hallucinations); never null, the memory itself at Mistakes 0.</summary>
+        public Beliefs Beliefs { get; }
 
         /// <summary>What the managers share within a think: counts, economy, requests, placements (plan Task 7).</summary>
         public AiState State { get; }

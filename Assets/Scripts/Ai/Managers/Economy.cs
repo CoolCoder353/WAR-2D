@@ -346,7 +346,7 @@ namespace WAR2D.Ai
         {
             float2 ab = b - a;
             float len2 = math.max(1e-3f, math.lengthsq(ab));
-            foreach (ArmySighting s in ai.Board.Armies.Values)
+            foreach (ArmySighting s in ai.Beliefs.Armies)
             {
                 if (!ai.View.IsEnemy(s.OwnerId)) continue;
                 float t = math.saturate(math.dot(s.Centre - a, ab) / len2);
@@ -372,7 +372,7 @@ namespace WAR2D.Ai
             float p = 0f;
             foreach (EnemyBase b in ai.Board.EnemyBases.Values)
                 if (ai.View.IsEnemy(b.OwnerId)) p += math.exp(-math.distance((float2)b.Anchor, (float2)region.Centre) / scale);
-            foreach (ArmySighting a in ai.Board.Armies.Values)
+            foreach (ArmySighting a in ai.Beliefs.Armies)
                 if (ai.View.IsEnemy(a.OwnerId)) p += 2f * math.exp(-math.distance(a.Centre, (float2)region.Centre) / scale);
             return p;
         }
@@ -387,7 +387,7 @@ namespace WAR2D.Ai
         private static bool EnemyBuildingNear(AiContext ai, int2 at, float radius)
         {
             float r2 = (radius + 4f) * (radius + 4f);
-            foreach (AiBuilding b in ai.Board.EnemyBuildings.Values)
+            foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
                 if (math.distancesq((float2)b.Anchor, at) <= r2) return true;
             return false;
         }

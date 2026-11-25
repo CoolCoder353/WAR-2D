@@ -289,10 +289,11 @@ namespace WAR2D.Ai
                 foreach (EnemyModel model in ai.Board.Models.Values)
                 {
                     if (!ai.View.IsEnemy(model.Owner)) continue;
-                    for (int t = 0; t < model.Peak.Length; t++)
+                    // v0.21.3 §7: its makeup as believed (a Misread moves a share between types it has seen).
+                    foreach (System.Collections.Generic.KeyValuePair<UnitType, float> seen in ai.Beliefs.MakeupOf(model.Owner))
                     {
-                        float n = model.Peak[t];
-                        if (n <= 0f || !ai.Config.SeenCounters.TryGetValue((UnitType)t, out var against)) continue;
+                        float n = seen.Value;
+                        if (n <= 0f || !ai.Config.SeenCounters.TryGetValue(seen.Key, out var against)) continue;
                         foreach (System.Collections.Generic.KeyValuePair<UnitType, float> c in against) { counter[(int)c.Key] += n * c.Value; unitTotal += n * c.Value; }
                     }
                 }
@@ -300,7 +301,7 @@ namespace WAR2D.Ai
                 // against the unit counters by BuildingCounterWeight.
                 float buildingTotal = 0f;
                 System.Array.Clear(scratch, 0, scratch.Length);
-                foreach (AiBuilding b in ai.Board.EnemyBuildings.Values)
+                foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
                 {
                     if (!ai.Config.BuildingCounters.TryGetValue(b.Type, out var against)) continue;
                     float boost = b.Type == BuildingType.GunTurret ? state.TurretCounterBoost : 1f;

@@ -106,7 +106,7 @@ namespace WAR2D.Ai
             {
                 if (!view.IsEnemy(b.OwnerId)) continue;
                 float weight = 1f;
-                if (ai.Board.Armies.TryGetValue(b.OwnerId, out ArmySighting army)) weight += StrengthEstimate.Of(ai.Game, army) / 100f;
+                if (ai.Beliefs.TryGetArmy(b.OwnerId, out ArmySighting army)) weight += ai.Beliefs.StrengthOf(army) / 100f; // v0.21.3 §7: as believed
                 Predict(ai, b.Anchor, weight);
                 any = true;
             }
