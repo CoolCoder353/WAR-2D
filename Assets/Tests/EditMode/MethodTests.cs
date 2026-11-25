@@ -82,7 +82,8 @@ public class MethodTests
     }
 
     private static IMethod Method(AiContext ai, string name) =>
-        ai.Commander.Methods.For(name.StartsWith("TakeRegion") ? ObjectiveKind.TakeRegion : ObjectiveKind.HoldLane).Single(m => m.Name == name);
+        ai.Commander.Methods.For(name.StartsWith("TakeRegion") ? ObjectiveKind.TakeRegion : name.StartsWith("Army") ? ObjectiveKind.Army : name.StartsWith("Capability") ? ObjectiveKind.Capability : ObjectiveKind.HoldLane)
+            .Single(m => m.Name == name);
 
     private static void AssertChained(Plan p)
     {
@@ -91,6 +92,15 @@ public class MethodTests
 
     private static string Shape(Plan p) =>
         string.Join(", ", p.Steps.Select(s => s.Kind == StepKind.Place ? (s.IsWall ? "Place Wall" : $"Place {s.Building}") : s.Kind.ToString()));
+
+    private static Objective Army(AiContext ai, float strength, double by, int owner = 0) =>
+        new Objective { Id = 7, Kind = ObjectiveKind.Army, Ambition = AmbitionKind.Eliminate, At = (int2)math.floor(ai.State.Home), Owner = owner, Strength = strength, By = by, Value = 1f, State = ObjectiveState.Running };
+
+    private static Objective Capability(AiContext ai, CapabilityKind k) =>
+        new Objective { Id = 8, Kind = ObjectiveKind.Capability, Ambition = AmbitionKind.Eliminate, Capability = k, At = (int2)math.floor(ai.State.Home), Value = 1f, State = ObjectiveState.Running };
+
+    /// <summary>Marks producers as finished (the state is rebuilt from the view on the next think, which these tests don't run).</summary>
+    private static void HaveProducers(AiContext ai, params BuildingType[] types) { foreach (BuildingType t in types) ai.State.CompleteCount[(int)t] = 1; }
 
     [Test]
     public void TheStandardLibraryHasTheTakeRegionAndHoldLaneMethodsEachListedInTheConfig()
@@ -352,5 +362,153 @@ public class MethodTests
         Assert.That(o.Plan.Method.Name, Is.EqualTo("TakeRegion.Full"), "equal weights (no threat, no bank shortfall): the first listed");
         Assert.That(exec.Runs, Is.EqualTo(o.Plan.Steps.Count), "each step run once");
         Assert.That(o.Plan.Steps[0].Kind, Is.EqualTo(StepKind.ClaimBuilders));
+    }
+
+    [Test]
+    public void ArmyProduceMakesOneStepPerTypeOfTheMakeupAtOnce()
+    {
+        var (_, ai) = Brain();
+        HaveProducers(ai, BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop);
+        Objective o = Army(ai, 3000f, ai.Now + 120);
+        IMethod m = Method(ai, "Army.Produce");
+        Assert.That(m.Applies(ai, o), Is.True);
+        Plan p = m.Build(ai, o);
+        Assert.That(p.Steps.Count, Is.GreaterThan(0));
+        float sum = 0f;
+        var seen = new HashSet<UnitType>();
+        foreach (Step s in p.Steps)
+        {
+            Assert.That(s.Kind, Is.EqualTo(StepKind.Produce));
+            Assert.That(s.After, Is.EqualTo(-1), "all at once");
+            Assert.That(seen.Add(s.Unit), Is.True, "one step per type");
+            BuildingType producer = SpawnerRules.Produces(BuildingType.Barracks).Contains(s.Unit) ? BuildingType.Barracks
+                : SpawnerRules.Produces(BuildingType.HeavyFactory).Contains(s.Unit) ? BuildingType.HeavyFactory : BuildingType.SiegeWorkshop;
+            UnitConfig c = ai.Game.Units[s.Unit];
+            Assert.That(s.Needs.Producer, Is.EqualTo(producer));
+            Assert.That(s.Needs.Money, Is.EqualTo(c.UpfrontCost * s.Count).Within(1e-3f));
+            Assert.That(s.Needs.Seconds, Is.EqualTo(c.BuildSeconds * s.Count).Within(1e-3f), "one finished producer of the type");
+            Assert.That(s.Needs.Strength, Is.EqualTo(-c.UpfrontCost * s.Count).Within(1e-3f), "adds strength at its finish");
+            Assert.That(s.ShareKey, Is.EqualTo(ShareKeys.Produce(s.Unit, o.Id)));
+            sum += -s.Needs.Strength;
+        }
+        Assert.That(sum, Is.GreaterThanOrEqualTo(3000f - 1e-2f), "the counts carry the strength wanted");
+    }
+
+    [Test]
+    public void ArmyProduceOnlyUsesTypesWhoseProducerStands()
+    {
+        var (_, ai) = Brain();
+        Objective o = Army(ai, 3000f, ai.Now + 120);
+        Assert.That(Method(ai, "Army.Produce").Applies(ai, o), Is.False, "no producer but the HQ yet");
+        HaveProducers(ai, BuildingType.Barracks);
+        Plan p = Method(ai, "Army.Produce").Build(ai, o);
+        Assert.That(p.Steps.Count, Is.GreaterThan(0));
+        foreach (Step s in p.Steps) Assert.That(SpawnerRules.Produces(BuildingType.Barracks), Does.Contain(s.Unit));
+    }
+
+    [Test]
+    public void TheMakeupCountersWhatItBelievesTheEnemyHas()
+    {
+        var (world, ai) = Brain();
+        int Count(List<(UnitType type, int count)> l, UnitType t) => l.Where(x => x.type == t).Sum(x => x.count);
+        int before = Count(ArmyMakeup.For(ai, world.Enemy, 6000f), UnitType.Sniper);
+        int2 far = world.Sites[0];
+        foreach (int2 s in world.Sites) if (math.distancesq((float2)s, ai.State.Home) > math.distancesq((float2)far, ai.State.Home)) far = s;
+        for (int i = 0; i < 6; i++) world.AddUnit(world.Enemy, UnitType.Heavy, (float2)far + new float2(i, 3));
+        world.SeeAll = true;
+        world.Run(3.0);
+        Assert.That(ai.Beliefs.MakeupOf(world.Enemy).ContainsKey(UnitType.Heavy), Is.True, "it has seen the Heavies");
+        int after = Count(ArmyMakeup.For(ai, world.Enemy, 6000f), UnitType.Sniper);
+        Assert.That(after, Is.GreaterThan(before), "Snipers counter Heavies");
+        Assert.That(ArmyMakeup.For(ai, 0, 0f), Is.Empty, "no strength, no units");
+    }
+
+    [Test]
+    public void ArmyExpandProductionPlacesAProducerThenProducesAfterIt()
+    {
+        var (_, ai) = Brain();
+        HaveProducers(ai, BuildingType.Barracks);
+        Objective o = Army(ai, 100000f, ai.Now + 60);
+        IMethod m = Method(ai, "Army.ExpandProduction");
+        Assert.That(m.Applies(ai, o), Is.True, "one Barracks can't make that in a minute");
+        Plan p = m.Build(ai, o);
+        Assert.That(p.Steps[0].Kind, Is.EqualTo(StepKind.Place));
+        Assert.That(SpawnerRules.IsProducer(p.Steps[0].Building), Is.True);
+        Assert.That(p.Steps.Count, Is.GreaterThan(1));
+        for (int i = 1; i < p.Steps.Count; i++)
+        {
+            Assert.That(p.Steps[i].Kind, Is.EqualTo(StepKind.Produce));
+            Assert.That(p.Steps[i].After, Is.EqualTo(0), "after the producer");
+        }
+        Assert.That(p.Steps[0].ShareKey, Is.EqualTo(ShareKeys.Place(p.Steps[0].Building, p.Steps[0].At)));
+
+        HaveProducers(ai, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop);
+        Assert.That(m.Applies(ai, Army(ai, 100f, ai.Now + 240)), Is.False, "plenty of production for a small army");
+    }
+
+    [Test]
+    public void CapabilityTechPlacesTheProducerThenMakesTheFirstUnits()
+    {
+        var (_, ai) = Brain();
+        IMethod m = Method(ai, "Capability.Tech");
+        int first = ai.Config.Commander.CapabilityFirstUnits;
+        Assert.That(first, Is.EqualTo(2));
+
+        Objective breach = Capability(ai, CapabilityKind.Breach);
+        Assert.That(m.Applies(ai, breach), Is.True);
+        Plan b = m.Build(ai, breach);
+        Assert.That(b.Steps.Count, Is.EqualTo(2));
+        Assert.That(b.Steps[0].Kind, Is.EqualTo(StepKind.Place));
+        Assert.That(b.Steps[1].Kind, Is.EqualTo(StepKind.Produce));
+        Assert.That(b.Steps[1].After, Is.EqualTo(0));
+        Assert.That(b.Steps[1].Count, Is.EqualTo(first));
+        Assert.That(b.Steps[1].Unit == UnitType.Digger || b.Steps[1].Unit == UnitType.Bomber, Is.True, "the Siege workshop's units break walls best per cost");
+        Assert.That(b.Steps[0].Building, Is.EqualTo(BuildingType.SiegeWorkshop));
+        Assert.That(b.Steps[1].ShareKey, Is.EqualTo(ShareKeys.Produce(b.Steps[1].Unit, breach.Id)));
+
+        Plan v = m.Build(ai, Capability(ai, CapabilityKind.Vision));
+        Assert.That(Shape(v), Is.EqualTo("Place Radar"));
+
+        HaveProducers(ai, BuildingType.HeavyFactory);
+        Plan a = m.Build(ai, Capability(ai, CapabilityKind.AntiHeavy));
+        Assert.That(a.Steps[a.Steps.Count - 1].Kind, Is.EqualTo(StepKind.Produce));
+        Assert.That(a.Steps[a.Steps.Count - 1].Count, Is.EqualTo(first));
+    }
+
+    [Test]
+    public void AntiHeavyPicksTheBestCounterToTheHeaviestSeenAndItsProducerIsPlaced()
+    {
+        var (world, ai) = Brain();
+        int2 far = world.Sites[0];
+        foreach (int2 s in world.Sites) if (math.distancesq((float2)s, ai.State.Home) > math.distancesq((float2)far, ai.State.Home)) far = s;
+        for (int i = 0; i < 4; i++) world.AddUnit(world.Enemy, UnitType.Heavy, (float2)far + new float2(i, 3));
+        world.SeeAll = true;
+        world.Run(3.0);
+        Plan p = Method(ai, "Capability.Tech").Build(ai, Capability(ai, CapabilityKind.AntiHeavy));
+        Assert.That(Shape(p), Is.EqualTo("Place HeavyFactory, Produce"));
+        Assert.That(p.Steps[1].Unit, Is.EqualTo(UnitType.Sniper), "the highest weight in the Heavy counter row");
+    }
+
+    [Test]
+    public void AnArmyWhoseParentIsNotRunningEndsNoLongerNeeded()
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c);
+        world.Brain.SetDials(1f, 0f);
+        var exec = new FakeExecutor { Result = StepState.Running };
+        c.Register(exec);
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        c.Ambitions = new FakeAmbitions
+        {
+            Do = (ai, cm) => cm.Propose(ObjectiveKind.Army, AmbitionKind.Eliminate, 1f, (int2)math.floor(ai.State.Home), strength: 500f, by: ai.Now + 120, parent: 99),
+        };
+        world.Run(20.0);
+        Assert.That(c.Started, Is.GreaterThanOrEqualTo(1));
+        Assert.That(c.Ends.GetValueOrDefault(ObjectiveEnd.NoLongerNeeded), Is.GreaterThanOrEqualTo(1), "its parent never ran");
+        Assert.That(c.Finished, Is.EqualTo(0));
     }
 }

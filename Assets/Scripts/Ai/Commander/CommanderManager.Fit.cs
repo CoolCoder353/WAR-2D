@@ -184,6 +184,7 @@ namespace WAR2D.Ai
                 double finish = start + s.Needs.Seconds;
                 if (apply) { s.Start = start; s.Finish = finish; }
                 if (s.Kind == StepKind.Place && s.Building == BuildingType.Miner) projection.AddIncome(finish, ai.Game.Resources.MiningRate);
+                else if (s.Kind == StepKind.Place && SpawnerRules.IsProducer(s.Building) && s.Building != BuildingType.Base) projection.AddProducer(finish, s.Building);
                 finishes[i] = finish;
                 last = math.max(last, finish);
             }

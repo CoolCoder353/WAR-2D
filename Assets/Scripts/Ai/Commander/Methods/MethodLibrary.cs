@@ -32,6 +32,9 @@ namespace WAR2D.Ai
             lib.Add(new HoldLaneTurrets());
             lib.Add(new HoldLaneWall());
             lib.Add(new HoldLaneGuard());
+            lib.Add(new ArmyProduce());
+            lib.Add(new ArmyExpandProduction());
+            lib.Add(new CapabilityTech());
             return lib;
         }
     }

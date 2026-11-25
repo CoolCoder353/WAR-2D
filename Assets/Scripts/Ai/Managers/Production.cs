@@ -218,12 +218,7 @@ namespace WAR2D.Ai
             return best;
         }
 
-        private static BuildingType ProducerOf(UnitType t)
-        {
-            foreach (BuildingType p in new[] { BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop })
-                foreach (UnitType u in SpawnerRules.Produces(p)) if (u == t) return p;
-            return BuildingType.None;
-        }
+        private static BuildingType ProducerOf(UnitType t) => ArmyMakeup.ProducerOf(t);
 
         /// <summary>v0.21 part 3 §14: the panel's Production section.</summary>
         public string Describe(AiContext ai, List<string> into)
@@ -268,73 +263,9 @@ namespace WAR2D.Ai
         }
 
         /// <summary>The army mix (shares summing to 1): the style's, moved towards counters of what it knows (by its insight), scaled by the strategy's bias.</summary>
-        internal void BuildMix(AiContext ai, AiState state)
-        {
-            System.Array.Clear(mix, 0, mix.Length);
-            float sum = 0f;
-            foreach (System.Collections.Generic.KeyValuePair<UnitType, float> w in ai.Style.ArmyMix)
-            {
-                float weight = w.Value * (IsSpecial(w.Key) ? ai.Difficulty.SpecialUse : 1f);
-                mix[(int)w.Key] += weight;
-                sum += weight;
-            }
-            if (sum > 0f) for (int t = 0; t < mix.Length; t++) mix[t] /= sum;
-
-            float unitWeight = ai.Difficulty.CounterWeight, buildingWeight = ai.Difficulty.BuildingCounterWeight;
-            if (unitWeight > 0f || buildingWeight > 0f)
-            {
-                // Counters of the enemy units its models remember (AI overhaul §4.2) ...
-                System.Array.Clear(counter, 0, counter.Length);
-                float unitTotal = 0f;
-                foreach (EnemyModel model in ai.Board.Models.Values)
-                {
-                    if (!ai.View.IsEnemy(model.Owner)) continue;
-                    // v0.21.3 §7: its makeup as believed (a Misread moves a share between types it has seen).
-                    foreach (System.Collections.Generic.KeyValuePair<UnitType, float> seen in ai.Beliefs.MakeupOf(model.Owner))
-                    {
-                        float n = seen.Value;
-                        if (n <= 0f || !ai.Config.SeenCounters.TryGetValue(seen.Key, out var against)) continue;
-                        foreach (System.Collections.Generic.KeyValuePair<UnitType, float> c in against) { counter[(int)c.Key] += n * c.Value; unitTotal += n * c.Value; }
-                    }
-                }
-                // ... and of what the enemy buildings it has seen will make (a Heavy Factory ghost: anti-Heavy), weighed
-                // against the unit counters by BuildingCounterWeight.
-                float buildingTotal = 0f;
-                System.Array.Clear(scratch, 0, scratch.Length);
-                foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
-                {
-                    if (!ai.Config.BuildingCounters.TryGetValue(b.Type, out var against)) continue;
-                    float boost = b.Type == BuildingType.GunTurret ? state.TurretCounterBoost : 1f;
-                    foreach (System.Collections.Generic.KeyValuePair<UnitType, float> c in against) { scratch[(int)c.Key] += c.Value * boost; buildingTotal += c.Value * boost; }
-                }
-                float buildingScale = buildingTotal > 0f ? (unitTotal > 0f ? unitTotal : 1f) * ai.Config.Play.BuildingCounterWeight / buildingTotal : 0f;
-                float unitPart = unitTotal, buildingPart = buildingTotal * buildingScale;
-                // Each part counts by its weight (its insight): the shift is CounterShift times the parts' weighted share.
-                float weighted = unitPart * unitWeight + buildingPart * buildingWeight;
-                if (weighted > 0f)
-                {
-                    float shift = ai.Config.Play.CounterShift * weighted / (unitPart + buildingPart);
-                    for (int t = 0; t < mix.Length; t++)
-                    {
-                        float c = (counter[t] * unitWeight + scratch[t] * buildingScale * buildingWeight) / weighted;
-                        mix[t] = (1f - shift) * mix[t] + shift * c;
-                    }
-                }
-            }
-
-            // v0.21 part 3 §11: turrets stopped its last attack there: its siege types weigh more.
-            if (state.SiegeWanted)
-                foreach (UnitType t in new[] { UnitType.Artillery, UnitType.Bomber, UnitType.Digger })
-                    if ((int)t < mix.Length) mix[(int)t] *= 1.5f;
-            // The strategy's bias (AI overhaul §4.3), only on types the mix already has (a style's roster is kept).
-            float biased = 0f;
-            for (int t = 0; t < mix.Length && t < state.MixBias.Length; t++) { mix[t] *= state.MixBias[t]; biased += mix[t]; }
-            if (biased > 0f) for (int t = 0; t < mix.Length; t++) mix[t] /= biased;
-        }
+        internal void BuildMix(AiContext ai, AiState state) => ArmyMakeup.Shares(ai, 0, mix, counter, scratch);
 
         private readonly float[] scratch = new float[Types];
-
-        private static bool IsSpecial(UnitType t) => t == UnitType.Digger || t == UnitType.Bomber;
 
         /// <summary>Sends every producer's new units to the army's gathering point (one action for all that rally elsewhere).</summary>
         private void Rally(AiContext ai, TeamView view, AiState state)

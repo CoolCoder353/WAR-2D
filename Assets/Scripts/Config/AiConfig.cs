@@ -771,6 +771,8 @@ namespace Config
         public float PincerShare, PincerSlack;
         // ---- production (§8) ----
         public float StyleLean, TechGain;
+        /// <summary>v0.21.3 §4.3: units a Capability's Tech method makes first (Produce after its producer stands).</summary>
+        public int CapabilityFirstUnits;
         // ---- unit control (§9) ----
         public float PullBackHealth, KiteMargin, KiteSeconds, CutOffSeconds;
         // ---- forecasts (§10) ----

@@ -86,6 +86,19 @@ namespace WAR2D.Ai
             }
         }
 
+        /// <summary>Adds the production seconds of a planned producer of a type from <paramref name="at"/> on (a Place step's finish).</summary>
+        public void AddProducer(double at, BuildingType type)
+        {
+            if (!_production.TryGetValue(type, out float[] arr))
+            {
+                arr = new float[Buckets];
+                _production[type] = arr;
+                _productionS[type] = new float[Buckets];
+            }
+            for (int b = 0; b < Buckets; b++)
+                if (_now + b * (double)BucketSeconds >= at - 1e-6) arr[b] += BucketSeconds;
+        }
+
         /// <summary>
         /// Reserves a step's needs at the earliest time at or after <paramref name="notBefore"/> where every bucket it spans
         /// has them; returns the start time, or NaN when it doesn't fit inside the horizon. <c>Needs.Strength &gt; 0</c> is

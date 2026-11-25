@@ -139,6 +139,13 @@ namespace WAR2D.Ai
             Dispatch(ai);
         }
 
+        /// <summary>True while the objective with this id is running.</summary>
+        private bool ParentRunning(int id)
+        {
+            foreach (Objective p in objectives) if (p.Id == id) return p.Running;
+            return false;
+        }
+
         // ---- choose (§6.1 step 2) ----
 
         /// <summary>
@@ -167,7 +174,12 @@ namespace WAR2D.Ai
                     proposed.Remove(key);
                 }
                 bool complete = o.Plan != null && o.Plan.Complete;
-                if (complete && (!o.Seen || !StaysWhileProposed(o.Kind)))
+                if (o.Kind == ObjectiveKind.Army && o.Parent != 0 && !ParentRunning(o.Parent))
+                {
+                    // v0.21.3 §4.3: an Army asked for by a parent ends when its parent isn't running.
+                    End(ai, o, ObjectiveEnd.NoLongerNeeded);
+                }
+                else if (complete && (!o.Seen || !StaysWhileProposed(o.Kind)))
                 {
                     End(ai, o, ObjectiveEnd.Done);
                     if (o.Seen) doneKeys.Add(key);
