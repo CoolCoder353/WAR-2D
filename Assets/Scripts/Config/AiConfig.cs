@@ -454,11 +454,35 @@ namespace Config
         /// <summary>v0.21 §4.2: wall lines per walled lane while money piles up (1: no extra layers).</summary>
         public int MaxWallLayers;
 
+        /// <summary>
+        /// v0.21.3 §4.1: the ambitions by name, in the order of <c>WAR2D.Ai.AmbitionKind</c> (the index into
+        /// <see cref="AmbitionLean"/> and <see cref="Opening"/>).
+        /// </summary>
+        public static readonly string[] AmbitionNames = { "Eliminate", "Survive", "Prosper", "Support" };
+        /// <summary>v0.21.3 §4.1: its leaning per ambition (&lt;Lean&gt;&lt;Ambitions&gt;; 1 neutral, missing 1), multiplying each ambition's value.</summary>
+        public float[] AmbitionLean = { 1f, 1f, 1f, 1f };
+        /// <summary>v0.21.3 §4.3: its leaning per method name (&lt;Lean&gt;&lt;Methods&gt;; a method missing here leans 1).</summary>
+        public Dictionary<string, float> MethodLean = new Dictionary<string, float>();
+        /// <summary>v0.21.3 §4.3: each ambition's extra factor during the opening (&lt;Opening&gt;; missing 1), the first <c>OpeningSeconds</c> of play.</summary>
+        public float[] Opening = { 1f, 1f, 1f, 1f };
+
+        /// <summary>Its leaning on ambition <paramref name="index"/> (an <c>AmbitionKind</c>; 1 when out of range).</summary>
+        public float AmbitionLeanOf(int index) => AmbitionLean != null && index >= 0 && index < AmbitionLean.Length ? AmbitionLean[index] : 1f;
+
+        /// <summary>Its opening factor on ambition <paramref name="index"/> (an <c>AmbitionKind</c>; 1 when out of range).</summary>
+        public float OpeningOf(int index) => Opening != null && index >= 0 && index < Opening.Length ? Opening[index] : 1f;
+
+        /// <summary>Its leaning on the method named <paramref name="name"/> (1 when it has none).</summary>
+        public float MethodLeanOf(string name) => name != null && MethodLean != null && MethodLean.TryGetValue(name, out float w) ? w : 1f;
+
         /// <summary>A deep copy (a brain varies its own).</summary>
         public AiStyleConfig Clone()
         {
             var copy = (AiStyleConfig)MemberwiseClone();
             copy.Lean = (float[])Lean.Clone();
+            copy.AmbitionLean = (float[])AmbitionLean.Clone();
+            copy.Opening = (float[])Opening.Clone();
+            copy.MethodLean = new Dictionary<string, float>(MethodLean);
             copy.ArmyMix = new Dictionary<UnitType, float>(ArmyMix);
             copy.Producers = new Dictionary<BuildingType, int>(Producers);
             return copy;
@@ -769,6 +793,64 @@ namespace Config
         public float RestSeconds;
         /// <summary>Method weights by name (&lt;Methods&gt;&lt;Method name="..."&gt;weight&lt;/Method&gt;).</summary>
         public System.Collections.Generic.Dictionary<string, float> Methods = new System.Collections.Generic.Dictionary<string, float>();
+        /// <summary>v0.21.3 §4.1: the ambitions' weights (&lt;Ambitions&gt;).</summary>
+        public AiAmbitionsConfig Ambitions = new AiAmbitionsConfig();
+    }
+
+    /// <summary>v0.21.3 §4.1: how the four ambitions value the situation (&lt;Commander&gt;&lt;Ambitions&gt;).</summary>
+    public class AiAmbitionsConfig
+    {
+        /// <summary>Seconds of play from the start during which the styles' &lt;Opening&gt; factors apply (§4.3).</summary>
+        public float OpeningSeconds;
+        public AiEliminateConfig Eliminate = new AiEliminateConfig();
+        public AiSurviveConfig Survive = new AiSurviveConfig();
+        public AiProsperConfig Prosper = new AiProsperConfig();
+        public AiSupportConfig Support = new AiSupportConfig();
+    }
+
+    /// <summary>
+    /// Eliminate: per enemy, <c>Base × our projected strength / max(1, their believed army + DefenceWeight × their known
+    /// defence)</c>, + <c>AllyPushBonus</c> when an ally pushes them.
+    /// </summary>
+    public class AiEliminateConfig
+    {
+        public float Base, DefenceWeight, AllyPushBonus;
+        /// <summary>Seconds ahead its Army objective is wanted by (and its strength projected to).</summary>
+        public float ArmyLeadSeconds;
+        /// <summary>An enemy base last seen longer ago than this is scouted again (a Know objective).</summary>
+        public float KnowFreshSeconds;
+    }
+
+    /// <summary>
+    /// Survive: <c>Base + ThreatWeight × the top lane threat + ForecastWeight × trusted forecast strength / own strength +
+    /// LossWeight × worth lost in RecoverSeconds / worth</c>.
+    /// </summary>
+    public class AiSurviveConfig
+    {
+        public float Base, ThreatWeight, ForecastWeight, LossWeight;
+        /// <summary>A lane threat (0..1) above this, lacking its turrets, is held (a Hold lane objective).</summary>
+        public float HoldThreat;
+        /// <summary>Its defence Army's strength is the threat's times this.</summary>
+        public float DefendMargin;
+        /// <summary>A Defend objective's value (very high: it always starts).</summary>
+        public float DefendValue;
+    }
+
+    /// <summary>
+    /// Prosper: <c>Base × max(0, IncomeWant − income) / IncomeWant + BankWeight × bank / BankRef</c>, IncomeWant =
+    /// <c>IncomeWantAt0 + IncomeWantPerMinute × minutes of play</c>.
+    /// </summary>
+    public class AiProsperConfig
+    {
+        public float Base, IncomeWantAt0, IncomeWantPerMinute, BankWeight, BankRef;
+        /// <summary>The best regions (by region score) proposed for taking each round.</summary>
+        public int ExpandCandidates;
+    }
+
+    /// <summary>Support: per ally, <c>AllyAttacked × worth threatened / their worth + AllyPush × (an ally push it could join)</c>.</summary>
+    public class AiSupportConfig
+    {
+        public float AllyAttacked, AllyPush;
     }
 
     /// <summary>v0.21 part 2 §7.1: base layouts.</summary>

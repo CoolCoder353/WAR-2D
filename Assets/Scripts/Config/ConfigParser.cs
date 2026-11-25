@@ -543,7 +543,7 @@ namespace Config
                 if (node.SelectSingleNode("BuildOrder") != null) errors.Add($"{c}: <BuildOrder> is gone (v0.21 part 2): the planner builds from <FirstProducer> and <Lean>.");
                 BuildingType first = Named(node, "FirstProducer", c, errors, BuildingType.Barracks);
                 if (!SpawnerRules.IsProducer(first) || first == BuildingType.Base) errors.Add($"{c}: <FirstProducer> {first} is not a producer (Barracks, HeavyFactory or SiegeWorkshop).");
-                config.Styles[style] = new AiStyleConfig
+                AiStyleConfig styleConfig = new AiStyleConfig
                 {
                     FirstProducer = first,
                     Lean = Categories(Require(node, "Lean", errors), c + " lean", errors),
@@ -573,6 +573,8 @@ namespace Config
                     WallLanes = Int(node, "WallLanes", c, errors, min: 0, max: 16),
                     MaxWallLayers = Int(node, "MaxWallLayers", c, errors, min: 1, max: 4),
                 };
+                StyleLeans(node, styleConfig, c, errors);
+                config.Styles[style] = styleConfig;
             }
             foreach (AiStyle s in new[] { AiStyle.Rusher, AiStyle.Turtle, AiStyle.Expander, AiStyle.Balanced })
                 if (!config.Styles.ContainsKey(s)) errors.Add($"Ai: missing <Style name=\"{s}\">.");
@@ -711,6 +713,12 @@ namespace Config
                 if (m.BucketSeconds > m.GoalHorizonSeconds) errors.Add($"{c}: <BucketSeconds> {m.BucketSeconds} is longer than <GoalHorizonSeconds> {m.GoalHorizonSeconds}.");
                 m.RestSeconds = Float(commander, "RestSeconds", c, errors, min: 0, max: 3600);
                 MethodWeights(commander, m, errors);
+                AmbitionWeights(commander, m.Ambitions, errors);
+                // v0.21.3 §4.3: a style may lean only on a method <Methods> lists (checked once phase 4 lists them).
+                if (m.Methods.Count > 0)
+                    foreach (KeyValuePair<AiStyle, AiStyleConfig> st in config.Styles)
+                        foreach (string name in st.Value.MethodLean.Keys)
+                            if (!m.Methods.ContainsKey(name)) errors.Add($"Ai style {st.Key}: <Lean><Methods> names \"{name}\", which <Commander><Methods> doesn't list.");
             }
 
             XmlNode layout = Require(ai, "Layout", errors);
@@ -918,6 +926,122 @@ namespace Config
                 }
                 m.Methods[name] = w;
             }
+        }
+
+        /// <summary>
+        /// &lt;Commander&gt;&lt;Ambitions&gt; (v0.21.3 §4.1): <c>OpeningSeconds</c> and one block per ambition, every number
+        /// required; an unknown element is an error.
+        /// </summary>
+        private static void AmbitionWeights(XmlNode commander, AiAmbitionsConfig a, List<string> errors)
+        {
+            const string c = "Ai commander ambitions";
+            XmlNode node = Require(commander, "Ambitions", errors);
+            if (node == null) return;
+            Known(node, c, errors, "OpeningSeconds", "Eliminate", "Survive", "Prosper", "Support");
+            a.OpeningSeconds = Float(node, "OpeningSeconds", c, errors, min: 0, max: 3600);
+
+            XmlNode e = Require(node, "Eliminate", errors);
+            if (e != null)
+            {
+                const string ce = c + " Eliminate";
+                Known(e, ce, errors, "Base", "DefenceWeight", "AllyPushBonus", "ArmyLeadSeconds", "KnowFreshSeconds");
+                a.Eliminate.Base = Float(e, "Base", ce, errors, min: 0, max: 100);
+                a.Eliminate.DefenceWeight = Float(e, "DefenceWeight", ce, errors, min: 0, max: 100);
+                a.Eliminate.AllyPushBonus = Float(e, "AllyPushBonus", ce, errors, min: 0, max: 100);
+                a.Eliminate.ArmyLeadSeconds = Float(e, "ArmyLeadSeconds", ce, errors, min: 0, max: 3600);
+                a.Eliminate.KnowFreshSeconds = Float(e, "KnowFreshSeconds", ce, errors, min: 1, max: 3600);
+            }
+            XmlNode v = Require(node, "Survive", errors);
+            if (v != null)
+            {
+                const string cv = c + " Survive";
+                Known(v, cv, errors, "Base", "ThreatWeight", "ForecastWeight", "LossWeight", "HoldThreat", "DefendMargin", "DefendValue");
+                a.Survive.Base = Float(v, "Base", cv, errors, min: 0, max: 100);
+                a.Survive.ThreatWeight = Float(v, "ThreatWeight", cv, errors, min: 0, max: 100);
+                a.Survive.ForecastWeight = Float(v, "ForecastWeight", cv, errors, min: 0, max: 100);
+                a.Survive.LossWeight = Float(v, "LossWeight", cv, errors, min: 0, max: 100);
+                a.Survive.HoldThreat = Float(v, "HoldThreat", cv, errors, min: 0, max: 1);
+                a.Survive.DefendMargin = Float(v, "DefendMargin", cv, errors, min: 0.1f, max: 10);
+                a.Survive.DefendValue = Float(v, "DefendValue", cv, errors, min: 0, max: 1e6f);
+            }
+            XmlNode p = Require(node, "Prosper", errors);
+            if (p != null)
+            {
+                const string cp = c + " Prosper";
+                Known(p, cp, errors, "Base", "IncomeWantAt0", "IncomeWantPerMinute", "BankWeight", "BankRef", "ExpandCandidates");
+                a.Prosper.Base = Float(p, "Base", cp, errors, min: 0, max: 100);
+                a.Prosper.IncomeWantAt0 = Float(p, "IncomeWantAt0", cp, errors, min: 0, max: 1e6f);
+                a.Prosper.IncomeWantPerMinute = Float(p, "IncomeWantPerMinute", cp, errors, min: 0, max: 1e6f);
+                a.Prosper.BankWeight = Float(p, "BankWeight", cp, errors, min: 0, max: 100);
+                a.Prosper.BankRef = Float(p, "BankRef", cp, errors, min: 1, max: 1e7f);
+                a.Prosper.ExpandCandidates = Int(p, "ExpandCandidates", cp, errors, min: 0, max: 32);
+            }
+            XmlNode s = Require(node, "Support", errors);
+            if (s != null)
+            {
+                const string cs = c + " Support";
+                Known(s, cs, errors, "AllyAttacked", "AllyPush");
+                a.Support.AllyAttacked = Float(s, "AllyAttacked", cs, errors, min: 0, max: 100);
+                a.Support.AllyPush = Float(s, "AllyPush", cs, errors, min: 0, max: 100);
+            }
+        }
+
+        /// <summary>
+        /// A style's v0.21.3 leanings (§4.1, §4.3): &lt;Lean&gt;&lt;Ambitions&gt; (a number per ambition by name, missing 1),
+        /// &lt;Lean&gt;&lt;Methods&gt; (&lt;Method name="..."&gt;lean&lt;/Method&gt;, missing 1) and &lt;Opening&gt; (a factor per
+        /// ambition during the opening, missing 1), all optional; unknown names are errors. Factors are in [0, 10].
+        /// </summary>
+        private static void StyleLeans(XmlNode style, AiStyleConfig s, string ctx, List<string> errors)
+        {
+            XmlNode lean = style.SelectSingleNode("Lean");
+            if (lean != null)
+            {
+                foreach (XmlNode child in lean.ChildNodes)
+                    if (child.NodeType == XmlNodeType.Element && child.Name != "Ambitions" && child.Name != "Methods" && !Enum.TryParse(child.Name, false, out WantCategory _))
+                        errors.Add($"{ctx} lean: unknown element <{child.Name}>.");
+                s.AmbitionLean = PerAmbition(lean.SelectSingleNode("Ambitions"), ctx + " lean ambitions", errors);
+                s.MethodLean = new Dictionary<string, float>();
+                XmlNode methods = lean.SelectSingleNode("Methods");
+                if (methods != null)
+                    foreach (XmlNode child in methods.ChildNodes)
+                    {
+                        if (child.NodeType != XmlNodeType.Element) continue;
+                        string c = ctx + " lean methods";
+                        if (child.Name != "Method") { errors.Add($"{c}: unknown element <{child.Name}>."); continue; }
+                        string name = child.Attributes?["name"]?.Value?.Trim();
+                        if (string.IsNullOrEmpty(name)) { errors.Add($"{c}: a <Method> needs a name=\"...\"."); continue; }
+                        if (s.MethodLean.ContainsKey(name)) { errors.Add($"{c}: <Method name=\"{name}\"> is listed twice."); continue; }
+                        string text = child.InnerText?.Trim();
+                        if (!float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float w) || float.IsNaN(w) || float.IsInfinity(w) || w < 0f || w > 10f)
+                        {
+                            errors.Add($"{c}: <Method name=\"{name}\"> \"{text}\" must be a number in [0, 10].");
+                            continue;
+                        }
+                        s.MethodLean[name] = w;
+                    }
+            }
+            s.Opening = PerAmbition(style.SelectSingleNode("Opening"), ctx + " opening", errors);
+        }
+
+        /// <summary>One optional factor per ambition, each a child named after it (missing 1, in [0, 10]); unknown names are errors.</summary>
+        private static float[] PerAmbition(XmlNode node, string ctx, List<string> errors)
+        {
+            string[] names = AiStyleConfig.AmbitionNames;
+            var values = new float[names.Length];
+            for (int i = 0; i < values.Length; i++) values[i] = 1f;
+            if (node == null) return values;
+            Known(node, ctx, errors, names);
+            for (int i = 0; i < names.Length; i++)
+                if (node.SelectSingleNode(names[i]) != null) values[i] = Float(node, names[i], ctx, errors, min: 0, max: 10);
+            return values;
+        }
+
+        /// <summary>Adds an error for each child element of <paramref name="node"/> not named in <paramref name="names"/>.</summary>
+        private static void Known(XmlNode node, string ctx, List<string> errors, params string[] names)
+        {
+            foreach (XmlNode child in node.ChildNodes)
+                if (child.NodeType == XmlNodeType.Element && Array.IndexOf(names, child.Name) < 0)
+                    errors.Add($"{ctx}: unknown element <{child.Name}>.");
         }
 
         /// <summary>&lt;Policy&gt;&lt;Mistakes&gt; (v0.21.3 §3.2): one child per <see cref="AiMistake"/>, each with Rate and optional MaxSpread and Seconds.</summary>

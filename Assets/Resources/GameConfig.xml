@@ -253,7 +253,8 @@
          Producers: producer buildings kept (the HQ aside). Turrets, Jammers and Bombs: per defended spot. -->
     <Style name="Rusher">  <!-- early Barracks, Scouts and Tanks, attacks early and often, expands late -->
       <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Economy>0.9</Economy><Production>1.3</Production><Army>1.4</Army><Defence>0.6</Defence><Intel>0.6</Intel><Expansion>0.7</Expansion></Lean>  <!-- v0.21 part 2: leaning per want category (early Barracks and army, little defence); multiplies the strategy weights -->
+      <Lean><Economy>0.9</Economy><Production>1.3</Production><Army>1.4</Army><Defence>0.6</Defence><Intel>0.6</Intel><Expansion>0.7</Expansion><Ambitions><Eliminate>1.3</Eliminate></Ambitions></Lean>  <!-- v0.21 part 2: leaning per want category (early Barracks and army, little defence); multiplies the strategy weights -->
+      <Opening><Eliminate>1.5</Eliminate></Opening>  <!-- v0.21.3 §4.3: ambition factors during the opening (OpeningSeconds); missing 1 -->
       <ArmyMix>Scout:2 Tank:6 Flamethrower:2 Bomber:1 Heavy:1</ArmyMix>
       <Producers>Barracks:3 HeavyFactory:1 SiegeWorkshop:1</Producers>
       <Miners>4</Miners>
@@ -282,7 +283,7 @@
     </Style>
     <Style name="Turtle">  <!-- walls, turrets, Jammers and bombs at its chokepoints; a big Heavy and Artillery army later -->
       <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Economy>1.0</Economy><Production>0.9</Production><Army>0.9</Army><Defence>1.5</Defence><Intel>1.2</Intel><Expansion>0.8</Expansion></Lean>  <!-- v0.21 part 2: leaning per want category (defence and watching first); multiplies the strategy weights -->
+      <Lean><Economy>1.0</Economy><Production>0.9</Production><Army>0.9</Army><Defence>1.5</Defence><Intel>1.2</Intel><Expansion>0.8</Expansion><Ambitions><Survive>1.3</Survive></Ambitions></Lean>  <!-- v0.21 part 2: leaning per want category (defence and watching first); multiplies the strategy weights -->
       <ArmyMix>Tank:2 Heavy:4 Artillery:4 Sniper:2 Flamethrower:1 Digger:1</ArmyMix>
       <Producers>Barracks:1 HeavyFactory:2 SiegeWorkshop:1</Producers>
       <Miners>6</Miners>
@@ -311,7 +312,7 @@
     </Style>
     <Style name="Expander">  <!-- takes expansions early, more Miners, a mid-game army -->
       <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Economy>1.3</Economy><Production>0.9</Production><Army>0.9</Army><Defence>0.9</Defence><Intel>0.8</Intel><Expansion>1.5</Expansion></Lean>  <!-- v0.21 part 2: leaning per want category (Miners and expansions first); multiplies the strategy weights -->
+      <Lean><Economy>1.3</Economy><Production>0.9</Production><Army>0.9</Army><Defence>0.9</Defence><Intel>0.8</Intel><Expansion>1.5</Expansion><Ambitions><Prosper>1.3</Prosper></Ambitions></Lean>  <!-- v0.21 part 2: leaning per want category (Miners and expansions first); multiplies the strategy weights -->
       <ArmyMix>Scout:1 Tank:5 Flamethrower:2 Heavy:2 Artillery:1 Sniper:1</ArmyMix>
       <Producers>Barracks:2 HeavyFactory:1 SiegeWorkshop:1</Producers>
       <Miners>6</Miners>
@@ -471,6 +472,13 @@
       <AmbitionSeconds>3</AmbitionSeconds>     <!-- seconds between ambition rounds (objectives proposed and chosen) -->
       <BucketSeconds>10</BucketSeconds>        <!-- seconds per bucket of the projection over GoalHorizonSeconds -->
       <RestSeconds>60</RestSeconds>            <!-- a dropped objective is not started again for this long -->
+      <Ambitions>  <!-- v0.21.3 §4.1: each ambition valued every AmbitionSeconds from the situation x the style's leaning; phase 8 tunes these -->
+        <OpeningSeconds>30</OpeningSeconds>    <!-- seconds of play from the start during which the styles' <Opening> factors apply (§4.3) -->
+        <Eliminate><Base>1</Base><DefenceWeight>1</DefenceWeight><AllyPushBonus>0.5</AllyPushBonus><ArmyLeadSeconds>150</ArmyLeadSeconds><KnowFreshSeconds>120</KnowFreshSeconds></Eliminate>  <!-- per enemy: Base x our projected strength / max(1, their army + DefenceWeight x their defence), + AllyPushBonus when an ally pushes them; its Army is wanted ArmyLeadSeconds ahead; a base unseen for KnowFreshSeconds is scouted again -->
+        <Survive><Base>0.3</Base><ThreatWeight>1</ThreatWeight><ForecastWeight>1</ForecastWeight><LossWeight>1</LossWeight><HoldThreat>0.25</HoldThreat><DefendMargin>1.2</DefendMargin><DefendValue>100</DefendValue></Survive>  <!-- Base + ThreatWeight x top lane threat + ForecastWeight x trusted forecast / own strength + LossWeight x worth lost in RecoverSeconds / worth; a lane over HoldThreat is held; its Army is the threat x DefendMargin; a Defend is worth DefendValue -->
+        <Prosper><Base>1</Base><IncomeWantAt0>20</IncomeWantAt0><IncomeWantPerMinute>60</IncomeWantPerMinute><BankWeight>0.5</BankWeight><BankRef>5000</BankRef><ExpandCandidates>3</ExpandCandidates></Prosper>  <!-- Base x income short of IncomeWant (At0 + PerMinute x minutes) + BankWeight x bank / BankRef; the best ExpandCandidates regions are proposed -->
+        <Support><AllyAttacked>1.5</AllyAttacked><AllyPush>0.8</AllyPush></Support>  <!-- per ally: AllyAttacked x its worth threatened / its worth + AllyPush for a push it could join -->
+      </Ambitions>
       <Methods>                                <!-- method weights by name: <Method name="TakeRegion.Full">1</Method> (phase 4 lists every method) -->
       </Methods>
     </Commander>

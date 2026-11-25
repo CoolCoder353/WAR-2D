@@ -147,10 +147,8 @@ namespace WAR2D.Ai
                 if (!regions[i].Expandable || claimed.Contains(i)) continue;
                 // v0.21 part 3 §12.3: a region an ally claimed (or mines) is theirs.
                 if (state.AllyClaims.Contains(i)) continue;
-                if (EnemyBuildingNear(ai, regions[i].Centre, regions[i].Radius)) continue;
-                float score = ExpansionScore(regions[i], math.distance(regions[i].Centre, state.Home), ai.Game.Resources.RichGemMultiplier, ai.Config.Play.ExpansionDistanceScale);
-                // v0.21 §7.3: less where enemies are (a Turtle cares twice as much).
-                score /= 1f + ai.Config.Warpath.SafetyWeight * (ai.Style.HoldsChokes ? 2f : 1f) * Pressure(ai, regions[i]);
+                // Gem worth over distance, less where enemies are; 0 with an enemy building there (v0.21.3: shared with Prosper).
+                float score = RegionScore.Of(ai, i);
                 if (score > bestScore) { bestScore = score; best = i; }
             }
             // v0.21 part 3 §4: the best region becomes an Expand goal; it is claimed once the goal runs (SyncExpandGoals).
@@ -355,27 +353,9 @@ namespace WAR2D.Ai
             return false;
         }
 
-        /// <summary>
-        /// An expansion candidate's score (v0.17): its gem worth in ordinary-gem units (a rich tile counts
-        /// <c>RichGemMultiplier</c>) over (1 + distance / <c>ExpansionDistanceScale</c>). 0 for a region with no gems.
-        /// </summary>
+        /// <summary>An expansion candidate's score (v0.17): see <see cref="RegionScore.Gems"/>.</summary>
         internal static float ExpansionScore(AiRegion region, float distance, float richMultiplier, float distanceScale) =>
-            region.Worth(richMultiplier) / (1f + distance / math.max(1f, distanceScale));
-
-        /// <summary>
-        /// v0.21 §7.3: how much enemy is near a region, as it knows it: each known enemy base counts e^(-distance /
-        /// <c>ExpansionDistanceScale</c>), and each enemy army it remembers there twice as much.
-        /// </summary>
-        internal static float Pressure(AiContext ai, in AiRegion region)
-        {
-            float scale = math.max(1f, ai.Config.Play.ExpansionDistanceScale);
-            float p = 0f;
-            foreach (EnemyBase b in ai.Board.EnemyBases.Values)
-                if (ai.View.IsEnemy(b.OwnerId)) p += math.exp(-math.distance((float2)b.Anchor, (float2)region.Centre) / scale);
-            foreach (ArmySighting a in ai.Beliefs.Armies)
-                if (ai.View.IsEnemy(a.OwnerId)) p += 2f * math.exp(-math.distance(a.Centre, (float2)region.Centre) / scale);
-            return p;
-        }
+            RegionScore.Gems(region, distance, richMultiplier, distanceScale);
 
         private bool AllHeldFull(AiState state)
         {
@@ -384,13 +364,7 @@ namespace WAR2D.Ai
             return true;
         }
 
-        private static bool EnemyBuildingNear(AiContext ai, int2 at, float radius)
-        {
-            float r2 = (radius + 4f) * (radius + 4f);
-            foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
-                if (math.distancesq((float2)b.Anchor, at) <= r2) return true;
-            return false;
-        }
+        private static bool EnemyBuildingNear(AiContext ai, int2 at, float radius) => RegionScore.EnemyBuildingNear(ai, at, radius);
 
         /// <summary>Sends its nearest idle Builder to see an expansion (it may only build on ground its side has seen).</summary>
         private void SendBuilder(AiContext ai, AiState state, int2 to, int index)

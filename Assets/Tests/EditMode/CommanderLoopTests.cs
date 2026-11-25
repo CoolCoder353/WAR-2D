@@ -139,4 +139,58 @@ public class CommanderLoopTests
         Assert.AreEqual(0, exec.Runs);
         Assert.Greater(c.Projection.Failures, 0);
     }
+
+    // ---- v0.21.3 Task 3.4: ambitions (need phase 4's methods: Task 4.9 removes the ignores) ----
+
+    [Test]
+    public void TheStyleAmbitionNamesFollowAmbitionKind()
+    {
+        Assert.That(AiStyleConfig.AmbitionNames, Is.EqualTo(System.Enum.GetNames(typeof(AmbitionKind))));
+    }
+
+    [Test, Ignore("needs phase 4")]
+    public void ThreatOnALaneRaisesSurviveAndProposesHoldLane()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced);
+        world.ThinkNow(); world.Run(2.0);
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(5.0);
+        float calm = world.Brain.Context.Commander.AmbitionValue(AmbitionKind.Survive);
+        world.AddBuilding(world.Enemy, BuildingType.Base, world.Sites[1]);
+        for (int i = 0; i < 20; i++) world.AddUnit(world.Enemy, UnitType.Tank, (float2)world.Sites[0] + new float2(18 + i % 5, 4 + i / 5));
+        world.Run(6.0);
+        Assert.Greater(world.Brain.Context.Commander.AmbitionValue(AmbitionKind.Survive), calm);
+        Assert.True(world.Brain.Context.Commander.Running(ObjectiveKind.Defend) || world.Brain.Context.Commander.Running(ObjectiveKind.HoldLane));
+    }
+
+    [Test, Ignore("needs phase 4")]
+    public void LowIncomeEarlyRaisesProsperAndProposesTakeRegion()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Expander);
+        world.ThinkNow(); world.Run(2.0);
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(60.0);
+        Assert.Greater(world.Brain.Context.Commander.StartedByKind.GetValueOrDefault(ObjectiveKind.TakeRegion), 0);
+    }
+
+    [Test, Ignore("needs phase 4")]
+    public void AStyleLeansOnItsAmbitions()
+    {
+        float Eliminate(AiStyle style)
+        {
+            var world = new AiSandbox(256, 5);
+            world.MakeBrain(AiDifficulty.Hard, style);
+            world.ThinkNow(); world.Run(2.0);
+            world.State = GameState.Playing;
+            world.AddBuilding(world.Enemy, BuildingType.Base, world.Sites[1]);
+            world.RevealAll();
+            world.Run(10.0);
+            return world.Brain.Context.Commander.AmbitionValue(AmbitionKind.Eliminate);
+        }
+        Assert.Greater(Eliminate(AiStyle.Rusher), Eliminate(AiStyle.Turtle));
+    }
 }
