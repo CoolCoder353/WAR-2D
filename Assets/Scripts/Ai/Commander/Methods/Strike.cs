@@ -23,7 +23,8 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// A staging point <c>StageDistance</c> short of a target, on the side <paramref name="from"/> is on (ground near it);
-        /// the target itself when it is within one and a half of that.
+        /// the target itself when it is within one and a half of that. It deliberately omits ArmyManager.BeginStage's attack-memory
+        /// sides and breach distance: a raid doesn't breach walls and a failed side isn't a lesson for one.
         /// </summary>
         public static int2 StagingPoint(AiContext ai, float2 from, int2 target)
         {
@@ -121,10 +122,16 @@ namespace WAR2D.Ai
             Step move = MoveTo(ai, choke, $"post at {choke.x},{choke.y}");
             int at = Then(p, move, form);
             int target = o.Target;
+            double[] first = { double.NaN };   // when the wait was first evaluated (the post's arrival)
             var wait = new Step
             {
                 Kind = StepKind.WaitUntil, At = choke, Needs = new Needs { Seconds = seconds },
-                Until = ai => (target != 0 && !ai.Beliefs.Knows(target)) || (!double.IsNaN(move.Finish) && ai.Now - move.Finish >= seconds),
+                // Target gone: also true when a stale ghost of it expires (accepted: the target is no longer believed in).
+                Until = ai =>
+                {
+                    if (double.IsNaN(first[0])) first[0] = ai.Now;
+                    return (target != 0 && !ai.Beliefs.Knows(target)) || ai.Now - first[0] >= seconds;
+                },
                 Text = $"hold the post {seconds:0}s",
             };
             Then(p, wait, at);

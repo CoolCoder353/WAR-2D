@@ -13,9 +13,10 @@ namespace WAR2D.Ai
         /// <inheritdoc/>
         public override ObjectiveKind For => ObjectiveKind.Know;
 
-        /// <summary>The closing WaitUntil: a sighting of <c>o.At</c> newer than <c>o.Started</c>.</summary>
-        protected static Step Sighting(Objective o)
+        /// <summary>The closing WaitUntil: a sighting of <c>o.At</c> newer than <c>o.Started</c>. Building the plan starts the watch on <c>o.At</c>.</summary>
+        protected static Step Sighting(AiContext ai, Objective o)
         {
+            ai.Board.Watch(o.At);
             int2 at = o.At;
             return new Step { Kind = StepKind.WaitUntil, At = at, Until = ai => ai.Board.LastSeenAt(at) > o.Started, Text = $"sight of {at.x},{at.y}" };
         }
@@ -43,7 +44,7 @@ namespace WAR2D.Ai
                 Needs = new Needs { Seconds = math.distance(ai.State.Home, (float2)o.At + 0.5f) / math.max(0.5f, speed) },
                 Text = $"scout {o.At.x},{o.At.y}",
             };
-            Then(p, Sighting(o), Then(p, scout, -1));
+            Then(p, Sighting(ai, o), Then(p, scout, -1));
             return p;
         }
     }
@@ -88,7 +89,7 @@ namespace WAR2D.Ai
         {
             var p = new Plan(this);
             if (!PlotFor(ai, o, out int2 at)) return p;
-            Then(p, Sighting(o), Then(p, Place(ai, BuildingType.Radar, at, 1, TravelSeconds(ai, at)), -1));
+            Then(p, Sighting(ai, o), Then(p, Place(ai, BuildingType.Radar, at, 1, TravelSeconds(ai, at)), -1));
             return p;
         }
     }
@@ -121,7 +122,7 @@ namespace WAR2D.Ai
             }, -1);
             int there = Then(p, new Step { Kind = StepKind.Move, At = o.At, Needs = new Needs { Seconds = walk }, Text = $"probe to {o.At.x},{o.At.y}" }, form);
             int back = Then(p, new Step { Kind = StepKind.Move, At = home, Needs = new Needs { Seconds = walk }, Text = "probe home" }, there);
-            Then(p, Sighting(o), back);
+            Then(p, Sighting(ai, o), back);
             return p;
         }
     }

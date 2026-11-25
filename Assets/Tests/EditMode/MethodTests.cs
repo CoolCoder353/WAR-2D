@@ -608,14 +608,48 @@ public class MethodTests
         var (world, ai) = Brain();
         IMethod radar = Method(ai, "Know.Radar");
         Assert.That(radar.Applies(ai, Know(ai, FarSite(world, ai))), Is.False, "no held plot within a Radar's sight of a far site");
-        int2 near = ai.Layouts.Home.Centre;
-        Objective o = Know(ai, near);
-        if (radar.Applies(ai, o))
-        {
-            Plan p = radar.Build(ai, o);
-            Assert.That(Shape(p), Is.EqualTo("Place Radar, WaitUntil"));
-            AssertChained(p);
-        }
+        BaseLayout home = ai.Layouts.Home;
+        int2 spot = home.Centre + new int2(2, 0);
+        if (!home.Plots.Any(p => p.Kind == PlotKind.Intel && !p.Dropped && !ai.State.Placement.IsUsed(p.Anchor)))
+            home.Plots.Add(new Plot { Kind = PlotKind.Intel, Anchor = spot, Size = new int2(2, 2) });
+        Objective o = Know(ai, home.Centre);
+        Assert.That(radar.Applies(ai, o), Is.True, "a free intel plot of the home base reaches its centre");
+        Plan p2 = radar.Build(ai, o);
+        Assert.That(Shape(p2), Is.EqualTo("Place Radar, WaitUntil"));
+        AssertChained(p2);
+    }
+
+    [Test]
+    public void ASightingMadeAfterTheBuildAndBeforeTheWaitIsEvaluatedIsNotLost()
+    {
+        var (world, ai) = Brain();
+        int2 far = FarSite(world, ai);
+        world.SeeAll = false;
+        world.Run(3.0);
+        Objective o = Know(ai, far);
+        Plan p = Method(ai, "Know.Probe").Build(ai, o);   // starts the watch
+        Step wait = p.Steps[p.Steps.Count - 1];
+        world.SeeAll = true;
+        world.Run(3.0);                                    // the area is seen
+        world.SeeAll = false;
+        world.Run(3.0);                                    // and dark again, the wait not yet evaluated
+        Assert.That(ai.Board.LastSeenAt(far), Is.GreaterThan(o.Started), "the sighting was recorded while watching");
+        Assert.That(wait.Until(ai), Is.True);
+    }
+
+    [Test]
+    public void AWatchExpiresAfterItsLastTouch()
+    {
+        var (world, ai) = Brain();
+        int2 far = FarSite(world, ai);
+        world.SeeAll = true;
+        ai.Board.Watch(far);
+        world.Run(3.0);
+        Assert.That(ai.Board.LastSeenAt(far), Is.GreaterThan(double.NegativeInfinity));
+        world.SeeAll = false;
+        world.Run(Blackboard.WatchExpirySeconds + 10.0);
+        // dropped: a fresh ask starts a new watch that has seen nothing
+        Assert.That(ai.Board.LastSeenAt(far), Is.EqualTo(double.NegativeInfinity));
     }
 
     private static Objective Strike(AiContext ai, int2 at, int target = 0) =>

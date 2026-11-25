@@ -365,24 +365,44 @@ namespace WAR2D.Ai
             ObserveWatched(view);
         }
 
-        private readonly Dictionary<int2, double> watched = new Dictionary<int2, double>();
+        private sealed class Watched { public double Seen = double.NegativeInfinity, Touched; }
+
+        private readonly Dictionary<int2, Watched> watched = new Dictionary<int2, Watched>();
         private readonly List<int2> watchKeys = new List<int2>();
 
         /// <summary>Tiles around a watched point whose fog cell counts as seeing it.</summary>
         private const float WatchReach = 3f;
 
+        /// <summary>Seconds after its last <see cref="Watch"/> or <see cref="LastSeenAt"/> a watch is dropped.</summary>
+        public const double WatchExpirySeconds = 120.0;
+
         /// <summary>
-        /// v0.21.3 §4.3: the newest time the fog around a tile was visible (a Know objective's done test). A tile is watched
-        /// from its first ask on (a watched point is refreshed every think while any of its five probe cells is visible), so
-        /// the first answer is the current time when it is visible now, else negative infinity.
+        /// v0.21.3 §4.3: starts (or keeps) watching a tile: from now on each think records the newest time one of five fog
+        /// cells around it (the tile and 3 tiles to each side) was visible. A Know method calls it when it builds its plan,
+        /// so a sighting made before its last step is first evaluated is not lost. A watch expires
+        /// <see cref="WatchExpirySeconds"/> after it was last touched.
+        /// </summary>
+        /// <param name="at">The tile.</param>
+        public void Watch(int2 at)
+        {
+            if (!watched.TryGetValue(at, out Watched w))
+            {
+                w = new Watched();
+                watched[at] = w;
+                if (View != null && VisibleAround(View, at)) w.Seen = Now;
+            }
+            w.Touched = Now;
+        }
+
+        /// <summary>
+        /// The newest time the fog around a tile was visible since it was watched (negative infinity: never; a tile not yet
+        /// watched is watched from this call on). A Know objective's done test.
         /// </summary>
         /// <param name="at">The tile.</param>
         public double LastSeenAt(int2 at)
         {
-            if (watched.TryGetValue(at, out double t)) return t;
-            t = View != null && VisibleAround(View, at) ? Now : double.NegativeInfinity;
-            watched[at] = t;
-            return t;
+            Watch(at);
+            return watched[at].Seen;
         }
 
         private void ObserveWatched(TeamView view)
@@ -390,7 +410,12 @@ namespace WAR2D.Ai
             if (watched.Count == 0) return;
             watchKeys.Clear();
             foreach (int2 k in watched.Keys) watchKeys.Add(k);
-            foreach (int2 k in watchKeys) if (VisibleAround(view, k)) watched[k] = Now;
+            foreach (int2 k in watchKeys)
+            {
+                Watched w = watched[k];
+                if (Now - w.Touched > WatchExpirySeconds) { watched.Remove(k); continue; }
+                if (VisibleAround(view, k)) w.Seen = Now;
+            }
         }
 
         private static bool VisibleAround(TeamView view, int2 at)
