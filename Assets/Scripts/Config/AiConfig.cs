@@ -802,7 +802,7 @@ namespace Config
         /// <c>MethodLibrary.Names</c> is this array). &lt;Methods&gt; must list each of them once and nothing else. Kept here so
         /// the parser, which can't see the AI assembly, checks the config against it.
         /// </summary>
-        public static readonly string[] MethodNames =
+        public static readonly System.Collections.Generic.IReadOnlyList<string> MethodNames = System.Array.AsReadOnly(new[]
         {
             "TakeRegion.Full", "TakeRegion.Quick", "TakeRegion.Forward",
             "HoldLane.Turrets", "HoldLane.Wall", "HoldLane.Guard",
@@ -812,7 +812,7 @@ namespace Config
             "Strike.Raid", "Strike.Post",
             "DestroyBase.Timing", "DestroyBase.Siege", "DestroyBase.Starve", "DestroyBase.Joint",
             "Defend.Hold", "Defend.Respond", "Defend.Recall",
-        };
+        });
 
         /// <summary>Method weights by name (&lt;Methods&gt;&lt;Method name="..."&gt;weight&lt;/Method&gt;).</summary>
         public System.Collections.Generic.Dictionary<string, float> Methods = new System.Collections.Generic.Dictionary<string, float>();

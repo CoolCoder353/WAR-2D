@@ -14,15 +14,18 @@ namespace WAR2D.Ai
     /// strength → <c>FormForce</c> (share key <c>Force(o.Id)</c>) → <c>Move</c> to the gathering point (the staging point
     /// <c>StageDistance</c> short of the HQ on its side, another side when the attack memory says it failed from this one;
     /// the attack execution keeps the staging rules: <c>StageMinShare</c>, <c>MarchSlack</c>, stragglers) → <c>Attack</c>
-    /// the HQ → <c>Attack</c> the rest of the base. The force holds its strength while it marches and attacks. Its plans
-    /// depend on the target being believed, the way not having failed before, and the planned force beating what is
-    /// believed there (projected). A way that doesn't breach weighs 0 while walls block the way and no breach is ready.
+    /// the HQ → <c>Attack</c> the rest of the base → <c>WaitUntil</c> no building of theirs it believes in is left within
+    /// <c>BaseRadius</c> of <c>o.At</c> (the objective is Done then). The force holds its strength while it marches and
+    /// attacks. Its plans depend on the base being believed (<see cref="Assumptions.BaseBelieved"/>: the HQ, or the rest
+    /// once the HQ attack is under way), the way not having failed before, and its force beating what is believed there
+    /// (projected, then the retreat line once formed). A way that doesn't breach doesn't apply while walls block the way
+    /// and no breach is ready (only Siege gets through them).
     /// </summary>
     public abstract class DestroyBaseMethod : MethodBase
     {
         private static readonly IAssumption[] Holds =
         {
-            WAR2D.Ai.Assumptions.TargetBelieved, WAR2D.Ai.Assumptions.NotFailedBefore, WAR2D.Ai.Assumptions.StrongerProjected,
+            WAR2D.Ai.Assumptions.BaseBelieved, WAR2D.Ai.Assumptions.NotFailedBefore, WAR2D.Ai.Assumptions.StrongerProjected,
         };
 
         /// <summary>Breach tile scratch (a method object belongs to one brain's library).</summary>
@@ -34,22 +37,39 @@ namespace WAR2D.Ai
         /// <inheritdoc/>
         public override IReadOnlyList<IAssumption> Assumptions => Holds;
 
-        /// <summary>1, or 0 while walls block the way and no breach is ready (only Siege gets through them).</summary>
-        protected override float Situation(AiContext ai, Objective o) => Walled(ai, o, null) && !BreachReady(ai) ? 0f : 1f;
+        /// <summary>True unless walls block the way and no breach is ready (only Siege gets through them then).</summary>
+        public override bool Applies(AiContext ai, Objective o) => !Walled(ai, o, null) || BreachReady(ai);
 
         // ---- the army ----
 
         /// <summary>
-        /// The strength the attack needs: the enemy's believed strength at home (Eliminate's reading) × <c>AttackAdvantage</c>,
-        /// at least 1 (and at least <c>o.Strength</c> when the objective names one).
+        /// The strength the attack needs: the enemy's believed strength at home (Eliminate's reading) × <c>AttackAdvantage</c>
+        /// × what its attack memory asks there (<see cref="AttackMemory.Need"/>: <c>FailedRaise</c> per failure from the side
+        /// it attacks from, the side <see cref="GatherPoint"/> picks; the attack execution applies it only to its own target
+        /// choice, which phase 5 removes), at least 1 (and at least <c>o.Strength</c> when the objective names one).
         /// </summary>
         public static float Needed(AiContext ai, Objective o)
         {
             float theirs = Ambitions.Theirs(ai, o.Owner, ai.Config.Commander.Ambitions.Eliminate, out bool _);
             float need = math.max(1f, theirs) * math.max(1f, ai.Policy.AttackAdvantage);
+            AttackMemory memory = MemoryOf(ai);
+            if (memory != null)
+            {
+                float2 from = ai.State.Home, to = (float2)o.At + 0.5f;
+                int region = ai.State.RegionAt(to);
+                if (region >= 0)
+                {
+                    int side = AttackMemory.Sector(from, to);
+                    int other = memory.PreferredSector(region, side);
+                    need *= memory.Need(region, other >= 0 ? other : side, ai.Config.Commander);
+                }
+            }
             need = math.max(need, o.Strength);
-            return math.isfinite(need) ? need : 1f;
+            return math.isfinite(need) ? math.max(1f, need) : 1f;
         }
+
+        /// <summary>Its attack memory (the Army manager's), or null when its difficulty keeps none.</summary>
+        public static AttackMemory MemoryOf(AiContext ai) => ai.Difficulty.AttackMemory ? ai.Brain?.Manager<ArmyManager>()?.Memory : null;
 
         /// <summary>
         /// When the army is wanted: <c>o.By</c> when the objective has one, else <c>ArmyLeadSeconds</c> after it started (as the
@@ -72,21 +92,32 @@ namespace WAR2D.Ai
             ai.Commander?.Propose(ObjectiveKind.Army, o.Ambition, o.Value, o.At, owner: o.Owner, strength: needed, by: by, parent: o.Id, detail: "for destroy base");
 
         /// <summary>
-        /// The army wait: done once its own army's strength is at least <paramref name="needed"/>; while not, it refreshes the
-        /// child Army's proposal. It takes no time of its own: the FormForce after it is fitted where the projection has the
-        /// strength (the child Army's production is fitted first).
+        /// The army wait: done once its own army's strength is at least what the attack needs now (<see cref="Needed"/>,
+        /// recomputed at each check, so it follows what it learns of them); while not, it refreshes the child Army's proposal
+        /// at that size. It takes no time of its own: the FormForce after it is fitted where the projection has the strength
+        /// (the child Army's production is fitted first).
         /// </summary>
-        protected static Step ArmyWait(AiContext ai, Objective o, float needed, double by) => new Step
+        protected static Step ArmyWait(AiContext ai, Objective o, float needed) => new Step
         {
             Kind = StepKind.WaitUntil, At = (int2)math.floor(ai.State.Home),
             Until = ctx =>
             {
-                if (StrengthEstimate.Own(ctx.Game, ctx.View, float2.zero, 0f) >= needed) return true;
-                ProposeArmy(ctx, o, needed, by);
+                float now = Needed(ctx, o);
+                if (StrengthEstimate.Own(ctx.Game, ctx.View, float2.zero, 0f) >= now) return true;
+                ProposeArmy(ctx, o, now, ArmyBy(ctx, o, now));
                 return false;
             },
             Text = $"army of {needed:0}",
         };
+
+        /// <summary>True when no building of <c>o.Owner</c> it believes in (Stale ones count) stands within <c>BaseRadius</c> of <c>o.At</c>.</summary>
+        public static bool BaseGone(AiContext ai, Objective o)
+        {
+            float r2 = ai.Config.Play.BaseRadius * ai.Config.Play.BaseRadius;
+            foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
+                if (b.OwnerId == o.Owner && math.distancesq((float2)b.Anchor, (float2)o.At) <= r2) return false;
+            return true;
+        }
 
         // ---- breach ----
 
@@ -140,7 +171,7 @@ namespace WAR2D.Ai
         {
             float2 from = ai.State.Home, to = (float2)o.At + 0.5f;
             int side = -1;
-            AttackMemory memory = ai.Difficulty.AttackMemory ? ai.Brain?.Manager<ArmyManager>()?.Memory : null;
+            AttackMemory memory = MemoryOf(ai);
             if (memory != null)
             {
                 int region = ai.State.RegionAt(to);
@@ -165,13 +196,13 @@ namespace WAR2D.Ai
         /// <summary>
         /// Appends Timing's steps after <paramref name="after"/>: the army wait, the FormForce, the Move to
         /// <paramref name="gather"/>, an Attack on the wall tiles in the way when <paramref name="wallTiles"/> &gt; 0 (At
-        /// <paramref name="wallAt"/>, the first of them), the Attack on the HQ and the Attack on the rest of the base. Returns
-        /// the last step's index.
+        /// <paramref name="wallAt"/>, the first of them), the Attack on the HQ, the Attack on the rest of the base and the
+        /// closing wait for the base to be gone. Returns the last step's index.
         /// </summary>
-        protected static int AppendTiming(AiContext ai, Objective o, Plan p, int after, float needed, double by, int2 gather, int2 wallAt = default, int wallTiles = 0)
+        protected static int AppendTiming(AiContext ai, Objective o, Plan p, int after, float needed, int2 gather, int2 wallAt = default, int wallTiles = 0)
         {
             float2 home = ai.State.Home;
-            after = Then(p, ArmyWait(ai, o, needed, by), after);
+            after = Then(p, ArmyWait(ai, o, needed), after);
             after = Then(p, Form(ai, o, needed), after);
             after = Then(p, new Step
             {
@@ -200,6 +231,10 @@ namespace WAR2D.Ai
                 Kind = StepKind.Attack, At = o.At, Needs = new Needs { Strength = needed, Seconds = ai.Config.Play.BaseRadius / ArmySpeed(ai) },
                 Text = "attack the rest of the base",
             }, after);
+            after = Then(p, new Step
+            {
+                Kind = StepKind.WaitUntil, At = o.At, Until = ctx => BaseGone(ctx, o), Text = "their base gone",
+            }, after);
             return after;
         }
     }
@@ -217,7 +252,7 @@ namespace WAR2D.Ai
             float needed = Needed(ai, o);
             double by = ArmyBy(ai, o, needed);
             ProposeArmy(ai, o, needed, by);
-            AppendTiming(ai, o, p, -1, needed, by, GatherPoint(ai, o));
+            AppendTiming(ai, o, p, -1, needed, GatherPoint(ai, o));
             return p;
         }
     }
@@ -227,18 +262,15 @@ namespace WAR2D.Ai
     /// parent <c>o.Id</c>, and the wait refreshes it while not done) → Timing's steps, the gathering point
     /// <c>BreachStage</c> short of the first wall in the way and an <c>Attack</c> on the wall tiles (At the first, Count
     /// their number, from the reach map) before the HQ. Applies only while walls block the way; there it is the only way
-    /// through, so it weighs 1 where the others weigh 0.
+    /// through (the others don't apply there until a breach is ready).
     /// </summary>
-    public sealed class DestroyBaseSiege : DestroyBaseMethod
+    public sealed class DestroyBaseSiege : DestroyBaseMethod, IBreaches
     {
         /// <inheritdoc/>
         public override string Name => "DestroyBase.Siege";
 
         /// <inheritdoc/>
         public override bool Applies(AiContext ai, Objective o) => Walled(ai, o, null);
-
-        /// <inheritdoc/>
-        protected override float Situation(AiContext ai, Objective o) => 1f;
 
         /// <summary>Proposes (or refreshes) the Breach capability the siege waits for (parent <c>o.Id</c>).</summary>
         public static void ProposeBreach(AiContext ai, Objective o) =>
@@ -288,7 +320,7 @@ namespace WAR2D.Ai
             };
             int after = Then(p, wait, -1);
             int2 gather = StageShort(ai, ai.State.Home, wallAt, ai.Config.Reach.BreachStage);
-            AppendTiming(ai, o, p, after, needed, by, gather, wallAt, tiles);
+            AppendTiming(ai, o, p, after, needed, gather, wallAt, tiles);
             return p;
         }
     }
@@ -312,13 +344,13 @@ namespace WAR2D.Ai
         public override string Name => "DestroyBase.Starve";
 
         /// <inheritdoc/>
-        public override bool Applies(AiContext ai, Objective o) => Expansions(ai, o, out _) > 0;
+        public override bool Applies(AiContext ai, Objective o) => base.Applies(ai, o) && Expansions(ai, o, out _) > 0;
 
         /// <inheritdoc/>
         protected override float Situation(AiContext ai, Objective o)
         {
             int outside = Expansions(ai, o, out int miners);
-            return base.Situation(ai, o) * (miners > 0 ? 2f * outside / miners : 0f);
+            return miners > 0 ? 2f * outside / miners : 0f;
         }
 
         /// <summary>Fills the targets with their expansions' Miners (nearest home first) and returns how many; <paramref name="miners"/> counts all their Miners it believes in.</summary>
@@ -363,7 +395,7 @@ namespace WAR2D.Ai
                     ShareKey = ShareKeys.Hit(id), Text = $"strike the expansion at {at.x},{at.y}",
                 }, after);
             }
-            AppendTiming(ai, o, p, after, needed, by, GatherPoint(ai, o));
+            AppendTiming(ai, o, p, after, needed, GatherPoint(ai, o));
             return p;
         }
     }
@@ -379,7 +411,7 @@ namespace WAR2D.Ai
     {
         private static readonly IAssumption[] JointHolds =
         {
-            WAR2D.Ai.Assumptions.TargetBelieved, WAR2D.Ai.Assumptions.NotFailedBefore, WAR2D.Ai.Assumptions.StrongerProjected,
+            WAR2D.Ai.Assumptions.BaseBelieved, WAR2D.Ai.Assumptions.NotFailedBefore, WAR2D.Ai.Assumptions.StrongerProjected,
             WAR2D.Ai.Assumptions.AllyStillPushing,
         };
 
@@ -390,11 +422,10 @@ namespace WAR2D.Ai
         public override IReadOnlyList<IAssumption> Assumptions => JointHolds;
 
         /// <inheritdoc/>
-        public override bool Applies(AiContext ai, Objective o) => o.Joint && AllyPush(ai, o.Owner) != null;
+        public override bool Applies(AiContext ai, Objective o) => o.Joint && AllyPush(ai, o.Owner) != null && base.Applies(ai, o);
 
         /// <inheritdoc/>
-        protected override float Situation(AiContext ai, Objective o) =>
-            base.Situation(ai, o) * (1f + ai.Config.Commander.Ambitions.Eliminate.AllyPushBonus);
+        protected override float Situation(AiContext ai, Objective o) => 1f + ai.Config.Commander.Ambitions.Eliminate.AllyPushBonus;
 
         /// <summary>A live post of an allied AI pushing <paramref name="owner"/> with an arrival time, or null.</summary>
         public static TeamPost AllyPush(AiContext ai, int owner)
@@ -439,7 +470,7 @@ namespace WAR2D.Ai
                 Text = $"the ally's push (arrives {post.PushArrival:0}s)",
             };
             int after = Then(p, wait, -1);
-            AppendTiming(ai, o, p, after, needed, by, gather);
+            AppendTiming(ai, o, p, after, needed, gather);
             return p;
         }
     }

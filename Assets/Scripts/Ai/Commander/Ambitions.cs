@@ -509,6 +509,18 @@ namespace WAR2D.Ai
                 if (ai.Reach != null && ai.Reach.Query(homeTile, hq.Anchor, view.Tiles, ai.WallCostFn, null, out _, snap: 8) == Reach.Walled)
                     c.Propose(ObjectiveKind.Capability, AmbitionKind.Eliminate, Clean(value * e.BreachWorth), hq.Anchor, capability: CapabilityKind.Breach, detail: "walls in the way");
             }
+            // A Destroy base past their HQ (it fell, or another stands now) goes on against the rest of that base: it stays
+            // proposed under its own key until its plan ends it (Done once nothing of theirs is left there).
+            if (value > 0f)
+            {
+                IReadOnlyList<Objective> running = c.All;
+                for (int i = 0; i < running.Count; i++)
+                {
+                    Objective d = running[i];
+                    if (!d.Running || d.Kind != ObjectiveKind.DestroyBase || d.Owner != enemy || (hasHq && d.Target == hq.Id)) continue;
+                    c.Propose(ObjectiveKind.DestroyBase, AmbitionKind.Eliminate, value, d.At, d.Region, owner: enemy, target: d.Target, detail: "the rest of their base");
+                }
+            }
 
             if (!hasHq || now - hq.LastSeen > e.KnowFreshSeconds)
             {

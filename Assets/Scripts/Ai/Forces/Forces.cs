@@ -63,6 +63,12 @@ namespace WAR2D.Ai
         public double IdleForceSeconds { get; private set; }
         private double lastThink = double.NaN;
 
+        /// <summary>Tests: adds a force as if it had been formed (its id as the test set it).</summary>
+        internal void Track(ForceGroup f)
+        {
+            if (f != null && !forces.Contains(f)) forces.Add(f);
+        }
+
         /// <summary>The force a unit is in that the commander runs, or null.</summary>
         public ForceGroup Of(int unitId)
         {

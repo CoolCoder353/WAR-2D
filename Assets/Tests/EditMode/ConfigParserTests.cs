@@ -116,6 +116,10 @@ public class ConfigParserTests
         ConfigParser.Parse(ValidXml.Replace(@"<Method name=""DestroyBase.Siege"">1</Method>", ""), missing);
         Assert.That(missing, Has.Some.Contains("DestroyBase.Siege"), "a method missing from the list is an error");
 
+        var bad = new List<string>();
+        ConfigParser.Parse(ValidXml.Replace(@"<Method name=""Defend.Hold"">1</Method>", @"<Method name=""Defend.Hold"">lots</Method>"), bad);
+        Assert.That(bad.FindAll(e => e.Contains("Defend.Hold")).Count, Is.EqualTo(1), "a bad weight is reported once, not again as missing");
+
         var clear = new List<string>();
         ConfigParser.Parse(ValidXml.Replace("<DefendClearSeconds>15</DefendClearSeconds>", ""), clear);
         Assert.That(clear, Has.Some.Contains("DefendClearSeconds"), "DefendClearSeconds is required");

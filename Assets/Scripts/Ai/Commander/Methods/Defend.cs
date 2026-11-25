@@ -9,8 +9,8 @@ namespace WAR2D.Ai
     /// v0.21.3 §4.3: what the Defend methods share. A Defend objective is about a base attacked or forecast to be: the base's
     /// region <c>o.Region</c> (its centre and radius + 4, at least <c>BaseRadius</c>; without a region, <c>BaseRadius</c> of
     /// <c>o.At</c>), the attack at <c>o.At</c>; an ally's (<c>o.Ally</c>, <c>o.Owner</c> the ally) only by a response. Every
-    /// plan ends in the "attack beaten" wait: no enemy force it believes in (seen within <c>EventMemorySeconds</c>) within the
-    /// base for <c>DefendClearSeconds</c>. The response a threat needs is the enemy strength believed near <c>o.At</c> (at
+    /// plan ends in the "attack beaten" wait: no enemy unit it sees now within the base, and no enemy force it believes in
+    /// (seen within <c>EventMemorySeconds</c>) centred there, for <c>DefendClearSeconds</c>. The response a threat needs is the enemy strength believed near <c>o.At</c> (at
     /// least <c>Survive ThreatMin</c>) × <c>DefendMargin</c>. Defend depends on no assumption: it ends by its wait, or with the
     /// base (§4.2). The methods weigh by how well each can meet that need: Hold by the defence already at the base, Respond by
     /// what it can gather in ten reaction times, Recall 1 (it applies only when Respond can't gather it).
@@ -42,7 +42,10 @@ namespace WAR2D.Ai
             }
         }
 
-        /// <summary>The enemy strength it believes in within <paramref name="radius"/> of a point (forces seen within <c>EventMemorySeconds</c>).</summary>
+        /// <summary>
+        /// The enemy strength it believes in within <paramref name="radius"/> of a point (forces seen within
+        /// <c>EventMemorySeconds</c>, by their centre: one per enemy owner).
+        /// </summary>
         public static float EnemyIn(AiContext ai, float2 centre, float radius)
         {
             TeamView view = ai.View;
@@ -54,6 +57,19 @@ namespace WAR2D.Ai
                 BelievedForce f = forces[i];
                 if (view.IsEnemy(f.Owner) && ai.Now - f.LastSeen <= memory && math.distancesq(f.Centre, centre) <= r2) sum += f.Strength;
             }
+            return sum;
+        }
+
+        /// <summary>
+        /// The enemy units it sees now within <paramref name="radius"/> of a point (its view's other units on its attack mask):
+        /// a few raiders in the base while the rest of their army stands elsewhere, which one centre per owner misses.
+        /// </summary>
+        public static float EnemySeenIn(AiContext ai, float2 centre, float radius)
+        {
+            TeamView view = ai.View;
+            float r2 = radius * radius, sum = 0f;
+            foreach (AiUnit u in view.OtherUnits)
+                if (view.IsEnemy(u.OwnerId) && math.distancesq(u.Position, centre) <= r2) sum += StrengthEstimate.Of(ai.Game, u);
             return sum;
         }
 
@@ -88,8 +104,9 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// The closing wait: the attack is beaten once no enemy force it believes in has been within the base for
-        /// <c>DefendClearSeconds</c> (the clock starts again whenever one is).
+        /// The closing wait: the attack is beaten once, for <c>DefendClearSeconds</c>, no enemy unit it sees now has been within
+        /// the base (<see cref="EnemySeenIn"/>) and no enemy force it believes in has been centred there (<see cref="EnemyIn"/>,
+        /// which keeps an attack it no longer sees for the memory window); the clock starts again whenever either is.
         /// </summary>
         protected static Step Beaten(AiContext ai, Objective o)
         {
@@ -101,7 +118,7 @@ namespace WAR2D.Ai
                 Kind = StepKind.WaitUntil, At = o.At, Needs = new Needs { Seconds = clear },
                 Until = ctx =>
                 {
-                    if (EnemyIn(ctx, c, r) > 0f) { since[0] = double.NaN; return false; }
+                    if (EnemySeenIn(ctx, c, r) > 0f || EnemyIn(ctx, c, r) > 0f) { since[0] = double.NaN; return false; }
                     if (double.IsNaN(since[0])) since[0] = ctx.Now;
                     return ctx.Now - since[0] >= clear;
                 },
@@ -179,8 +196,9 @@ namespace WAR2D.Ai
     }
 
     /// <summary>
-    /// Defend, Recall: the main force (the force of a running Destroy base: the one against <c>o.Owner</c> when it names
-    /// one, else the most valued, once its FormForce is under way or done) comes home: <c>Move</c> it to the attack
+    /// Defend, Recall: the main force (the force of the most valued running Destroy base whose FormForce is under way or
+    /// done; a Defend of its own base has no owner, <c>o.Owner</c> 0, so any Destroy base counts; a Defend that names an
+    /// owner takes only the Destroy base against that owner) comes home: <c>Move</c> it to the attack
     /// (<c>ForceId</c> its force's handle) → <c>Attack</c> the attackers → the "attack beaten" wait. Its own bases only, and
     /// only when a response can't gather the need in ten reaction times.
     /// </summary>
@@ -194,8 +212,9 @@ namespace WAR2D.Ai
             !o.Ally && MainForce(ai, o, out _, out _) && Available(ai, o) < Need(ai, o);
 
         /// <summary>
-        /// The main force: a running Destroy base (against <c>o.Owner</c> when it is set, else the most valued) whose
-        /// FormForce (share key <c>Force(id)</c>) is running or done, and that step.
+        /// The main force: the most valued running Destroy base whose FormForce (share key <c>Force(id)</c>) is running or
+        /// done, and that step. With <c>o.Owner</c> 0 (a Defend of its own base) any Destroy base counts; with an owner set,
+        /// only one against that owner.
         /// </summary>
         public static bool MainForce(AiContext ai, Objective o, out Objective attack, out Step form)
         {

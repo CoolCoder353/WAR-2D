@@ -814,7 +814,7 @@ public class MethodTests
         IMethod m = Method(ai, "DestroyBase.Timing");
         Assert.That(m.Applies(ai, o), Is.True);
         Plan p = m.Build(ai, o);
-        Assert.That(Shape(p), Is.EqualTo("WaitUntil, FormForce, Move, Attack, Attack"));
+        Assert.That(Shape(p), Is.EqualTo("WaitUntil, FormForce, Move, Attack, Attack, WaitUntil"));
         AssertChained(p);
         float needed = DestroyBaseMethod.Needed(ai, o);
         Assert.That(needed, Is.EqualTo(1e6f));
@@ -826,6 +826,7 @@ public class MethodTests
         Assert.That(p.Steps[3].Target, Is.EqualTo(hq), "the HQ first");
         Assert.That(p.Steps[3].At, Is.EqualTo(at));
         Assert.That(p.Steps[4].Target, Is.EqualTo(0), "then the rest of the base");
+        Assert.That(p.Steps[5].Until(ai), Is.False, "their HQ stands: the base isn't gone");
 
         Objective army = ai.Commander.Proposals.SingleOrDefault(x => x.Kind == ObjectiveKind.Army && x.Parent == o.Id);
         Assert.That(army, Is.Not.Null, "building the plan proposes its child Army");
@@ -836,7 +837,7 @@ public class MethodTests
         Assert.That(ai.Commander.Proposals.Count(x => x.Kind == ObjectiveKind.Army && x.Parent == o.Id), Is.EqualTo(1), "building again, or waiting, refreshes the one proposal");
 
         string names = AssumptionNames(m);
-        Assert.That(names, Does.Contain("target believed"));
+        Assert.That(names, Does.Contain("base believed"));
         Assert.That(names, Does.Contain("not failed before"));
         Assert.That(names, Does.Contain("stronger there (projected)"));
     }
@@ -888,11 +889,11 @@ public class MethodTests
         Assert.That(DestroyBaseMethod.BreachReady(ai), Is.False, "no breaching units yet");
         IMethod siege = Method(ai, "DestroyBase.Siege"), timing = Method(ai, "DestroyBase.Timing");
         Assert.That(siege.Applies(ai, o), Is.True);
-        Assert.That(timing.Weight(ai, o), Is.EqualTo(0f), "an open-ground push can't get through");
+        Assert.That(timing.Applies(ai, o), Is.False, "an open-ground push can't get through");
         Assert.That(siege.Weight(ai, o), Is.GreaterThan(0f));
 
         Plan p = siege.Build(ai, o);
-        Assert.That(Shape(p), Is.EqualTo("WaitUntil, WaitUntil, FormForce, Move, Attack, Attack, Attack"));
+        Assert.That(Shape(p), Is.EqualTo("WaitUntil, WaitUntil, FormForce, Move, Attack, Attack, Attack, WaitUntil"));
         AssertChained(p);
         Step wall = p.Steps[4];
         Assert.That(wall.Count, Is.EqualTo(breach.Count), "the wall tiles in the way");
@@ -925,7 +926,7 @@ public class MethodTests
         Assert.That(m.Weight(ai, o), Is.EqualTo(1f).Within(1e-4f), "half their Miners stand outside their base");
 
         Plan p = m.Build(ai, o);
-        Assert.That(Shape(p), Is.EqualTo("FormForce, Attack, WaitUntil, FormForce, Move, Attack, Attack"));
+        Assert.That(Shape(p), Is.EqualTo("FormForce, Attack, WaitUntil, FormForce, Move, Attack, Attack, WaitUntil"));
         AssertChained(p);
         Assert.That(p.Steps[0].ShareKey, Is.EqualTo(ShareKeys.ForceFor(miner)));
         Assert.That(p.Steps[0].Needs.Strength, Is.GreaterThanOrEqualTo(1f));
@@ -963,7 +964,7 @@ public class MethodTests
             Assert.That(m.Weight(ai, o), Is.GreaterThan(Method(ai, "DestroyBase.Timing").Weight(ai, o)), "a joint push prefers joining");
 
             Plan p = m.Build(ai, o);
-            Assert.That(Shape(p), Is.EqualTo("WaitUntil, WaitUntil, FormForce, Move, Attack, Attack"));
+            Assert.That(Shape(p), Is.EqualTo("WaitUntil, WaitUntil, FormForce, Move, Attack, Attack, WaitUntil"));
             AssertChained(p);
             Assert.That(p.Steps[3].At, Is.EqualTo(DestroyBaseJoint.SharedGather(ai, post)), "the shared gathering point");
             Assert.That(p.Steps[0].Until(ai), Is.False, "the ally arrives much later");
@@ -1078,5 +1079,122 @@ public class MethodTests
         Assert.That(p.Steps[0].Target, Is.EqualTo(attack.Id));
         Assert.That(p.Steps[0].At, Is.EqualTo(spot));
         Assert.That(p.Steps[1].ForceId, Is.EqualTo(77));
+    }
+
+    // ---- fix round 1: past the HQ, losses, raiders ----
+
+    /// <summary>Runs steps the plain way until phase 5's executors: a wait by its condition, an attack on a target until it is no longer believed, the rest at once.</summary>
+    private sealed class ConditionExecutor : IStepExecutor
+    {
+        public bool Handles(StepKind kind) => true;
+        public StepState Run(AiContext ai, Objective o, Step s)
+        {
+            if (s.Kind == StepKind.WaitUntil) return s.Until == null || s.Until(ai) ? StepState.Done : StepState.Running;
+            if (s.Kind == StepKind.Attack && s.Target != 0) return ai.Beliefs.Knows(s.Target) ? StepState.Running : StepState.Done;
+            return StepState.Done;
+        }
+        public void Release(AiContext ai, Objective o, Step s) { }
+    }
+
+    [Test]
+    public void DestroyBaseGoesOnPastTheHqAndEndsDoneWhenTheBaseIsGone()
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c);
+        world.Brain.SetDials(1f, 0f);
+        c.Register(new ConditionExecutor());
+        int2 home = world.Sites[0];
+        world.AddBuilding(world.Ai, BuildingType.Base, home);
+        for (int i = 0; i < 20; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)home + new float2(-4 + i % 5, 4 + i / 5));
+        int2 far = world.Sites.OrderByDescending(s => math.distancesq((float2)s, (float2)home)).First();
+        int hq = world.AddBuilding(world.Enemy, BuildingType.Base, far);
+        int barracks = world.AddBuilding(world.Enemy, BuildingType.Barracks, far + new int2(5, 0));
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.SeeAll = true;
+        world.RevealAll();
+        c.Ambitions = new FakeAmbitions
+        {
+            Do = (ctx, cm) => cm.Propose(ObjectiveKind.DestroyBase, AmbitionKind.Eliminate, 1f, far, ctx.State.RegionAt((float2)far + 0.5f, 8f), owner: world.Enemy, target: hq),
+        };
+        AiContext ai = world.Brain.Context;
+        world.Run(8.0);
+        Objective o = c.All.Single(x => x.Kind == ObjectiveKind.DestroyBase);
+        Assert.That(o.Running, Is.True);
+        Assert.That(o.Plan?.Method.Name, Is.EqualTo("DestroyBase.Timing"));
+        Step hqAttack = o.Plan.Steps.Single(s => s.Kind == StepKind.Attack && s.Target == hq);
+        Assert.That(hqAttack.State, Is.EqualTo(StepState.Running), "at their HQ");
+
+        world.Buildings.RemoveAll(b => b.Id == hq); // the HQ falls; their Barracks stands
+        world.Run(8.0);
+        Assert.That(ai.Beliefs.Knows(hq), Is.False);
+        Assert.That(o.Running, Is.True, "the plan holds past the HQ");
+        Assert.That(o.Failed, Is.Empty, "no method given up");
+        Assert.That(hqAttack.Done, Is.True);
+        Assert.That(o.Plan.Steps[o.Plan.Steps.Count - 1].Done, Is.False, "their Barracks still stands");
+
+        world.Buildings.RemoveAll(b => b.Id == barracks);
+        world.Run(8.0);
+        Assert.That(o.State, Is.EqualTo(ObjectiveState.Done));
+        Assert.That(o.End, Is.EqualTo(ObjectiveEnd.Done));
+    }
+
+    [Test]
+    public void AFormedForceThatLosesMostOfItsUnitsBreaksStrongerProjected()
+    {
+        var (world, ai, hq, at) = EnemyBase();
+        for (int i = 0; i < 8; i++) world.AddUnit(world.Enemy, UnitType.Tank, (float2)at + new float2(3 + i % 4, 3 + i / 4));
+        var mine = new List<int>();
+        for (int i = 0; i < 12; i++) mine.Add(world.AddUnit(world.Ai, UnitType.Tank, ai.State.Home + new float2(-6 + i % 6, -6 - i / 6)));
+        world.Run(3.0);
+        Objective o = DestroyBase(ai, world.Enemy, at, hq);
+        o.Plan = Method(ai, "DestroyBase.Timing").Build(ai, o);
+        Step form = Assumptions.FormStep(o);
+        Assert.That(form, Is.Not.Null);
+        form.State = StepState.Done;
+        form.Handle = 9501;
+        var force = new ForceGroup { Id = 9501, Kind = ForceKind.Main };
+        foreach (int id in mine) force.Units.Add(id);
+        world.Brain.Manager<ForceCommander>().Track(force);
+
+        float tank = StrengthEstimate.Value(ai.Game, UnitType.Tank);
+        Assert.That(Assumptions.ForceStrength(ai, 9501), Is.EqualTo(12 * tank).Within(1e-3f));
+        Assert.That(12f / 8f, Is.GreaterThan(ai.Policy.RetreatAdvantage));
+        Assert.That(Assumptions.StrongerProjected.Holds(ai, o), Is.True, "twelve Tanks against eight: above the retreat line");
+
+        world.Units.RemoveAll(u => u.OwnerId == world.Ai && mine.IndexOf(u.Id) >= 2); // ten of them lost
+        world.BuildView();
+        Assert.That(Assumptions.ForceStrength(ai, 9501), Is.EqualTo(2 * tank).Within(1e-3f));
+        Assert.That(2f / 8f, Is.LessThan(ai.Policy.RetreatAdvantage));
+        Assert.That(Assumptions.StrongerProjected.Holds(ai, o), Is.False, "two Tanks against eight: under the retreat line");
+    }
+
+    [Test]
+    public void ARaiderSeenInTheBaseKeepsTheAttackUnbeatenWhileItsArmyStandsElsewhere()
+    {
+        var (world, ai) = Brain();
+        world.SeeAll = true;
+        float clear = ai.Config.Commander.DefendClearSeconds;
+        int2 spot = (int2)math.floor(ai.State.Home) + new int2(6, 0);
+        Objective o = Defend(ai, spot);
+        DefendMethod.Area(ai, o, out float2 centre, out float radius);
+        int2 far = FarSite(world, ai);
+        Assume.That(math.distance((float2)far, centre), Is.GreaterThan(radius * 2f), "the far site is well outside the base");
+        for (int i = 0; i < 12; i++) world.AddUnit(world.Enemy, UnitType.Tank, (float2)far + new float2(i % 4, i / 4));
+        int raider = world.AddUnit(world.Enemy, UnitType.Scout, (float2)spot);
+        world.Run(2.0);
+        Assert.That(DefendMethod.EnemyIn(ai, centre, radius), Is.EqualTo(0f), "their army's centre is far away");
+        Assert.That(DefendMethod.EnemySeenIn(ai, centre, radius), Is.GreaterThan(0f), "the raider is seen in the base");
+
+        Step wait = Method(ai, "Defend.Hold").Build(ai, o).Steps[0];
+        Assert.That(wait.Until(ai), Is.False);
+        world.Run(clear + 1.0);
+        Assert.That(wait.Until(ai), Is.False, "the raider is still there");
+        world.Units.RemoveAll(u => u.Id == raider);
+        world.Run(1.0);
+        Assert.That(wait.Until(ai), Is.False, "the clock starts once the base is clear");
+        world.Run(clear + 1.0);
+        Assert.That(wait.Until(ai), Is.True, "clear that long: beaten");
     }
 }

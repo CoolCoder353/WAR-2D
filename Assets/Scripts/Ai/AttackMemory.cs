@@ -101,15 +101,27 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// v0.21.3 §6.3: what stopped its latest failure at a region (its own or an ally's lesson; None when it never failed
-        /// there), and when (<paramref name="when"/>: negative infinity when it never failed there).
+        /// v0.21.3 §6.3: a region's failures (its own and its allies' lessons, every side), when the latest was and what stopped
+        /// it (None and negative infinity when it never failed there), in one pass without allocating.
         /// </summary>
-        public AttackCause LastCause(int region, out double when)
+        public void Summary(int region, out int failures, out double lastFailure, out AttackCause lastCause)
         {
-            when = double.NegativeInfinity;
-            AttackCause cause = AttackCause.None;
-            foreach (AiLessonView l in All(region)) if (l.Failures > 0 && l.LastFailure > when) { when = l.LastFailure; cause = l.Cause; }
-            return cause;
+            failures = 0;
+            lastFailure = double.NegativeInfinity;
+            lastCause = AttackCause.None;
+            for (int s = 0; s < 8; s++)
+            {
+                long k = Key(region, s);
+                if (own.TryGetValue(k, out AttackLesson a)) Add(a, ref failures, ref lastFailure, ref lastCause);
+                if (allies.TryGetValue(k, out AttackLesson b)) Add(b, ref failures, ref lastFailure, ref lastCause);
+            }
+        }
+
+        private static void Add(in AttackLesson l, ref int failures, ref double last, ref AttackCause cause)
+        {
+            if (l.Failures <= 0) return;
+            failures += l.Failures;
+            if (l.LastFailure > last) { last = l.LastFailure; cause = l.Cause; }
         }
 
         /// <summary>Its own entries, for its allies.</summary>

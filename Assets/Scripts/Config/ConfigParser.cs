@@ -908,20 +908,27 @@ namespace Config
         /// once, weights in [0, 100]. The names are exactly <see cref="AiCommanderConfig.MethodNames"/>: an unknown name, or a
         /// method missing, is an error.
         /// </summary>
+        private static bool IsMethodName(string name)
+        {
+            foreach (string n in AiCommanderConfig.MethodNames) if (n == name) return true;
+            return false;
+        }
+
         private static void MethodWeights(XmlNode commander, AiCommanderConfig m, List<string> errors)
         {
             const string c = "Ai commander methods";
             m.Methods.Clear();
             XmlNode node = Require(commander, "Methods", errors);
             if (node == null) return;
+            var listed = new HashSet<string>();   // every name given, a bad weight or not (each is reported once)
             foreach (XmlNode child in node.ChildNodes)
             {
                 if (child.NodeType != XmlNodeType.Element) continue;
                 if (child.Name != "Method") { errors.Add($"{c}: unknown element <{child.Name}>."); continue; }
                 string name = child.Attributes?["name"]?.Value?.Trim();
                 if (string.IsNullOrEmpty(name)) { errors.Add($"{c}: a <Method> needs a name=\"...\"."); continue; }
-                if (m.Methods.ContainsKey(name)) { errors.Add($"{c}: <Method name=\"{name}\"> is listed twice."); continue; }
-                if (System.Array.IndexOf(AiCommanderConfig.MethodNames, name) < 0) { errors.Add($"{c}: <Method name=\"{name}\"> is not a method (known: {string.Join(", ", AiCommanderConfig.MethodNames)})."); continue; }
+                if (!listed.Add(name)) { errors.Add($"{c}: <Method name=\"{name}\"> is listed twice."); continue; }
+                if (!IsMethodName(name)) { errors.Add($"{c}: <Method name=\"{name}\"> is not a method (known: {string.Join(", ", AiCommanderConfig.MethodNames)})."); continue; }
                 string text = child.InnerText?.Trim();
                 if (!float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float w) || float.IsNaN(w) || float.IsInfinity(w) || w < 0f || w > 100f)
                 {
@@ -931,7 +938,7 @@ namespace Config
                 m.Methods[name] = w;
             }
             foreach (string name in AiCommanderConfig.MethodNames)
-                if (!m.Methods.ContainsKey(name)) errors.Add($"{c}: <Method name=\"{name}\"> is missing: every method needs a weight.");
+                if (!listed.Contains(name)) errors.Add($"{c}: <Method name=\"{name}\"> is missing: every method needs a weight.");
         }
 
         /// <summary>

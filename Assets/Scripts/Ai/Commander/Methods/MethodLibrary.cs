@@ -24,9 +24,9 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// The name of every method <see cref="Standard"/> registers, which &lt;Commander&gt;&lt;Methods&gt; must list exactly
-        /// (the array lives in <see cref="Config.AiCommanderConfig.MethodNames"/> so the config parser can check it).
+        /// (the list lives in <see cref="Config.AiCommanderConfig.MethodNames"/> so the config parser can check it).
         /// </summary>
-        public static string[] Names => Config.AiCommanderConfig.MethodNames;
+        public static IReadOnlyList<string> Names => Config.AiCommanderConfig.MethodNames;
 
         /// <summary>Every method of every objective kind, in kind order then the order added.</summary>
         public IEnumerable<IMethod> All

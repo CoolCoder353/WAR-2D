@@ -39,6 +39,12 @@ namespace WAR2D.Ai
     }
 
     /// <summary>
+    /// v0.21.3 §6.3: a method whose plans breach walls (Destroy base, Siege): an attack that walls stopped is no lesson
+    /// against it (<see cref="Assumptions.NotFailedBefore"/>).
+    /// </summary>
+    public interface IBreaches { }
+
+    /// <summary>
     /// v0.21.3 §6.3: the assumptions methods share, one instance each (stateless; a method lists the ones its plans depend
     /// on). Each reads beliefs only, so a hallucination can break it.
     /// </summary>
@@ -75,10 +81,13 @@ namespace WAR2D.Ai
         public static readonly IAssumption StrongerThere = new Check("stronger there", (ai, o) => Stronger(ai, o, projected: false));
 
         /// <summary>
-        /// Our force will beat theirs by the margin (a plan that raises its army first: Destroy base): as
-        /// <see cref="StrongerThere"/>, with its own strength the larger of its army now and the strength the plan forms
-        /// (its <c>FormForce</c> under <c>ShareKeys.Force(o.Id)</c>) or the running Army objective it asked for. It breaks
-        /// when the enemy believed there outgrows what the plan was sized for (the plan is rebuilt for the new size).
+        /// Our force will beat theirs (a plan that raises its army first: Destroy base). Until its force is formed (its
+        /// <c>FormForce</c> under <c>ShareKeys.Force(o.Id)</c> not yet under way) it is <see cref="StrongerThere"/> with its own
+        /// strength the larger of its army now and what the plan raises (<see cref="PlannedStrength"/>): it breaks when the
+        /// enemy believed there outgrows what the plan was sized for (the plan is rebuilt for the new size). Once the force is
+        /// formed its own strength is that force's (its units alive now: <see cref="ForceStrength"/>; its whole army now
+        /// while the force can't be found), and it breaks when that over theirs falls under <c>RetreatAdvantage</c> (the
+        /// retreat line): losses count, and the attack goes on above the line even under <c>AttackAdvantage</c>.
         /// </summary>
         public static readonly IAssumption StrongerProjected = new Check("stronger there (projected)", (ai, o) => Stronger(ai, o, projected: true));
 
@@ -98,8 +107,45 @@ namespace WAR2D.Ai
             }
             if (enemy <= ai.Config.Commander.Ambitions.Survive.ThreatMin) return true;
             float own = StrengthEstimate.Own(ai.Game, view, float2.zero, 0f);
-            if (projected) own = math.max(own, PlannedStrength(ai, o));
+            if (!projected) return own >= enemy * math.max(1f, ai.Policy.AttackAdvantage);
+            Step form = FormStep(o);
+            if (form != null && (form.Done || form.State == StepState.Running))
+            {
+                float force = ForceStrength(ai, form.Handle);
+                if (!float.IsNaN(force)) own = force;
+                return own >= enemy * math.max(0f, ai.Policy.RetreatAdvantage);
+            }
+            own = math.max(own, PlannedStrength(ai, o));
             return own >= enemy * math.max(1f, ai.Policy.AttackAdvantage);
+        }
+
+        /// <summary>The plan's FormForce under <c>ShareKeys.Force(o.Id)</c> (its main force), or null.</summary>
+        public static Step FormStep(Objective o)
+        {
+            if (o.Plan == null) return null;
+            long key = ShareKeys.Force(o.Id);
+            foreach (Step s in o.Plan.Steps)
+                if (s.Kind == StepKind.FormForce && s.ShareKey == key) return s;
+            return null;
+        }
+
+        /// <summary>
+        /// The strength of a formed force by its handle (a FormForce step's <c>Handle</c> is the force commander's force id):
+        /// its units alive now; NaN when no force has that id.
+        /// </summary>
+        public static float ForceStrength(AiContext ai, int handle)
+        {
+            ForceCommander forces = handle != 0 ? ai.Brain?.Manager<ForceCommander>() : null;
+            if (forces == null) return float.NaN;
+            IReadOnlyList<ForceGroup> run = forces.Run;
+            for (int i = 0; i < run.Count; i++)
+            {
+                if (run[i].Id != handle) continue;
+                float sum = 0f;
+                foreach (AiUnit u in ai.View.OwnUnits) if (run[i].Units.Contains(u.Id)) sum += StrengthEstimate.Of(ai.Game, u);
+                return sum;
+            }
+            return float.NaN;
         }
 
         /// <summary>
@@ -134,6 +180,23 @@ namespace WAR2D.Ai
             if (o.Target != 0) return ai.Beliefs.Knows(o.Target);
             if (o.Owner == 0) return true;
             foreach (AiBuilding b in ai.Beliefs.EnemyBuildings) if (b.OwnerId == o.Owner) return true;
+            return false;
+        });
+
+        /// <summary>
+        /// The base where we believe (Destroy base): its HQ <c>o.Target</c> is still among the buildings it believes in, or the
+        /// plan's attack on the HQ (its Attack step on <c>o.Target</c>) is under way or done, so a HQ gone from its beliefs is
+        /// taken as destroyed and the plan goes on to the rest of the base. Under way counts as well as done because plans
+        /// are checked before steps are run: on the think the HQ disappears its Attack step can't have finished yet. While
+        /// believed buildings of <c>o.Owner</c> stand within <c>BaseRadius</c> of <c>o.At</c> the attack has work left; once
+        /// none do, the plan's closing wait ends the objective Done (this assumption doesn't break on success).
+        /// </summary>
+        public static readonly IAssumption BaseBelieved = new Check("base believed", (ai, o) =>
+        {
+            if (o.Target == 0 || ai.Beliefs.Knows(o.Target)) return true;
+            if (o.Plan == null) return false;
+            foreach (Step s in o.Plan.Steps)
+                if (s.Kind == StepKind.Attack && s.Target == o.Target && (s.Done || s.State == StepState.Running)) return true;
             return false;
         });
 
@@ -185,11 +248,11 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// This target and way hasn't failed: the attack memory (when its difficulty keeps one) has not given up on the
-        /// target's region (<c>GiveUpAttempts</c> failures there, the last within <c>AvoidSeconds</c>), and for a way that
-        /// doesn't breach walls (every Destroy base method but Siege) its latest failure there within <c>AvoidSeconds</c>
+        /// target's region (<c>GiveUpAttempts</c> failures there, the last within <c>AvoidSeconds</c>), and, for a method
+        /// that doesn't breach walls (not an <see cref="IBreaches"/>), its latest failure there within <c>AvoidSeconds</c>
         /// wasn't stopped by walls or ground it couldn't reach. The memory records a region, the side and what stopped it,
         /// not the method, so "the way" is what stopped it: walls are a lesson for an open-ground push, not for a siege.
-        /// Holds without a memory or a region.
+        /// Holds without a memory or a region. One pass over the region's entries, nothing allocated.
         /// </summary>
         public static readonly IAssumption NotFailedBefore = new Check("not failed before", (ai, o) =>
         {
@@ -199,10 +262,11 @@ namespace WAR2D.Ai
             if (region < 0) return true;
             double now = ai.Now;
             float avoid = ai.Policy.AvoidSeconds;
-            if (memory.GivenUp(region, now, ai.Config.Commander, avoid)) return false;
-            if (o.Plan != null && o.Plan.Method is DestroyBaseSiege) return true;
-            AttackCause cause = memory.LastCause(region, out double when);
-            return !((cause == AttackCause.Walls || cause == AttackCause.Unreached) && now - when < avoid);
+            memory.Summary(region, out int failures, out double last, out AttackCause cause);
+            if (failures == 0 || now - last >= avoid) return true;
+            if (failures >= ai.Config.Commander.GiveUpAttempts) return false;
+            if (o.Plan != null && o.Plan.Method is IBreaches) return true;
+            return cause != AttackCause.Walls && cause != AttackCause.Unreached;
         });
 
         /// <summary>An assumption from a name and a check (static checks: nothing is captured, nothing allocated per call).</summary>
