@@ -84,7 +84,7 @@ namespace WAR2D.Ai
             // Responders that died or were taken leave; arrival is noted.
             foreach (Alarm a in alarms)
             {
-                a.Responders.RemoveWhere(id => Index(view, id) < 0 || state.InAttack.Contains(id) || state.Raiders.Contains(id) || state.Scouts.Contains(id));
+                a.Responders.RemoveWhere(id => Index(view, id) < 0 || state.InAttack.Contains(id) || state.Raiders.Contains(id) || state.Scouts.Contains(id) || state.Tasked.Contains(id));
                 if (double.IsNaN(a.ArrivedAt))
                     foreach (int id in a.Responders)
                         if (math.distancesq(view.OwnUnits[Index(view, id)].Position, a.At) <= cfg.AlarmRadius * cfg.AlarmRadius)
@@ -166,7 +166,7 @@ namespace WAR2D.Ai
             foreach (int i in state.Combat)
             {
                 AiUnit u = view.OwnUnits[i];
-                if (u.Type == UnitType.Bomber || state.InAttack.Contains(u.Id) || state.Raiders.Contains(u.Id) || state.Scouts.Contains(u.Id) || state.Responding.Contains(u.Id)) continue;
+                if (u.Type == UnitType.Bomber || state.InAttack.Contains(u.Id) || state.Raiders.Contains(u.Id) || state.Scouts.Contains(u.Id) || state.Responding.Contains(u.Id) || state.Tasked.Contains(u.Id)) continue;
                 free.Add((u.Id, math.distancesq(u.Position, a.At)));
             }
             free.Sort((x, y) => x.Distance.CompareTo(y.Distance));

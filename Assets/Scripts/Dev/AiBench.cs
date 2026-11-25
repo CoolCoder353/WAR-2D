@@ -27,6 +27,10 @@ public sealed class AiBench : MonoBehaviour
     {
         public int owner;
         public string difficulty, style, callsign;
+        /// <summary>v0.21 part 3: its side (0 or 1).</summary>
+        public int team;
+        /// <summary>v0.21 part 3 §14: goals, Builders, expansions, walls, forces, forecasts, unit control, memory, allies.</summary>
+        public Dictionary<string, object> part3;
         public bool won, conceded;
         public int peakArmy, attacks, retreats, finalArmy, finalBuildings;
         public float firstAttackSeconds = -1f, peakResources, unpaidSeconds;
@@ -49,8 +53,8 @@ public sealed class AiBench : MonoBehaviour
         public Dictionary<string, int> cancels = new Dictionary<string, int>();
         public float waitFirstMean, waitFirstMax;
         public int oldRuleCancels;
-        /// <summary>v0.21 part 2 phases 2 to 4: strategy changes, held expansions with a turret (at the end), seconds from a claim to its first turret, alarms and the seconds to their response order and to arrival (-1: none).</summary>
-        public int strategyChanges, expansionsTurreted, expansionsHeld, alarmsOpened;
+        /// <summary>v0.21 part 2 phases 2 to 4: held expansions with a turret (at the end), seconds from a claim to its first turret, alarms and the seconds to their response order and to arrival (-1: none).</summary>
+        public int expansionsTurreted, expansionsHeld, alarmsOpened;
         public float claimToTurret = -1f, alarmResponse = -1f, alarmArrival = -1f;
         [JsonIgnore] public int nextMinute;
     }
@@ -62,6 +66,8 @@ public sealed class AiBench : MonoBehaviour
         public string outcome; // "win", "draw", "cap", "error"
         public float matchSeconds, wallSeconds;
         public string error;
+        /// <summary>v0.21 part 3: the mind/hands override, if any.</summary>
+        public string overrides = "";
         public List<SeatResult> seats = new List<SeatResult>();
     }
 
@@ -112,23 +118,47 @@ public sealed class AiBench : MonoBehaviour
         GameCore core = GameCore.Instance;
         if (core == null || NetworkClient.localPlayer == null) { Finish("error", "could not host"); yield break; }
 
+        // v0.21 part 3 §14: -benchA and -benchB are a side each: one seat, or several ("Hard:Turtle,Normal:Rusher") for a team match.
         var seats = new List<AiSeat>();
-        foreach (string arg in new[] { "-benchA", "-benchB" })
+        var teamOf = new Dictionary<AiSeat, int>();
+        bool teams = false;
+        var sides = new[] { "-benchA", "-benchB" };
+        foreach (string arg in sides) if ((PerfMatch.ArgValue(arg) ?? "").Contains(",")) teams = true;
+        // Teams are picked in the lobby: the mode first, then each seat's team.
+        if (teams) core.Settings.Mode = MatchMode.Teams;
+        for (int side = 0; side < sides.Length; side++)
         {
-            string spec = PerfMatch.ArgValue(arg) ?? "Normal:Balanced";
-            string[] parts = spec.Split(':');
-            if (!Enum.TryParse(parts[0], out AiDifficulty difficulty) || !Enum.TryParse(parts.Length > 1 ? parts[1] : "Random", out AiStyle style))
+            string[] specs = (PerfMatch.ArgValue(sides[side]) ?? "Normal:Balanced").Split(',');
+            foreach (string spec in specs)
             {
-                Finish("error", $"bad seat '{spec}'");
-                yield break;
+                string[] parts = spec.Split(':');
+                if (!Enum.TryParse(parts[0], out AiDifficulty difficulty) || !Enum.TryParse(parts.Length > 1 ? parts[1] : "Random", out AiStyle style))
+                {
+                    Finish("error", $"bad seat '{spec}'");
+                    yield break;
+                }
+                AiSeat seat = core.AddAi(difficulty, style, -1, teams ? side : TeamRules.NoTeam);
+                if (seat == null) { Finish("error", $"could not add seat '{spec}'"); yield break; }
+                seats.Add(seat);
+                teamOf[seat] = side;
             }
-            AiSeat seat = core.AddAi(difficulty, style);
-            if (seat == null) { Finish("error", $"could not add seat '{spec}'"); yield break; }
-            seats.Add(seat);
+        }
+
+        // -benchHands gives the strongest difficulty in the match another preset's speed and mistakes.
+        string handsFrom = PerfMatch.ArgValue("-benchHands");
+        if (!string.IsNullOrEmpty(handsFrom))
+        {
+            AiDifficulty strongest = AiDifficulty.Easy;
+            foreach (AiSeat seat in seats) if (seat.Difficulty > strongest) strongest = seat.Difficulty;
+            AiHandicapConfig h = config.Ai.Handicaps[strongest];
+            if (Enum.TryParse(handsFrom, out AiDifficulty hd) && config.Ai.Handicaps.TryGetValue(hd, out AiHandicapConfig hands))
+            { h.ThinkSeconds = hands.ThinkSeconds; h.ActionsPerMinute = hands.ActionsPerMinute; h.ReactionSeconds = hands.ReactionSeconds; h.Mistakes = hands.Mistakes; }
+            AiPolicy.ResolveAll(config.Ai);
+            result.overrides = $"{strongest}: hands {handsFrom}";
         }
 
         MatchSettings settings = core.Settings;
-        settings.Mode = MatchMode.FreeForAll;
+        settings.Mode = teams ? MatchMode.Teams : MatchMode.FreeForAll;
         settings.MapSize = result.size;
         settings.Seed = result.seed;
         settings.StartPickSeconds = StartPickRules.Unlimited;
@@ -147,7 +177,7 @@ public sealed class AiBench : MonoBehaviour
         var bySeat = new Dictionary<AiSeat, SeatResult>();
         foreach (AiSeat seat in seats)
         {
-            var r = new SeatResult { owner = seat.OwnerId, difficulty = seat.Difficulty.ToString(), callsign = seat.Callsign };
+            var r = new SeatResult { owner = seat.OwnerId, difficulty = seat.Difficulty.ToString(), callsign = seat.Callsign, team = teamOf[seat] };
             bySeat[seat] = r;
             result.seats.Add(r);
         }
@@ -231,13 +261,14 @@ public sealed class AiBench : MonoBehaviour
         if (status.TryGetValue("waitFirstMean", out object wm)) r.waitFirstMean = Convert.ToSingle(wm);
         if (status.TryGetValue("waitFirstMax", out object wx)) r.waitFirstMax = Convert.ToSingle(wx);
         if (status.TryGetValue("oldRuleCancels", out object oc)) r.oldRuleCancels = Convert.ToInt32(oc);
-        if (status.TryGetValue("strategyChanges", out object sc2)) r.strategyChanges = Convert.ToInt32(sc2);
         if (status.TryGetValue("expansionsTurreted", out object et) && seat.Player.state == PlayerState.Playing) r.expansionsTurreted = Convert.ToInt32(et);
         if (status.TryGetValue("expansionsHeld", out object eh) && seat.Player.state == PlayerState.Playing) r.expansionsHeld = Convert.ToInt32(eh);
         if (status.TryGetValue("claimToTurret", out object ct)) r.claimToTurret = Convert.ToSingle(ct);
         if (status.TryGetValue("alarmsOpened", out object ao)) r.alarmsOpened = Convert.ToInt32(ao);
         if (status.TryGetValue("alarmResponse", out object ar)) r.alarmResponse = Convert.ToSingle(ar);
         if (status.TryGetValue("alarmArrival", out object aa)) r.alarmArrival = Convert.ToSingle(aa);
+        // v0.21 part 3 §14: the commander's readouts, as the brain gives them (numbers and small tables).
+        if (status.TryGetValue("part3", out object p3) && p3 is Dictionary<string, object> part3) r.part3 = part3;
         if (seat.Player.state == PlayerState.Playing) r.finalResources = seat.Player.Resources;
         if (played >= r.nextMinute * 60f && seat.Player.state == PlayerState.Playing)
         {

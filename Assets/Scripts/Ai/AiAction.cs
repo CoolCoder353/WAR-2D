@@ -23,6 +23,8 @@ namespace WAR2D.Ai
         SetShareVision,
         Gift,
         Surrender,
+        /// <summary>v0.21 part 3 §13: removes its own wall tiles (a blueprint refunds in full).</summary>
+        RemoveWalls,
     }
 
     /// <summary>
@@ -71,10 +73,27 @@ namespace WAR2D.Ai
         public static AiAction PlaceBuilding(BuildingType type, int2 anchor, float rotation = 0f) => new AiAction(AiActionKind.PlaceBuilding, anchor, value: (int)type, amount: rotation);
         public static AiAction CancelBuildings(IReadOnlyList<int> buildings) => new AiAction(AiActionKind.CancelBuildings, ids: Copy(buildings));
         public static AiAction PlaceWall(int2 from, int2 to) => new AiAction(AiActionKind.PlaceWall, from, to);
+        /// <summary>v0.21 part 3 §13: removes these wall tiles of its own (packed x | y &lt;&lt; 16 in the ids).</summary>
+        public static AiAction RemoveWalls(IReadOnlyList<int2> tiles)
+        {
+            var packed = new int[tiles.Count];
+            for (int i = 0; i < tiles.Count; i++) packed[i] = (tiles[i].x & 0xFFFF) | (tiles[i].y << 16);
+            return new AiAction(AiActionKind.RemoveWalls, ids: packed);
+        }
+
+        /// <summary>The tiles of a <see cref="AiActionKind.RemoveWalls"/> action.</summary>
+        public int2[] WallTiles()
+        {
+            var tiles = new int2[Ids?.Length ?? 0];
+            for (int i = 0; i < tiles.Length; i++) tiles[i] = new int2(Ids[i] & 0xFFFF, Ids[i] >> 16);
+            return tiles;
+        }
         public static AiAction SetProduction(IReadOnlyList<int> producers, UnitType type) => new AiAction(AiActionKind.SetProduction, value: (int)type, ids: Copy(producers));
         public static AiAction ChangeQueues(IReadOnlyList<int> producers, int delta) => new AiAction(AiActionKind.ChangeQueues, value: delta, ids: Copy(producers));
         public static AiAction SetRally(IReadOnlyList<int> producers, int2 tile, bool clear = false) => new AiAction(AiActionKind.SetRally, tile, flag: clear, ids: Copy(producers));
         public static AiAction OrderUnits(IReadOnlyList<int> units, OrderKind order, int2 goal, bool queue = false) => new AiAction(AiActionKind.Order, goal, flag: queue, order: order, ids: Copy(units));
+        /// <summary>v0.21 part 3 §9: units go after one enemy unit it sees (<see cref="OrderKind.Attack"/>), at its tile.</summary>
+        public static AiAction AttackUnit(IReadOnlyList<int> units, int targetId, int2 at) => new AiAction(AiActionKind.Order, at, value: targetId, order: OrderKind.Attack, ids: Copy(units));
         public static AiAction Detonate(IReadOnlyList<int> bombers) => new AiAction(AiActionKind.Detonate, ids: Copy(bombers));
         public static AiAction DigArea(IReadOnlyList<int> diggers, int2 from, int2 to, bool queue = false) => new AiAction(AiActionKind.DigArea, from, to, flag: queue, ids: Copy(diggers));
         public static AiAction AssignSquad(int squad, IReadOnlyList<int> units) => new AiAction(AiActionKind.AssignSquad, value: squad, ids: Copy(units));
@@ -93,10 +112,11 @@ namespace WAR2D.Ai
                 case AiActionKind.PlaceBuilding: return PlayerActions.PlaceBuilding(owner, Tile, (BuildingType)Value, Amount);
                 case AiActionKind.CancelBuildings: return PlayerActions.CancelBuildings(owner, Ids);
                 case AiActionKind.PlaceWall: return PlayerActions.PlaceWall(owner, Tile, To);
+                case AiActionKind.RemoveWalls: return PlayerActions.RemoveWalls(owner, WallTiles());
                 case AiActionKind.SetProduction: return PlayerActions.SetProduction(owner, Ids, (UnitType)Value);
                 case AiActionKind.ChangeQueues: return PlayerActions.ChangeQueues(owner, Ids, Value);
                 case AiActionKind.SetRally: return PlayerActions.SetRally(owner, Ids, Tile, Flag);
-                case AiActionKind.Order: return PlayerActions.Order(owner, Ids, Order, Flag, Tile);
+                case AiActionKind.Order: return PlayerActions.Order(owner, Ids, Order, Flag, Tile, targetId: Value);
                 case AiActionKind.Detonate: return PlayerActions.Detonate(owner, Ids);
                 case AiActionKind.DigArea: return PlayerActions.DigArea(owner, Ids, Flag, Tile, To);
                 case AiActionKind.AssignSquad: return PlayerActions.AssignSquad(owner, Value, Ids);

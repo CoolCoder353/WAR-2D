@@ -33,7 +33,7 @@ namespace WAR2D.Ai
     /// walls, and Bombers detonate on clumps and walls. Each attack's trade (from the kill ledger) moves its
     /// caution and marks a target that beat it. Scouts and raiders are left alone.
     /// </summary>
-    public sealed class ArmyManager : IAiManager
+    public sealed class ArmyManager : IAiManager, IAiSections
     {
         private readonly HashSet<int> group = new HashSet<int>();
         private readonly HashSet<int> alive = new HashSet<int>();
@@ -46,6 +46,8 @@ namespace WAR2D.Ai
         private int2 stage;
         private double marchStarted, lastMarchNote, targetSince;
         private float marchLimit;
+        /// <summary>The slowest unit's travel time to the stage times <c>MarchSlack</c>: it doesn't engage on the timer before then.</summary>
+        private float arrivalSeconds;
         private float homeAdvantage;
         private float2 threatAt;
 
@@ -70,6 +72,27 @@ namespace WAR2D.Ai
 
         /// <summary>Its attack group's unit ids.</summary>
         public IReadOnlyCollection<int> Group => group;
+        private bool forecastGather;
+        /// <summary>v0.21 part 3 §11: how its attacks went, per target region and side (one match).</summary>
+        public readonly AttackMemory Memory = new AttackMemory();
+        private int recordRegion = -1, recordSector;
+        /// <summary>v0.21 part 3 §11: attacks at a place and side that failed there before (dev reads: repeat failures).</summary>
+        public int RepeatFailures { get; private set; }
+
+        /// <summary>v0.21 part 3 §14: the panel's Attack memory section.</summary>
+        public string Describe(AiContext ai, List<string> into)
+        {
+            if (!ai.Difficulty.AttackMemory) into.Add("off (its foresight is below MemoryFrom)");
+            Memory.Describe(into);
+            into.Add($"caution {Caution:0.00}, repeat failures {RepeatFailures}, unit-control actions {ai.State.ControlActions}");
+            return "Attack memory";
+        }
+
+        /// <summary>Where its attack's front is (the group's units nearest the target), for allies' timing.</summary>
+        public float2 FrontCentre(AiContext ai) => group.Count > 0 ? FrontCentre(ai.View, ai.State, ai.Config.Play.ArmyRadius) : ai.State.Home;
+        private int2 savedGather;
+        /// <summary>v0.21 part 3 §7: combat units at home, in no force (the Guard), as of its last think.</summary>
+        public int GuardCount { get; private set; }
 
         /// <summary>Attacks it has started, and retreats it has made.</summary>
         public int Attacks { get; private set; }
@@ -125,7 +148,7 @@ namespace WAR2D.Ai
         private bool recordTurrets;
         private int2 recordTarget;
 
-        private static bool Busy(AiState state, int id) => state.Scouts.Contains(id) || state.Raiders.Contains(id) || state.Posted.Contains(id) || state.Responding.Contains(id);
+        private static bool Busy(AiState state, int id) => state.Scouts.Contains(id) || state.Raiders.Contains(id) || state.Posted.Contains(id) || state.Responding.Contains(id) || state.Tasked.Contains(id);
 
         public void Think(AiContext ai)
         {
@@ -134,6 +157,13 @@ namespace WAR2D.Ai
             if (view.State != GameState.Playing || !state.HasHq) return;
             AiPlayConfig play = ai.Config.Play;
             if (ai.Now >= nextGather || !state.HasGatherPoint) { PlaceGatherPoint(ai, view, state); nextGather = ai.Now + play.ReplanSeconds; }
+            // v0.21 part 3 §10: an attack forecast: the army waits on that lane, between home and where it comes in.
+            if (state.ForecastUntil > ai.Now && Mode == ArmyMode.Gather)
+            {
+                if (!forecastGather) { savedGather = state.GatherPoint; forecastGather = true; }
+                state.GatherPoint = state.GroundNear(math.lerp(state.Home, state.ForecastSpot, 0.75f), 6);
+            }
+            else if (forecastGather) { state.GatherPoint = savedGather; forecastGather = false; }
 
             alive.Clear();
             foreach (int i in state.Combat) alive.Add(view.OwnUnits[i].Id);
@@ -150,11 +180,19 @@ namespace WAR2D.Ai
                 TryStartAttack(ai, view, state, CountArmy(view, state), true);
             switch (Mode)
             {
-                case ArmyMode.Attack: Fight(ai, view, state); break;
+                case ArmyMode.Attack:
+                    Fight(ai, view, state);
+                    // v0.21 part 3 §4: an attack under way is a Push goal (the force commander runs pushes from phase 4).
+                    if (Mode == ArmyMode.Attack) ai.Goals.Propose(GoalKind.Push, Target, 1.4f, 0f, state.RegionAt((float2)Target + 0.5f), target: TargetId, owner: TargetOwner, detail: $"attack with {group.Count}");
+                    break;
                 case ArmyMode.Retreat: Retreat(ai, view, state); break;
                 case ArmyMode.Gather: Gather(ai, view, state); break;
             }
             state.Attacking = Mode == ArmyMode.Attack;
+            state.SiegeWanted = ai.Difficulty.AttackMemory && Memory.TurretsStopped(state.RegionAt((float2)Target + 0.5f));
+            int guard = 0;
+            foreach (int i in state.Combat) { int id = view.OwnUnits[i].Id; if (!group.Contains(id) && !Busy(state, id)) guard++; }
+            GuardCount = guard;
             state.BreachWanted = Mode == ArmyMode.Attack && breach.Count > 0;
             state.Defending = Mode == ArmyMode.Defend;
             state.InAttack.Clear();
@@ -191,6 +229,21 @@ namespace WAR2D.Ai
             float2 point = ai.Style.HoldsChokes && state.DefenceSpots.Count > 0
                 ? state.DefenceSpots[0] - state.DefenceDirs[0] * play.DefenceSpread * 0.5f
                 : state.Home + dir * play.GatherDistance;
+            // 2026-11-23: a forward base with a producer standing is where it gathers (its producers rally there, so its
+            // units no longer walk home first); the one nearest the enemy, for a style that doesn't hold its chokes.
+            if (!ai.Style.HoldsChokes)
+            {
+                float bestD = math.distancesq(state.Home, enemy);
+                foreach (int r in state.ForwardRegions)
+                {
+                    if (r < 0 || r >= view.Regions.Length) continue;
+                    float2 c = (float2)view.Regions[r].Centre + 0.5f;
+                    float reach = view.Regions[r].Radius + 8f;
+                    if (state.CountNear(BuildingType.Barracks, c, reach) + state.CountNear(BuildingType.HeavyFactory, c, reach) + state.CountNear(BuildingType.SiegeWorkshop, c, reach) == 0) continue;
+                    float d = math.distancesq(c, enemy);
+                    if (d < bestD) { bestD = d; point = c + math.normalizesafe(enemy - c, dir) * play.GatherDistance; }
+                }
+            }
             state.GatherPoint = state.GroundNear(point, (int)math.max(play.DefenceSpread, play.GatherDistance));
             state.HasGatherPoint = true;
         }
@@ -223,47 +276,82 @@ namespace WAR2D.Ai
         }
 
         private readonly HashSet<long> swept = new HashSet<long>();
-        private int2 sweepSite;
-        private bool sweeping;
+        private readonly List<int2> sweepSites = new List<int2>(4), sweepCandidates = new List<int2>(64);
+        private const int MaxSweepGroups = 4;
+        private readonly List<int>[] sweepGroups = { new List<int>(), new List<int>(), new List<int>(), new List<int>() };
 
         /// <summary>
-        /// Ready to attack but with nothing it knows to attack (no enemy building, remembered HQ or army): the army itself
-        /// goes to look, moving (not attacking) to the nearest start site of the map (public map data) it doesn't see now
-        /// and hasn't swept, so a base its scouts missed is found. Once anything is known, the normal attack takes over.
+        /// Ready to attack but with nothing it knows to attack (no enemy building, remembered HQ or army): the army goes to
+        /// look, moving (not attacking) to sites it doesn't see now and hasn't swept: the map's start sites first (public
+        /// map data), then its gem regions, where what is left of an enemy usually stands. An army of several attack sizes
+        /// splits, up to <see cref="MaxSweepGroups"/> groups to as many sites, so a big map is searched in time. Once
+        /// anything is known, the normal attack takes over.
         /// </summary>
         private bool Sweep(AiContext ai, TeamView view, AiState state, int army)
         {
-            if (state.PlayingSeconds < FirstAttackAt(ai, state) || army < ai.Style.AttackArmySize) { sweeping = false; return false; }
-            foreach (AiBuilding b in ai.Board.EnemyBuildings.Values) if (b.Type != BuildingType.Mine) { sweeping = false; return false; }
-            if (ai.Board.KnownHqs.Count > 0 || ai.Board.Armies.Count > 0) { sweeping = false; return false; }
+            if (state.PlayingSeconds < FirstAttackAt(ai, state) || army < ai.Style.AttackArmySize) { sweepSites.Clear(); return false; }
+            foreach (AiBuilding b in ai.Board.EnemyBuildings.Values) if (b.Type != BuildingType.Mine) { sweepSites.Clear(); return false; }
+            if (ai.Board.KnownHqs.Count > 0 || ai.Board.Armies.Count > 0) { sweepSites.Clear(); return false; }
             float2 centre = GroupCentreOf(view, state);
-            if (sweeping && (view.FogAt((float2)sweepSite + 0.5f) == 2 || math.distancesq(centre, (float2)sweepSite) < ai.Config.Play.ArmyRadius * ai.Config.Play.ArmyRadius))
-            {
-                swept.Add(((long)sweepSite.x << 32) | (uint)sweepSite.y);
-                sweeping = false;
-            }
-            if (!sweeping)
-            {
-                float best = float.MaxValue;
-                foreach (int2 site in view.HqSites)
+            // Sites seen (now in sight) are swept.
+            for (int i = sweepSites.Count - 1; i >= 0; i--)
+                if (view.FogAt((float2)sweepSites[i] + 0.5f) == 2)
                 {
-                    if (math.distance(site, state.Home) < view.HqClearRadius * 2f || swept.Contains(((long)site.x << 32) | (uint)site.y)) continue;
-                    if (view.FogAt((float2)site + 0.5f) == 2) continue;
-                    float d = math.distancesq((float2)site, centre);
-                    if (d < best) { best = d; sweepSite = site; sweeping = true; }
+                    swept.Add(((long)sweepSites[i].x << 32) | (uint)sweepSites[i].y);
+                    sweepSites.RemoveAt(i);
                 }
-                if (!sweeping) { swept.Clear(); return false; } // all swept: start over next time
-                Note(ai, $"sweep to {sweepSite.x},{sweepSite.y} with {army}");
+            int groups = math.clamp(army / math.max(1, ai.Style.AttackArmySize), 1, MaxSweepGroups);
+            if (sweepSites.Count < groups)
+            {
+                // Start sites first; gem regions once those are all swept.
+                Candidates(view, state, true);
+                if (sweepCandidates.Count == 0) Candidates(view, state, false);
+                if (sweepCandidates.Count == 0 && sweepSites.Count == 0) { swept.Clear(); return false; } // all swept: start over next time
+                sweepCandidates.Sort((x, y) => math.distancesq((float2)x, centre).CompareTo(math.distancesq((float2)y, centre)));
+                foreach (int2 site in sweepCandidates)
+                {
+                    if (sweepSites.Count >= groups) break;
+                    if (sweepSites.Contains(site)) continue;
+                    sweepSites.Add(site);
+                    int2 shown = site;
+                    Note(ai, $"sweep to {shown.x},{shown.y} with {army} ({groups} group(s))");
+                }
             }
-            ids.Clear();
+            if (sweepSites.Count == 0) return false;
+            // Units in turn to each site (a fixed share each), so every group is about the same size; one order per site.
+            for (int k = 0; k < sweepGroups.Length; k++) sweepGroups[k].Clear();
+            int n = 0;
             foreach (int i in state.Combat)
             {
                 AiUnit u = view.OwnUnits[i];
-                if (Busy(state, u.Id) || (u.HasOrder && math.distancesq(u.OrderGoal, sweepSite) < 64f)) continue;
-                ids.Add(u.Id);
+                if (Busy(state, u.Id)) continue;
+                int s = n++ % sweepSites.Count;
+                if (u.HasOrder && math.distancesq(u.OrderGoal, sweepSites[s]) < 64f) continue;
+                sweepGroups[s].Add(u.Id);
             }
-            if (ids.Count > 0 && Due(ai, AiKeys.Army)) ai.Propose(AiPriority.Low, AiAction.OrderUnits(ids, OrderKind.Move, state.GroundNear((float2)sweepSite + 0.5f, view.HqClearRadius)), AiKeys.Of(AiKeys.Army));
+            if (Due(ai, AiKeys.Army))
+                for (int s = 0; s < sweepSites.Count; s++)
+                    if (sweepGroups[s].Count > 0)
+                        ai.Propose(AiPriority.Low, AiAction.OrderUnits(sweepGroups[s], OrderKind.Move, state.GroundNear((float2)sweepSites[s] + 0.5f, view.HqClearRadius)), AiKeys.Of(AiKeys.Army, s, 0x5EE9));
             return true;
+        }
+
+        private void Candidates(TeamView view, AiState state, bool starts)
+        {
+            sweepCandidates.Clear();
+            if (starts)
+            {
+                foreach (int2 site in view.HqSites) AddCandidate(view, state, site);
+                return;
+            }
+            foreach (AiRegion r in view.Regions) AddCandidate(view, state, r.Centre);
+        }
+
+        private void AddCandidate(TeamView view, AiState state, int2 site)
+        {
+            if (math.distance(site, state.Home) < view.HqClearRadius * 2f || swept.Contains(((long)site.x << 32) | (uint)site.y)) return;
+            if (view.FogAt((float2)site + 0.5f) == 2) return;
+            sweepCandidates.Add(site);
         }
 
         private static float2 GroupCentreOf(TeamView view, AiState state)
@@ -316,10 +404,12 @@ namespace WAR2D.Ai
             bool maxed = Maxed(ai, state);
             // A rush expected and not yet seen off: its first attack waits (AI overhaul §4.3).
             if (!attackedOnce && state.HoldFirstAttack && !maxed && !counter) return false;
+            // v0.21 part 3 §10: an attack forecast soon that its home couldn't hold without the army: the push waits.
+            if (!maxed && !counter && state.ForecastUntil > ai.Now && state.ForecastStrength > AiForces.Own(ai).Value * 0.5f) return false;
             // An attack-timing slip (AI overhaul §2.3): it goes without the advantage it wants.
             bool slip = !maxed && ai.Slip(AiSlip.AttackTiming);
             float need = maxed || slip ? 0f : Need(ai);
-            if (!ChooseTarget(ai, state.Home, -1, need, out int id, out int owner, out int2 target)) return false;
+            if (!ChooseTarget(ai, state.Home, state.AllyTargetOwner, need, out int id, out int owner, out int2 target)) return false;
             Force ours = AiForces.Own(ai);
             Force theirs = AiForces.EnemyArmy(ai, owner);
             theirs.Add(AiForces.KnownTurrets(ai, (float2)target + 0.5f, play.ArmyRadius, owner));
@@ -462,7 +552,20 @@ namespace WAR2D.Ai
                 OrderGroup(ai, view, state, true);
                 return;
             }
-            stage = state.GroundNear(to + (from - to) / d * stageDistance, (int)math.max(stageDistance, 2f));
+            float2 approach = (from - to) / d;
+            // v0.21 part 3 §11: it failed here from this side: it stages on another side it hasn't failed from.
+            if (ai.Difficulty.AttackMemory)
+            {
+                int region = state.RegionAt(to);
+                int other = region >= 0 ? Memory.PreferredSector(region, AttackMemory.Sector(from, to)) : -1;
+                if (other >= 0)
+                {
+                    approach = AttackMemory.Direction(other);
+                    int r = region, o = other;
+                    ai.Log.Add(ai.Now, AiLogKind.Lesson, "Army", region, Goal, () => $"region {r}: stages from side {o} (failed from the other)");
+                }
+            }
+            stage = state.GroundNear(to + approach * stageDistance, (int)math.max(stageDistance, 2f));
             if (view.TileAt(stage) != TileType.Ground)
             {
                 // No open ground there (rock all round): no staging, it goes straight in.
@@ -482,7 +585,8 @@ namespace WAR2D.Ai
                 UnitConfig c = state.UnitOf(u.Type);
                 if (c != null && c.MoveSpeed > 0f) slowest = math.min(slowest, c.MoveSpeed);
             }
-            marchLimit = math.max(play.MarchSeconds, slowest < float.MaxValue ? math.distance(from, (float2)stage + 0.5f) / slowest * play.MarchSlack : 0f);
+            arrivalSeconds = slowest < float.MaxValue ? math.distance(from, (float2)stage + 0.5f) / slowest * play.MarchSlack : 0f;
+            marchLimit = math.max(play.MarchSeconds, arrivalSeconds);
             GroupIds(view, state, false);
             if (ids.Count > 0) ai.Propose(AiPriority.High, AiAction.OrderUnits(ids, OrderKind.AttackMove, stage), AiKeys.Of(AiKeys.Army));
             orderedAt[AiKeys.Army] = ai.Now;
@@ -502,6 +606,7 @@ namespace WAR2D.Ai
             target = default;
             Force ours = AiForces.Own(ai);
             float noise = ai.Noise();
+            AttackMemory memory = ai.Difficulty.AttackMemory ? ai.Brain?.Manager<ArmyManager>()?.Memory : null;
             float best = 0f, second = 0f;
             int bestId = 0, bestOwner = 0, secondId = 0, secondOwner = 0;
             int2 bestAt = default, secondAt = default;
@@ -520,6 +625,16 @@ namespace WAR2D.Ai
                     }
                 }
                 float score = ScoreTarget(ai, ours, from, candidateOwner, at, worth, need, noise);
+                // v0.21 part 3 §11: a place it gave up on is skipped; one it failed at from this side wants more.
+                if (memory != null)
+                {
+                    int region = ai.State.RegionAt((float2)at + 0.5f);
+                    if (region >= 0)
+                    {
+                        if (memory.GivenUp(region, ai.Now, ai.Config.Commander, ai.Policy.AvoidSeconds)) return;
+                        score /= memory.Need(region, AttackMemory.Sector(from, (float2)at + 0.5f), ai.Config.Commander);
+                    }
+                }
                 if (candidateOwner == preferOwner) score *= 2f;
                 if (score <= 0f) return;
                 if (score > best)
@@ -583,6 +698,8 @@ namespace WAR2D.Ai
                 defence.Add(AiForces.EnemyArmy(ai, owner));
             if (need > 0f && FightModel.Advantage(ours, defence, ai.Policy.RangeWeight) * noise < need) return 0f;
             float score = worth / (1f + math.distance(from, centre) / ai.Policy.TargetDistanceScale);
+            // 2026-11-23: weakly defended targets first (an attack into turrets lost most fights it started).
+            score /= 1f + ai.Config.Play.DefenceWeight * defence.Value / math.max(1f, ours.Value);
             if (ai.Board.IsAvoided(at, radius)) score *= ai.Policy.AvoidFactor;
             return score;
         }
@@ -607,12 +724,13 @@ namespace WAR2D.Ai
             // A building target it hasn't reached in MarchSeconds (walled off, across rock, a ghost it never sees again):
             // it gives up on it for AvoidSeconds and picks again (else the whole army, reinforcements and all, waits for ever).
             // With a breach, reaching the wall counts (the breach's own clock runs from there).
-            bool unreached = TargetId != 0 && ai.Now - targetSince > play.MarchSeconds && double.IsNaN(breachReached)
+            bool unreached = TargetId != 0 && ai.Now - targetSince > math.max(play.MarchSeconds, marchLimit) && double.IsNaN(breachReached)
                 && math.distancesq(FrontCentre(view, state, play.ArmyRadius), (float2)Goal + 0.5f) > play.ArmyRadius * play.ArmyRadius;
             if (unreached)
             {
-                Note(ai, $"gave up on {Target.x},{Target.y}: not reached in {play.MarchSeconds:F0} s");
+                Note(ai, $"gave up on {Target.x},{Target.y}: not reached in {math.max(play.MarchSeconds, marchLimit):F0} s");
                 GiveUps++;
+                if (ai.Difficulty.AttackMemory) Memory.Record(state.RegionAt((float2)Target + 0.5f), AttackMemory.Sector(centre, (float2)Target + 0.5f), true, AttackCause.Unreached, ai.Now);
                 ai.Board.Avoid(Target, ai.Now + ai.Policy.AvoidSeconds);
                 ai.Board.GiveUpOn(Target, ai.Policy.AvoidSeconds);
                 int2 given = Target;
@@ -632,7 +750,7 @@ namespace WAR2D.Ai
             if (!known || reachedEmpty)
             {
                 // Moving on: any target its group beats (maxed: any at all).
-                if (!ChooseTarget(ai, centre, TargetOwner, Maxed(ai, state) ? 0f : 1f, out int id, out int owner, out int2 target)) { Note(ai, $"attack over: no target left, group {group.Count}"); EndRecord(ai, state); EndAttack(ai, state, true); return; }
+                if (!ChooseTarget(ai, centre, TargetOwner, Maxed(ai, state) ? 0f : 1f, out int id, out int owner, out int2 target)) { Note(ai, $"attack over: no target left, group {group.Count}"); EndRecord(ai, state); EndAttack(ai, state, false, rest: false); return; }
                 Note(ai, $"next target {target.x},{target.y} building {id != 0}");
                 TargetId = id;
                 TargetOwner = owner;
@@ -673,6 +791,7 @@ namespace WAR2D.Ai
                     stagedAt = ai.Now;
                     marchStarted = ai.Now;
                     marchLimit = play.StageSeconds;
+                    arrivalSeconds = 0f;
                     GroupIds(view, state, false);
                     if (ids.Count > 0) ai.Propose(AiPriority.High, AiAction.OrderUnits(ids, OrderKind.Move, stage), AiKeys.Of(AiKeys.Army));
                     orderedAt[AiKeys.Army] = ai.Now;
@@ -681,9 +800,14 @@ namespace WAR2D.Ai
                 // A retreat slip (AI overhaul §2.3): it misses this check and fights on.
                 // Already regrouped for this target and the whole group wins: it fights on (the rest are on their way).
                 bool wholeWins = regroupedFor.Equals(Target) && allAdvantage >= retreatAt;
-                if (!maxed && !wholeWins && !theirs.Empty && localAdvantage < retreatAt && !ai.Slip(AiSlip.Retreat))
+                // 2026-11-23: an attack bleeding at a bad trade (a share of its worth lost, killing less than BadTrade of
+                // that) pulls back before it is spent, whatever the fight model says.
+                float lostSoFar = ai.Board.OwnLost - recordOwnLost, killedSoFar = ai.Board.EnemyLost - recordEnemyLost;
+                bool bleeding = recording && engaged && lostSoFar >= play.RetreatLossShare * recordValue && killedSoFar < ai.Policy.BadTrade * lostSoFar;
+                if (!maxed && ((!wholeWins && !theirs.Empty && localAdvantage < retreatAt) || bleeding) && !ai.Slip(AiSlip.Retreat))
                 {
-                    Note(ai, $"retreat group {group.Count} advantage {Shown(localAdvantage)}");
+                    if (bleeding) BleedRetreats++;
+                    Note(ai, $"retreat group {group.Count} advantage {Shown(localAdvantage)}{(bleeding ? $", bleeding (lost {lostSoFar:F0}, killed {killedSoFar:F0})" : "")}");
                     EndRecord(ai, state);
                     Mode = ArmyMode.Retreat;
                     Sieging = false;
@@ -737,7 +861,16 @@ namespace WAR2D.Ai
                 }
                 // The wait starts when the first unit gets there (a long march is not a wait), at most MarchSeconds in all.
                 if (there == 0 && ai.Now - marchStarted < marchLimit) stagedAt = ai.Now;
-                if (there >= group.Count * play.StageShare || ai.Now - stagedAt > play.StageSeconds)
+                // On a long march its fast units get there first: the timer doesn't start the attack before the slowest could have.
+                bool timedOut = ai.Now - stagedAt > play.StageSeconds && ai.Now - marchStarted >= arrivalSeconds;
+                // The timer alone doesn't start a fight with a handful there (2026-11-23: 39% of attacks engaged with under
+                // 30% of the group): the units that had their time and are still far off are let go, and it waits for the rest.
+                if (timedOut && there < group.Count * play.StageShare && there < group.Count * play.StageMinShare)
+                {
+                    DropStragglers(ai, view, state, s);
+                    timedOut = group.Count > 0 && there >= group.Count * play.StageMinShare;
+                }
+                if (there >= group.Count * play.StageShare || timedOut)
                 {
                     int moving = 0;
                     float2 sum = 0;
@@ -782,7 +915,8 @@ namespace WAR2D.Ai
             }
             // Micro (AI overhaul §2.3): on its attentive thinks only.
             if (!ai.Attentive) return;
-            if (ai.Difficulty.FocusFire) FocusFire(ai, view, state, front);
+            // v0.21 part 3 §9: matchup targeting, pull-backs and range-keeping (from their Insight); focus fire where it doesn't target by matchup.
+            if (!UnitControl.Fight(ai, view, state, group, front, 1) && ai.Difficulty.FocusFire) FocusFire(ai, view, state, front);
             if (ai.Difficulty.KeepsBacklineBack && !Sieging) Backline(ai, view, state, centre);
             if (ai.Difficulty.DigsPastWalls) DigWalls(ai, view, state, breach.Count > 0 ? (float2)breach[0] + 0.5f : centre);
             Detonate(ai, view, state);
@@ -880,6 +1014,9 @@ namespace WAR2D.Ai
             recordTarget = target;
             float turrets = AiForces.KnownTurrets(ai, (float2)target + 0.5f, ai.Config.Play.ArmyRadius, TargetOwner).Value;
             recordTurrets = turrets > 0f && turrets >= AiForces.EnemyArmy(ai, TargetOwner).Value;
+            recordRegion = ai.State.RegionAt((float2)target + 0.5f);
+            recordSector = AttackMemory.Sector(group.Count > 0 ? GroupCentre(ai.View, false) : ai.State.Home, (float2)target + 0.5f);
+            if (ai.Difficulty.AttackMemory && recordRegion >= 0 && Memory.Need(recordRegion, recordSector, ai.Config.Commander) > 1f) RepeatFailures++;
         }
 
         /// <summary>
@@ -911,19 +1048,29 @@ namespace WAR2D.Ai
                 BadTradeStreak = 0;
                 verdict = "good";
             }
+            // v0.21 part 3 §11: the lesson for this place and side.
+            if (ai.Difficulty.AttackMemory && recordRegion >= 0 && verdict != "even")
+            {
+                bool failed = verdict == "bad";
+                AttackCause cause = !failed ? AttackCause.None : recordTurrets ? AttackCause.Turrets : breach.Count > 0 ? AttackCause.Walls : AttackCause.Army;
+                Memory.Record(recordRegion, recordSector, failed, cause, ai.Now);
+                int region = recordRegion, sector = recordSector;
+                ai.Log.Add(ai.Now, AiLogKind.Lesson, "Army", region, recordTarget, () => $"region {region} from side {sector}: {(failed ? $"failed ({cause})" : "good")}, needs ×{Memory.Need(region, sector, ai.Config.Commander):0.00} there now");
+            }
             string line = $"{state.PlayingSeconds / 60.0:F1}m {verdict} trade {trade:F2} (killed {enemy:F0}, lost {own:F0}) at {recordTarget.x},{recordTarget.y}, caution {Caution:F2}";
             if (Trades.Count >= 20) Trades.RemoveAt(0);
             Trades.Add(line);
             Note(ai, line);
         }
 
-        private void EndAttack(AiContext ai, AiState state, bool sendHome)
+        /// <param name="rest">False when it won (nothing left it knows of): no wave interval, it sweeps or attacks again from where it stands.</param>
+        private void EndAttack(AiContext ai, AiState state, bool sendHome, bool rest = true)
         {
             Mode = ArmyMode.Gather;
             Sieging = false;
             breach.Clear();
             breachReached = double.NaN;
-            lastAttackEnd = ai.Now;
+            if (rest) lastAttackEnd = ai.Now;
             if (sendHome && group.Count > 0)
             {
                 ids.Clear();
@@ -933,6 +1080,33 @@ namespace WAR2D.Ai
             group.Clear();
             TargetId = 0;
         }
+
+        /// <summary>
+        /// Group units farther than <c>StragglerRadius</c> army radii from the stage once the march has had its time: they
+        /// leave the group and go back to the gathering point (they join a later wave), so the attack starts with the units
+        /// that got there rather than waiting for ever or starting with a few.
+        /// </summary>
+        private void DropStragglers(AiContext ai, TeamView view, AiState state, float2 at)
+        {
+            float r = ai.Config.Play.StragglerRadius * ai.Config.Play.ArmyRadius;
+            back.Clear();
+            foreach (int i in state.Combat)
+            {
+                AiUnit u = view.OwnUnits[i];
+                if (group.Contains(u.Id) && math.distancesq(u.Position, at) > r * r) back.Add(u.Id);
+            }
+            if (back.Count == 0) return;
+            foreach (int id in back) group.Remove(id);
+            Stragglers += back.Count;
+            Note(ai, $"let go {back.Count} stragglers, {group.Count} left");
+            ai.Propose(AiPriority.Normal, AiAction.OrderUnits(back, OrderKind.Move, state.GatherPoint), AiKeys.Of(AiKeys.Army, 2));
+        }
+
+        /// <summary>Units let go from attacks as stragglers (dev reads).</summary>
+        public int Stragglers { get; private set; }
+
+        /// <summary>Retreats because an attack lost <c>RetreatLossShare</c> of its worth at a bad trade (dev reads).</summary>
+        public int BleedRetreats { get; private set; }
 
         /// <summary>Orders the whole group at the target (with <c>KeepsBacklineBack</c>: its Artillery and Snipers to a point behind the front).</summary>
         private void OrderGroup(AiContext ai, TeamView view, AiState state, bool force)
@@ -1004,7 +1178,16 @@ namespace WAR2D.Ai
             // A home guard after a threat at its base stays home (AI overhaul §3.5).
             if (ai.Policy.HomeGuardShare > 0f && ai.Now - ai.Board.LastBaseThreat <= ai.Policy.HomeGuardSeconds) return;
             foreach (int id in ids) group.Add(id);
-            ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.AttackMove, engaged ? Target : stage), AiKeys.Of(AiKeys.Army, 1));
+            // They gather behind the front first (2026-11-23: sent at the target, each batch walked into the fight alone);
+            // once there and idle, the fight's own loop sends them on with the rest.
+            int2 rally = stage;
+            if (engaged)
+            {
+                float2 front = FrontCentre(view, state, ai.Config.Play.ArmyRadius);
+                float2 homeward = math.normalizesafe(state.Home - front, float2.zero);
+                rally = state.GroundNear(front + homeward * ai.Config.Play.StageDistance, (int)ai.Config.Play.StageDistance);
+            }
+            ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.AttackMove, rally), AiKeys.Of(AiKeys.Army, 1));
         }
 
         /// <summary>Focus fire: the most damaged enemy unit it sees near its army.</summary>

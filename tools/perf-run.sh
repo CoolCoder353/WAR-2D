@@ -8,7 +8,7 @@
 # median value of its gated statistic, against the budget.
 # WAR_PERF_AI=Hard (or Normal, Easy) runs v0.14's second gate instead: seven lobby AIs of that difficulty play a real
 # Free-for-all on the 1024 map (seed 1, the host sitting out), fast-forwarded through WAR_PERF_AI_WARMUP minutes of play
-# (default 12), then sampled at normal speed; perf.part.ai is budgeted (2 ms p95). No clients join (clients is forced to 0).
+# (default 12), then sampled at normal speed; perf.part.ai is budgeted (8 ms p95, v0.21 part 3). No clients join (clients is forced to 0).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 runs="${1:-3}"

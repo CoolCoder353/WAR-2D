@@ -7,8 +7,7 @@ namespace WAR2D.Ai
 {
     /// <summary>
     /// Expansion packages (v0.21 part 2 §7.2): a claimed expansion is built as a base, not as Miners alone. The Economy
-    /// manager sends a Builder and wants its Miners; once a Miner of its own stands there (and, for Easy, from
-    /// <c>ExpansionTurretAfter</c>), this wants a Gun turret on the expansion layout's top lane plot (towards the enemy it
+    /// manager sends a Builder and wants its Miners; once a Miner of its own stands there, this wants a Gun turret on the expansion layout's top lane plot (towards the enemy it
     /// knows), a wall line across that lane for a style that walls, and a Radar once money is overflowing. It keeps when
     /// each expansion was claimed and when its first turret stood, for the readouts.
     /// </summary>
@@ -28,7 +27,6 @@ namespace WAR2D.Ai
             foreach (int r in state.Claimed) if (!seen.ContainsKey(r)) seen[r] = new Record { Claimed = ai.Now };
             if (!state.OpeningDone) return;
             AiPlayConfig play = ai.Config.Play;
-            bool easyWait = ai.Difficulty.Insight < 0.5f && state.PlayingSeconds < ai.Config.Defence.ExpansionTurretAfter;
             bool walls = ai.Style.Walls || ai.Difficulty.Breaches;
             foreach (int r in state.HeldExpansions)
             {
@@ -51,14 +49,16 @@ namespace WAR2D.Ai
                     foreach (Plot p in layout.Plots) if (p.Kind == PlotKind.Defence && p.Lane == 0 && !p.Dropped && !state.Placement.IsUsed(p.Anchor)) { at = p.Anchor; break; }
                 }
                 int turrets = state.CountNear(BuildingType.GunTurret, (float2)region.Centre, radius);
-                if (turrets > 0)
+                // 2026-11-24: the turret counts as standing (its claim time, the wall after it) once finished, not as a blueprint.
+                if (state.FinishedNear(BuildingType.GunTurret, (float2)region.Centre, radius) > 0)
                 {
                     if (seen.TryGetValue(r, out Record rec) && double.IsNaN(rec.Turret)) rec.Turret = ai.Now;
                     // The wall across its top lane (walling styles), once the turret stands.
-                    if (walls && ai.Style.WallLanes > 0) builder.Wall(ai, state, (float2)at + 0.5f + dir * ai.Config.Warpath.WallAhead, dir, 100 + r, 0);
+                    // v0.21 part 3 §13: the expansion layout's top lane wall line (rock to rock), once the turret stands.
+                    if (walls && ai.Style.WallLanes > 0 && layout != null && layout.Walls.Count > 0 && layout.Walls[0] != null) builder.WantWall(ai, layout, layout.Walls[0]);
                 }
-                else if (!easyWait)
-                    state.Want(WantCategory.Expansion, BuildingType.GunTurret, at, play.DefenceSpread, 1f, AiKeys.Of(AiKeys.Forward, r, 900), lane: 0, urgency: 0.5f);
+                else if (turrets == 0)
+                    state.Want(WantCategory.Expansion, BuildingType.GunTurret, at, play.DefenceSpread, 1f, AiKeys.Of(AiKeys.Forward, r, 900), lane: 0, urgency: 0.5f, goal: ai.Goals.Find(GoalKind.Expand, r)?.Id ?? 0);
                 if (state.Overflowing && state.CountNear(BuildingType.Radar, (float2)region.Centre, radius) == 0)
                     state.Want(WantCategory.Intel, BuildingType.Radar, region.Centre, radius, 0.5f, AiKeys.Of(AiKeys.Forward, r, 901), play.BuildingGap);
             }
@@ -75,7 +75,7 @@ namespace WAR2D.Ai
                 {
                     if (r < 0 || r >= view.Regions.Length) continue;
                     held++;
-                    if (state.CountNear(BuildingType.GunTurret, (float2)view.Regions[r].Centre, view.Regions[r].Radius + 4f) > 0) turreted++;
+                    if (state.FinishedNear(BuildingType.GunTurret, (float2)view.Regions[r].Centre, view.Regions[r].Radius + 4f) > 0) turreted++;
                 }
             double sum = 0;
             int n = 0;

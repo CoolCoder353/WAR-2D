@@ -181,7 +181,7 @@ public class AiManagerTests
     }
 
     [Test]
-    public void CountersComeFromTheEnemyModelsByInsight()
+    public void CountersComeFromTheEnemyModelsAtEveryDifficulty()
     {
         float SniperAndArtillery(float[] mix) => mix[(int)UnitType.Sniper] + mix[(int)UnitType.Artillery];
         float[] MixAfterSeeing(AiDifficulty difficulty, bool heavies, bool factory)
@@ -196,23 +196,15 @@ public class AiManagerTests
             production.BuildMix(world.Brain.Context, world.Brain.Context.State);
             return (float[])production.Mix.Clone();
         }
-        float[] normalNone = MixAfterSeeing(AiDifficulty.Normal, false, false);
-        float[] normalHeavies = MixAfterSeeing(AiDifficulty.Normal, true, false);
-        float[] easyNone = MixAfterSeeing(AiDifficulty.Easy, false, false);
-        float[] easyHeavies = MixAfterSeeing(AiDifficulty.Easy, true, false);
-        float[] normalFactory = MixAfterSeeing(AiDifficulty.Normal, false, true);
-        float[] hardFactory = MixAfterSeeing(AiDifficulty.Hard, false, true);
-        float normalShift = SniperAndArtillery(normalHeavies) - SniperAndArtillery(normalNone);
-        float easyShift = SniperAndArtillery(easyHeavies) - SniperAndArtillery(easyNone);
-        Assert.That(normalShift, Is.GreaterThan(0.1f), "Normal: Heavies seen, more Snipers and Artillery");
-        Assert.That(easyShift, Is.GreaterThan(0f).And.LessThan(normalShift), "Easy counters too, by less (its Insight is lower)");
-        float normalFactoryShift = SniperAndArtillery(normalFactory) - SniperAndArtillery(normalNone);
-        float hardFactoryShift = SniperAndArtillery(hardFactory) - SniperAndArtillery(normalNone);
-        Assert.That(hardFactoryShift, Is.GreaterThan(0.1f), "Hard: a Heavy Factory seen, anti-Heavy");
-        Assert.That(normalFactoryShift, Is.LessThan(hardFactoryShift), "Normal counters buildings less than Hard");
-        float[] easyFactory = MixAfterSeeing(AiDifficulty.Easy, false, true);
-        Assert.That(easyFactory, Is.EqualTo(easyNone).Within(1e-5f), "Easy (Insight 0.2) doesn't counter buildings");
-        Assert.That(normalHeavies.Sum(), Is.EqualTo(1f).Within(1e-4f), "shares sum to one");
+        foreach (AiDifficulty d in new[] { AiDifficulty.Easy, AiDifficulty.Hard })
+        {
+            float[] none = MixAfterSeeing(d, false, false);
+            float[] heavies = MixAfterSeeing(d, true, false);
+            float[] factory = MixAfterSeeing(d, false, true);
+            Assert.That(SniperAndArtillery(heavies) - SniperAndArtillery(none), Is.GreaterThan(0.1f), $"{d}: Heavies seen, more Snipers and Artillery");
+            Assert.That(SniperAndArtillery(factory) - SniperAndArtillery(none), Is.GreaterThan(0.1f), $"{d}: a Heavy Factory seen, anti-Heavy");
+            Assert.That(heavies.Sum(), Is.EqualTo(1f).Within(1e-4f), "shares sum to one");
+        }
     }
 
     /// <summary>A playing sandbox with an army of Tanks at its gathering point and the enemy's HQ known, past the first attack time.</summary>

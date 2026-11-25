@@ -49,9 +49,21 @@ namespace WAR2D.Dev.Overlays
                 GUILayout.Label("Timeline", title);
                 for (int i = 0; i < s.Timeline.Count; i++) GUILayout.Label($"{i + 1}. {s.Timeline[i]}", text);
             }
+            string section = null;
+            foreach (var (name, line) in s.Sections)
+            {
+                if (name != section)
+                {
+                    section = name;
+                    GUILayout.Space(6);
+                    GUILayout.Label(name, title);
+                }
+                GUILayout.Label(line, text);
+            }
             GUILayout.Space(6);
             GUILayout.Label("Blueprints: yellow no Builder · white Builder coming · green building · red cancelled", text);
             GUILayout.Label("Plots: blue production · red defence · purple Radar/Jammer (crossed: free) · grey ticks: corridors", text);
+            GUILayout.Label("Goals white · forces green (lines to their task) · forecasts orange · ally claims teal · walls: grey line, red missing", text);
             GUILayout.Space(6);
             GUILayout.Label("Log", title);
             lines.Clear();

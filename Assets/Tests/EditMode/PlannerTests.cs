@@ -176,16 +176,21 @@ public class PlannerTests
     // ---------- phase 2: strategy and the timeline (§5, §6) ----------
 
     [Test]
-    public void ARushExpectedHoldsAtOnceAndQuietGrows()
+    public void ARushExpectedStartsADefendGoalAtOnce()
     {
         AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced);
         AiContext ai = world.Brain.Context;
-        var planner = world.Brain.Manager<PlannerManager>();
         ai.State.OpeningDone = true;
-        ai.State.RushExpected = true;
-        Assert.That(planner.Choose(ai, world.View, ai.State, ai.Config.Planner, 0f, out _), Is.EqualTo(AiStrategy.Hold));
-        ai.State.RushExpected = false;
-        Assert.That(planner.Choose(ai, world.View, ai.State, ai.Config.Planner, 0f, out _), Is.EqualTo(AiStrategy.Grow));
+        // The Strategy manager sets RushExpected from what it sees each think: set it before every think.
+        bool defended = false;
+        for (int i = 0; i < 40 && !defended; i++)
+        {
+            ai.State.RushExpected = true;
+            ai.Goals.Think(ai);
+            defended = ai.Goals.Has(GoalKind.Defend);
+            world.Run(0.1);
+        }
+        Assert.That(defended, Is.True, "a rush expected is a Defend goal");
     }
 
     [Test]

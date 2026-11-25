@@ -59,8 +59,7 @@ namespace WAR2D.Ai
             }
             for (int k = raids.Count - 1; k >= 0; k--) Run(ai, view, state, k);
 
-            bool duringAttack = state.Attacking && ai.Difficulty.Insight >= 1f;
-            if (raids.Count >= ai.MaxRaids || !ai.Attentive || (state.Attacking && !duringAttack) || !state.OpeningDone || ai.Now < nextRaid) return;
+            if (raids.Count >= ai.MaxRaids || !ai.Attentive || !state.OpeningDone || ai.Now < nextRaid) return;
             TryStart(ai, view, state);
         }
 
@@ -103,7 +102,7 @@ namespace WAR2D.Ai
             foreach (int i in state.Combat)
             {
                 AiUnit u = view.OwnUnits[i];
-                if (state.Scouts.Contains(u.Id) || state.Raiders.Contains(u.Id) || state.Posted.Contains(u.Id) || state.Responding.Contains(u.Id) || state.InAttack.Contains(u.Id) || u.HasOrder) continue;
+                if (state.Scouts.Contains(u.Id) || state.Raiders.Contains(u.Id) || state.Posted.Contains(u.Id) || state.Responding.Contains(u.Id) || state.InAttack.Contains(u.Id) || state.Tasked.Contains(u.Id) || u.HasOrder) continue;
                 UnitConfig c = state.UnitOf(u.Type);
                 if (c == null || c.MoveSpeed < policy.RaidMinSpeed) continue;
                 float d = math.distancesq(u.Position, home);

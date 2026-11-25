@@ -1,4 +1,5 @@
 using Config;
+using Unity.Mathematics;
 using WAR2D.AiView;
 
 namespace WAR2D.Ai
@@ -10,6 +11,9 @@ namespace WAR2D.Ai
         public const float Critical = 100f;
         public const float High = 75f;
         public const float Normal = 50f;
+        /// <summary>Placing a building, a wall or a blueprint's Builders: above production and army orders (Normal), below
+        /// Builders and miners (High), so planned buildings get placed rather than dropped from the budget (owner, 2026-11-23).</summary>
+        public const float Building = 70f;
         public const float Low = 25f;
     }
 
@@ -58,14 +62,14 @@ namespace WAR2D.Ai
         /// <summary>Switches the style it plays (the brain's <see cref="AiBrain.SetStyle"/>; AI overhaul §4.4).</summary>
         internal System.Action<AiStyle> SwitchStyle;
 
-        /// <summary>True when this think's attention roll allows army micro (AI overhaul §2.3).</summary>
+        /// <summary>False on a think whose army micro slipped (a <c>Mistakes</c> roll; Hard never slips).</summary>
         public bool Attentive { get; internal set; } = true;
 
         /// <summary>True when this kind of decision slips now (<see cref="AiDice.Slip"/>).</summary>
         public bool Slip(AiSlip kind) => Dice.Slip(kind, Now);
 
-        /// <summary>A factor to multiply a fight estimate by: 1 at full insight, off by up to <c>EstimateNoise</c> at none.</summary>
-        public float Noise() => Dice.Noise(Difficulty.Insight, Config.Policy.EstimateNoise);
+        /// <summary>A factor to multiply a fight estimate by: 1 with no mistakes (Hard), off by up to <c>Mistakes</c> × <c>EstimateNoise</c>.</summary>
+        public float Noise() => Dice.Noise(Difficulty.Mistakes, Config.Policy.EstimateNoise);
 
         /// <summary>Every AI number (<c>GameConfig.xml</c> &lt;Ai&gt;).</summary>
         public AiConfig Config { get; }
@@ -91,14 +95,14 @@ namespace WAR2D.Ai
         public float WallCost(int index) =>
             View != null && View.Walls.TryGetValue(index, out AiWall w) ? Game.Siege.WallHealth * w.Health / 100f : Game.Siege.WallHealth;
 
-        /// <summary>v0.21 §6.2: posts it may hold (Hard's <c>MaxPosts</c> × Insight × Attention, rounded).</summary>
-        public int MaxPosts => (int)System.Math.Round(Config.Warpath.MaxPosts * Difficulty.Insight * Difficulty.Attention);
+        /// <summary>v0.21 §6.2: posts it may hold (every difficulty).</summary>
+        public int MaxPosts => Config.Warpath.MaxPosts;
 
         /// <summary>v0.21 §6.3: raids it may have out at once (at least one).</summary>
-        public int MaxRaids => System.Math.Max(1, (int)System.Math.Round(Config.Warpath.MaxRaids * Difficulty.Insight * Difficulty.Attention));
+        public int MaxRaids => System.Math.Max(1, Config.Warpath.MaxRaids);
 
-        /// <summary>v0.21 §7.2: forward bases it may grow (Hard's <c>MaxForwardBases</c> × Ambition; none below half Ambition).</summary>
-        public int MaxForwardBases => Difficulty.Ambition < 0.5f ? 0 : (int)System.Math.Round(Config.Warpath.MaxForwardBases * Difficulty.Ambition);
+        /// <summary>v0.21 §7.2: forward bases it may grow (every difficulty).</summary>
+        public int MaxForwardBases => Config.Warpath.MaxForwardBases;
 
         /// <summary>This think's view: everything it may know.</summary>
         public TeamView View { get; internal set; }
@@ -110,13 +114,49 @@ namespace WAR2D.Ai
         public bool ArmyPool { get; internal set; }
 
         /// <summary>Proposes an action (see <see cref="ActionBudget.Propose"/>; a non-zero key replaces the same key's waiting proposal).</summary>
-        public void Propose(float priority, in AiAction action, int key = 0) => Budget.Propose(priority, action, key, Now, ArmyPool);
+        public void Propose(float priority, in AiAction action, int key = 0)
+        {
+            // 2026-11-23: a move or attack-move only for the units not already on their way there: an order that changes
+            // nothing costs no action (most of its actions were unit orders, many repeating the order a unit had).
+            if (action.Kind == AiActionKind.Order && !action.Flag && (action.Order == OrderKind.Move || action.Order == OrderKind.AttackMove)
+                && action.Ids != null && State != null && View != null)
+            {
+                orderScratch.Clear();
+                float2 goal = (float2)action.Tile + 0.5f;
+                foreach (int id in action.Ids)
+                {
+                    if (State.UnitIndex.TryGetValue(id, out int i) && i < View.OwnUnits.Count)
+                    {
+                        AiUnit u = View.OwnUnits[i];
+                        if (u.HasOrder && math.distancesq(u.OrderGoal, goal) <= 2.25f) { RepeatOrdersSkipped++; continue; }
+                    }
+                    orderScratch.Add(id);
+                }
+                if (orderScratch.Count == 0) return;
+                if (orderScratch.Count < action.Ids.Length)
+                {
+                    Budget.Propose(priority, AiAction.OrderUnits(orderScratch, action.Order, action.Tile), key, Now, ArmyPool);
+                    return;
+                }
+            }
+            Budget.Propose(priority, action, key, Now, ArmyPool);
+        }
+
+        private readonly System.Collections.Generic.List<int> orderScratch = new System.Collections.Generic.List<int>(64);
+        /// <summary>Units left out of move orders because they were already on their way there (dev reads).</summary>
+        public int RepeatOrdersSkipped { get; private set; }
 
         /// <summary>Its bases' layouts (v0.21 part 2 §7.1).</summary>
         public Layouts Layouts { get; } = new Layouts();
 
         /// <summary>Its alarms (v0.21 part 2 §8.3; set by the alarm manager, null without one).</summary>
         public AlarmManager Alarms { get; internal set; }
+
+        /// <summary>The brain thinking (v0.21 part 3: managers reach each other through it; null in a bare context).</summary>
+        public AiBrain Brain { get; internal set; }
+
+        /// <summary>Its goals (v0.21 part 3 §4; set by the brain, the goal planner it runs).</summary>
+        public GoalPlanner Goals { get; internal set; } = new GoalPlanner();
 
         /// <summary>Its build timeline (v0.21 part 2 §6).</summary>
         public Timeline Timeline { get; } = new Timeline();
@@ -132,6 +172,9 @@ namespace WAR2D.Ai
 
         /// <summary>Called for every cancel, with the ids and reason (the Builder manager keeps recent ones for the overlay).</summary>
         public System.Action<System.Collections.Generic.IReadOnlyList<int>, AiCancelReason> Cancelled;
+
+        /// <summary>2026-11-24: called when a wall placement runs (true) or waits too long and is dropped (false).</summary>
+        public System.Action<AiAction, bool> WallOutcome;
 
         /// <summary>
         /// Every cancel goes through here (v0.21 part 2 §3.1, §4): proposes <see cref="AiAction.CancelBuildings"/>, counts
@@ -156,5 +199,12 @@ namespace WAR2D.Ai
     {
         /// <summary>Proposes this think's actions through <see cref="AiContext.Propose"/>.</summary>
         void Think(AiContext ai);
+    }
+
+    /// <summary>v0.21 part 3 §14: a manager with a section in the F10 panel.</summary>
+    public interface IAiSections
+    {
+        /// <summary>Adds its lines and returns its section's title.</summary>
+        string Describe(AiContext ai, System.Collections.Generic.List<string> into);
     }
 }

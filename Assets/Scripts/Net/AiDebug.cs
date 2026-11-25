@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using Unity.Mathematics;
 
 /// <summary>What a line of an AI's decision log is about (v0.21 part 2 §3.1).</summary>
-public enum AiLogKind : byte { Strategy, Plan, Place, Cancel, Dropped, Order, Alarm }
+public enum AiLogKind : byte { Strategy, Plan, Place, Cancel, Dropped, Order, Alarm, Goal, Force, Forecast, Lesson, Ally }
 
 /// <summary>Why an AI cancelled one of its blueprints or buildings (v0.21 part 2 §4).</summary>
 public enum AiCancelReason : byte
@@ -77,12 +77,14 @@ public sealed class AiDebugSnapshot
     /// <summary>Its layouts' plots (anchor, size, kind name, built on) and corridor tiles (v0.21 part 2 §7.1).</summary>
     public readonly List<(int2 anchor, int2 size, string kind, bool taken)> Plots = new List<(int2, int2, string, bool)>();
     public readonly List<int2> Corridor = new List<int2>();
+    /// <summary>v0.21 part 3 §14: the panel's sections (Goals, Builders, Forces, Production, Forecasts, Memory, Allies, Walls), a line at a time.</summary>
+    public readonly List<(string section, string line)> Sections = new List<(string, string)>();
 
     /// <summary>Empties every list for a new fill.</summary>
     public void Clear()
     {
         Header = "";
-        Blueprints.Clear(); Marks.Clear(); Lanes.Clear(); Links.Clear(); Rows.Clear(); Timeline.Clear(); Plots.Clear(); Corridor.Clear();
+        Blueprints.Clear(); Marks.Clear(); Lanes.Clear(); Links.Clear(); Rows.Clear(); Timeline.Clear(); Plots.Clear(); Corridor.Clear(); Sections.Clear();
     }
 }
 

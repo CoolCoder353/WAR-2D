@@ -347,6 +347,21 @@ public sealed class AiSandbox
                 return true;
             }
             case AiActionKind.PlaceWall:
+            {
+                // v0.21 part 3: wall blueprints on the ground of the line (the sandbox doesn't build them; tests set PlayerWall).
+                if (State != GameState.Playing) return false;
+                var line = new List<int2>();
+                WallRules.Line(a.Tile, a.To, line);
+                // As the server: only on tiles its side sees now (a refusal says nothing).
+                foreach (int2 t in line) if (TileAt(t) == TileType.Ground && !IsUsed(t) && Sees(t)) SetTile(t, TileType.WallBlueprint, Ai, 0);
+                return true;
+            }
+            case AiActionKind.RemoveWalls:
+            {
+                if (State != GameState.Playing) return false;
+                foreach (int2 t in a.WallTiles()) if (TileAt(t) == TileType.WallBlueprint) SetTile(t, TileType.Ground);
+                return true;
+            }
             case AiActionKind.DigArea:
             case AiActionKind.Detonate:
             case AiActionKind.AssignSquad:
@@ -524,6 +539,12 @@ public sealed class AiSandbox
         foreach (AiBuilding b in Buildings)
             if (b.OwnerId == Ai && (b.Progress >= 100 || b.Type == BuildingType.Base)) Light(Footprint.VisualCenter(b.Anchor, Size(b.Type)), Game.GetBuilding(b.Type).Sight);
         foreach (AiUnit u in Units) if (u.OwnerId == Ai) Light(u.Position, Game.GetUnit(u.Type).Sight);
+        if (SeeAll) System.Array.Fill(visible, (byte)1);
+        foreach (int2 t in Blind)
+        {
+            int2 f = (int2)math.floor(((float2)t + 0.5f) / cell);
+            if (f.x >= 0 && f.y >= 0 && f.x < fogW && f.y < fogH) visible[f.y * fogW + f.x] = 0;
+        }
         for (int i = 0; i < visible.Length; i++) if (visible[i] != 0) explored[i] = 1;
     }
 
@@ -538,6 +559,19 @@ public sealed class AiSandbox
                 if (f.x < 0 || f.y < 0 || f.x >= fogW || f.y >= fogH) continue;
                 if (math.distance(((float2)f + 0.5f) * cell, at) <= sight) visible[f.y * fogW + f.x] = 1;
             }
+    }
+
+    /// <summary>v0.21 part 3 tests: its side sees the whole map (shared vision, a Radar everywhere).</summary>
+    public bool SeeAll;
+
+    /// <summary>Tiles whose fog cell its side never sees now (tests of what it does about tiles out of sight).</summary>
+    public readonly HashSet<int2> Blind = new HashSet<int2>();
+
+    /// <summary>Whether its side sees the tile's fog cell now.</summary>
+    public bool Sees(int2 t)
+    {
+        int2 f = (int2)math.floor(((float2)t + 0.5f) / cell);
+        return f.x >= 0 && f.y >= 0 && f.x < fogW && f.y < fogH && visible[f.y * fogW + f.x] != 0;
     }
 
     /// <summary>Marks every fog cell explored and seen (tests that aren't about fog).</summary>

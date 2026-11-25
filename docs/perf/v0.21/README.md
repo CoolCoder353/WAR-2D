@@ -141,3 +141,22 @@ the last Open and lane fixes. Found on the way: alarms looked for threats every 
 0.4 by looking once a second), and layouts were redrawn whenever mining changed a gem tile (now at most every 30 s,
 checked once a second). `aistate managerMs` and `builderPartsMs` give each manager's and each Builder step's mean
 milliseconds per think.
+
+## Part 3, the commander (2026-11-23)
+
+[Spec](../../superpowers/specs/2026-11-23-v0.21-commander-design.md) §17 has the full results. Bench
+(`PerfResults/ai-bench-part3c`, 90 matches): Hard-Normal 89% (16/18), Normal-Easy 83% (15/18), 22 caps (part 2: 23),
+Hard's income at minute 10 2,277/s (part 2: 1,740). 2v2 bench (`ai-bench-part3-teams-b`, 30 matches): 13 caps.
+
+**Perf gate, AI form:** the AI budget is now 3 ms p95 (8 ms after tuning, owner 2026-11-23; `Dev/PerfMatch.cs`, `tools/perf-run.sh`), for Hard's 300
+actions a minute, unit control and the commander's managers. `WAR_PERF_AI=Hard tools/perf-run.sh 3`: `perf.part.ai`
+p95 2.94 ms (1.73–3.32), pass; `perf.part.settled` p95 4.00 ms; up to 2,160 units. Measured one build before the last
+fixes to the expansion and claim counters.
+
+**After the first tuning** (`PerfResults/ai-bench-part3f`, 90 matches; `QueueAhead` 4, `EconomyShare` 0.5, grouped
+production actions, the march waits for its slowest unit): Hard-Normal 78% (14/18), Normal-Easy 94% (17/18), 16 caps
+(Hard-Hard 8), `perf.part.ai` p95 4.78 ms.
+
+**Second round** (spec §17; budget 8 ms): with the building priority and expansion changes (`ai-bench-part3g`)
+`perf.part.ai` p95 2.88 ms (2.06–3.04); with all ten AI changes (`ai-bench-part3h`) 5.65 ms, pass. Most of Hard's
+think time is the Army manager (1.98 ms a think), then Allies (0.97) and Production (0.82). After the army tune (`ai-bench-part3i`) 4.19 ms (3.85–6.89), with the Army at 1.72 ms a think. After the wall and expansion fixes (`ai-bench-part3k`) 4.88 ms (3.92–5.21), with the Army at 1.63 ms a think; `perf.tick.main` p95 7.39 ms. The fps mean (1230, from 1628 in part3g) dropped too; it was run straight after the bench and hasn't been re-run alone.

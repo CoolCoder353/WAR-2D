@@ -7,7 +7,7 @@ namespace WAR2D.Ai
 {
     /// <summary>
     /// The build timeline (v0.21 part 2 §6): every think it scores the managers' wants
-    /// (need × the strategy's <c>CategoryWeights</c> × the style's <c>Lean</c> × (1 + urgency)), keeps the best
+    /// (need × the weight of the goal it serves, or its category's base weight × the style's <c>Lean</c> × (1 + urgency)), keeps the best
     /// <c>TimelineLength</c>, and walks them in order with money and Builders budgeted ahead:
     /// <list type="bullet">
     /// <item>Money: an item it can pay now may go; one it can pay within <c>ProjectSeconds</c> of net income keeps its money
@@ -16,7 +16,7 @@ namespace WAR2D.Ai
     /// unstarted blueprints than Builders free to start them, so blueprints don't pile up waiting.</item>
     /// </list>
     /// What passes becomes a <see cref="BuildRequest"/> (the Builder manager pays, finds its plot or spot and places it).
-    /// Items that waited on Builders, not money, for <c>BuilderWaitSeconds</c> add a Builder (up to <c>ExtraBuilders</c>).
+    /// Items that waited on Builders, not money, for <c>BuilderWaitSeconds</c> count towards the Staff goal's backlog.
     /// </summary>
     public sealed class Timeline
     {
@@ -50,9 +50,17 @@ namespace WAR2D.Ai
             return b.Score.CompareTo(a.Score);
         };
 
-        /// <summary>The score of a want (§6.2).</summary>
-        public static float Score(AiContext ai, in Want w) =>
-            math.saturate(w.Need) * ai.Config.Planner.Weight(ai.State.Strategy, w.Category) * Lean(ai, w.Category) * (1f + math.max(0f, w.Urgency));
+        /// <summary>
+        /// The score of a want (§6.2; part 3 §4): need × the weight of the goal it serves (its score, at least its
+        /// category's base weight), or its category's base weight when no goal claims it × the style's lean × (1 + urgency).
+        /// </summary>
+        public static float Score(AiContext ai, in Want w)
+        {
+            float weight = ai.Config.Planner.Weight(w.Category);
+            Goal g = ai.Goals.For(w);
+            if (g != null) weight = math.max(weight, g.Score);
+            return math.saturate(w.Need) * weight * Lean(ai, w.Category) * (1f + math.max(0f, w.Urgency));
+        }
 
         private static float Lean(AiContext ai, WantCategory c) => ai.Style.Lean != null && (int)c < ai.Style.Lean.Length ? ai.Style.Lean[(int)c] : 1f;
 
@@ -67,7 +75,7 @@ namespace WAR2D.Ai
             AiPlannerConfig cfg = ai.Config.Planner;
             Items.Clear();
             WaitingOnBuilders = 0;
-            if (state.Wants.Count == 0) { builderWaitSince = double.NaN; return; }
+            if (state.Wants.Count == 0) { builderWaitSince = double.NaN; BacklogWaiting = false; Staff(ai, state); return; }
 
             sorted.Clear();
             for (int i = 0; i < state.Wants.Count; i++)
@@ -137,7 +145,7 @@ namespace WAR2D.Ai
                 if (!earner) freeToStart--;
                 // Miners keep the priority they always had in the action budget (High, Critical in a deficit): below it,
                 // production and army clicks took the budget first and its income fell by half in the bench.
-                float priority = earner ? math.max(PriorityOf(w.Score), w.Urgency >= 3f ? AiPriority.Critical - 1f : AiPriority.High - 2f) : PriorityOf(w.Score);
+                float priority = math.max(PriorityOf(w.Score), earner ? (w.Urgency >= 3f ? AiPriority.Critical - 1f : AiPriority.High - 2f) : AiPriority.Building);
                 state.RequestBuilding(w.Type, w.Near, w.Radius, priority, w.Key, w.Gap, lane: w.Lane);
                 item.Waiting = "";
                 item.Eta = travel;
@@ -145,19 +153,28 @@ namespace WAR2D.Ai
                 Requested++;
             }
 
-            // A backlog waiting on Builders (not money) adds one.
+            // A backlog waiting on Builders (not money): the Staff goal counts it (part 3 §5).
             if (waitedOnBuilders)
             {
                 if (double.IsNaN(builderWaitSince)) builderWaitSince = ai.Now;
-                if (ai.Now - builderWaitSince >= cfg.BuilderWaitSeconds && state.ExtraBuilders < cfg.ExtraBuilders)
-                {
-                    state.ExtraBuilders++;
-                    builderWaitSince = ai.Now;
-                    ai.Log.Add(ai.Now, AiLogKind.Plan, "Timeline", 0, (int2)math.floor(state.Home), () => $"backlog waits on Builders: wants {state.ExtraBuilders} more");
-                }
             }
             else builderWaitSince = double.NaN;
+            BacklogWaiting = waitedOnBuilders && ai.Now - builderWaitSince >= cfg.BuilderWaitSeconds;
+            Staff(ai, state);
         }
+
+        /// <summary>v0.21 part 3 §5: the Builders its work needs, once every want is in (the Economy queues to it).</summary>
+        private void Staff(AiContext ai, AiState state)
+        {
+            int target = Staffing.Target(ai, out float work, out float repair, out int claimed);
+            // A backlog that waited on Builders (not money) adds one more on top of what the work says.
+            if (BacklogWaiting) target = math.min(target + 1, math.max(ai.Difficulty.Builders, ai.Difficulty.MaxBuilders));
+            state.BuilderTarget = target;
+            state.StaffText = $"{state.Builders.Count} of {target} Builders (work {work:0} s, repair {repair:0} s, {claimed} claimed by expansions{(BacklogWaiting ? ", backlog" : "")})";
+        }
+
+        /// <summary>True while items have waited on Builders (not money) for <c>BuilderWaitSeconds</c> (the Staff goal adds Builders).</summary>
+        public bool BacklogWaiting { get; private set; }
 
         private void SendNearest(AiContext ai, TeamView view, AiState state, int2 at, int key)
         {
@@ -166,7 +183,9 @@ namespace WAR2D.Ai
             float2 p = (float2)at + 0.5f;
             for (int k = 0; k < state.IdleBuilders.Count; k++)
             {
-                float d = math.distancesq(view.OwnUnits[state.IdleBuilders[k]].Position, p);
+                AiUnit u = view.OwnUnits[state.IdleBuilders[k]];
+                if (!state.MayWork(u.Id, p)) continue;
+                float d = math.distancesq(u.Position, p);
                 if (d < bestD) { bestD = d; best = k; }
             }
             if (best < 0) return;
@@ -186,7 +205,8 @@ namespace WAR2D.Ai
             float best = float.PositiveInfinity;
             float2 p = (float2)at + 0.5f;
             List<int> pool = state.IdleBuilders.Count > 0 ? state.IdleBuilders : state.Builders;
-            foreach (int i in pool) best = math.min(best, math.distance(view.OwnUnits[i].Position, p));
+            foreach (int i in pool)
+                if (state.MayWork(view.OwnUnits[i].Id, p)) best = math.min(best, math.distance(view.OwnUnits[i].Position, p));
             return best;
         }
 

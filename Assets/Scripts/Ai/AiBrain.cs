@@ -30,16 +30,27 @@ namespace WAR2D.Ai
             Context = new AiContext(owner, Difficulty, start, Style, config, game, Board, Budget, Dice, Variation);
             Context.SwitchStyle = SetStyle;
             this.managers = managers ?? StandardManagers();
+            // v0.21 part 3 §4: the goal planner it runs is the one every manager proposes to (a fresh one without it).
+            foreach (IAiManager m in this.managers) if (m is GoalPlanner g) Context.Goals = g;
+            Context.Brain = this;
             managerNames = new string[this.managers.Length];
             managerTicks = new long[this.managers.Length];
             for (int i = 0; i < this.managers.Length; i++) managerNames[i] = this.managers[i].GetType().Name.Replace("Manager", "");
             Context.Log = new AiLog(config.Planner.LogSize);
             Budget.Dropped = (action, key, priority) =>
+            {
+                if (action.Kind == AiActionKind.PlaceBuilding) PlaceDropped++;
+                droppedByKind[(int)action.Kind]++;
+                if (action.Kind == AiActionKind.PlaceWall) Context.WallOutcome?.Invoke(action, false);
                 Context.Log.Add(Context.Now, AiLogKind.Dropped, "Budget", key, action.Tile, () => $"{action.Kind} (priority {priority:0.#}) waited too long");
+            };
             Execute = action => action.Execute(Owner);
             take = action =>
             {
                 bool accepted = Execute(action);
+                if (action.Kind == AiActionKind.PlaceBuilding) { if (accepted) PlaceAccepted++; else PlaceRefused++; }
+                takenByKind[(int)action.Kind]++;
+                if (action.Kind == AiActionKind.PlaceWall && accepted) Context.WallOutcome?.Invoke(action, true);
                 Context.State.OnExecuted(action, accepted);
                 return accepted;
             };
@@ -70,8 +81,8 @@ namespace WAR2D.Ai
         /// <summary>The managers every brain runs, in the order they propose (spec §5.3).</summary>
         public static IAiManager[] StandardManagers() => new IAiManager[]
         {
-            new OpeningManager(), new StrategyManager(), new PlannerManager(), new EconomyManager(), new SpendingManager(), new BuilderManager(), new ProductionManager(),
-            new ScoutingManager(), new RaidManager(), new PostManager(), new AlarmManager(), new ArmyManager(), new DiplomacyManager(), new ConcedeManager(),
+            new OpeningManager(), new StrategyManager(), new GoalPlanner(), new EconomyManager(), new SpendingManager(), new BuilderManager(), new ProductionManager(),
+            new ScoutingManager(), new ForecastManager(), new AllyManager(), new ForceCommander(), new RaidManager(), new PostManager(), new AlarmManager(), new ArmyManager(), new DiplomacyManager(), new ConcedeManager(),
         };
 
         public int Owner { get; }
@@ -161,14 +172,16 @@ namespace WAR2D.Ai
                 ["waitFirstMean"] = WaitFirst(mean: true),
                 ["waitFirstMax"] = WaitFirst(mean: false),
                 ["oldRuleCancels"] = Manager<BuilderManager>()?.OldRuleCancels ?? 0,
-                ["strategy"] = s.Strategy.ToString(), ["strategyReason"] = s.StrategyReason, ["strategyChanges"] = Manager<PlannerManager>()?.Changes ?? 0,
-                ["timeline"] = TimelineLines(), ["extraBuilders"] = s.ExtraBuilders, ["layouts"] = Context.Layouts.All.Count, ["layoutsDrawn"] = Context.Layouts.Drawn,
+                ["goals"] = GoalLines(), ["goalsStarted"] = Context.Goals.Started, ["goalsDone"] = Context.Goals.Finished, ["goalsDropped"] = Context.Goals.Dropped,
+                ["goalDrops"] = GoalDrops(), ["goalStarts"] = GoalStarts(), ["holding"] = s.Holding,
+                ["timeline"] = TimelineLines(), ["layouts"] = Context.Layouts.All.Count, ["layoutsDrawn"] = Context.Layouts.Drawn,
                 ["expansionsTurreted"] = ExpansionPackages.Readout(Context).turreted, ["expansionsHeld"] = ExpansionPackages.Readout(Context).held,
                 ["claimToTurret"] = Round(ExpansionPackages.Readout(Context).claimToTurret),
                 ["alarmsOpened"] = Manager<AlarmManager>()?.Opened ?? 0, ["alarmsOpen"] = Manager<AlarmManager>()?.Open.Count ?? 0,
                 ["alarmResponse"] = Round(Mean(Manager<AlarmManager>()?.ResponseSum ?? 0, Manager<AlarmManager>()?.Responses ?? 0)),
                 ["alarmArrival"] = Round(Mean(Manager<AlarmManager>()?.ArrivalSum ?? 0, Manager<AlarmManager>()?.Arrivals ?? 0)),
                 ["need"] = army != null ? army.Need(Context) : 0f,
+                ["part3"] = Part3(),
             };
         }
 
@@ -190,6 +203,87 @@ namespace WAR2D.Ai
             if (view.TerrainChanged.Count > 0) reach.MarkDirty();
             reach.ForgetAnswers();
             reach.Step(view.Tiles);
+        }
+
+        /// <summary>v0.21 part 3 §14: the commander's readouts for <c>aistate</c> and the bench.</summary>
+        private System.Collections.Generic.Dictionary<string, object> Part3()
+        {
+            AiState s = Context.State;
+            EconomyManager eco = Manager<EconomyManager>();
+            BuilderManager builder = Manager<BuilderManager>();
+            ForceCommander forces = Manager<ForceCommander>();
+            ForecastManager forecast = Manager<ForecastManager>();
+            AllyManager allies = Manager<AllyManager>();
+            ArmyManager army = Manager<ArmyManager>();
+            ProductionManager production = Manager<ProductionManager>();
+            // How developed its expansions are at the end: Miners on held expansions, producers on its forward bases.
+            int expansionMiners = 0, forwardProducers = 0;
+            int expandRunning = 0;
+            foreach (Goal g in Context.Goals.All) if (g.Running && g.Kind == GoalKind.Expand) expandRunning++;
+            if (Context.View?.Regions != null)
+            {
+                foreach (int r in s.HeldExpansions)
+                    if (r >= 0 && r < Context.View.Regions.Length)
+                        expansionMiners += s.CountNear(BuildingType.Miner, Context.View.Regions[r].Centre, Context.View.Regions[r].Radius + 4f);
+                foreach (int r in s.ForwardRegions)
+                    if (r >= 0 && r < Context.View.Regions.Length)
+                    {
+                        float reach = Context.View.Regions[r].Radius + 8f;
+                        forwardProducers += s.CountNear(BuildingType.Barracks, Context.View.Regions[r].Centre, reach)
+                            + s.CountNear(BuildingType.HeavyFactory, Context.View.Regions[r].Centre, reach)
+                            + s.CountNear(BuildingType.SiegeWorkshop, Context.View.Regions[r].Centre, reach);
+                    }
+            }
+            var formed = new System.Collections.Generic.Dictionary<string, int>();
+            if (forces != null) foreach (var kv in forces.Formed) formed[kv.Key.ToString()] = kv.Value;
+            return new System.Collections.Generic.Dictionary<string, object>
+            {
+                ["goalsStarted"] = Context.Goals.Started, ["goalsDone"] = Context.Goals.Finished, ["goalsDropped"] = Context.Goals.Dropped,
+                ["goalDrops"] = GoalDrops(), ["goalStarts"] = GoalStarts(),
+                ["builders"] = s.Builders.Count, ["builderTarget"] = s.BuilderTarget, ["claimedBuilders"] = s.ClaimedBuilders.Count,
+                ["expansionsStarted"] = eco?.ExpansionsStarted ?? 0, ["expansionsBuilt"] = eco?.ExpansionsBuilt ?? 0, ["expansionsDropped"] = eco?.ExpansionsDropped ?? 0, ["expansionsLost"] = eco?.ExpansionsLost ?? 0, ["expansionGoalsRunning"] = expandRunning, ["eliminated"] = !s.HasHq,
+                ["expansionsHeldNow"] = s.HeldExpansions.Count, ["expansionMiners"] = expansionMiners, ["forwardBasesNow"] = s.ForwardRegions.Count, ["forwardProducers"] = forwardProducers,
+                ["startToPackage"] = eco != null && eco.ExpansionsBuilt > 0 ? System.Math.Round(eco.StartToPackageSum / eco.ExpansionsBuilt, 1) : -1.0,
+                ["wallsWanted"] = builder?.WallsWanted ?? 0, ["wallsFinished"] = builder?.WallsFinished ?? 0, ["wallTilesMissing"] = builder?.WallTilesMissing ?? 0, ["wallTilesUnbuilt"] = builder?.WallTilesUnbuilt ?? 0, ["wallTilesBlocked"] = builder?.WallTilesBlocked ?? 0, ["wallsOverdue"] = builder?.WallsOverdue ?? 0, ["wallsOverduePeak"] = builder?.WallsOverduePeak ?? 0,
+                ["wallsRemoved"] = builder?.WallsRemoved ?? 0, ["wallsRebuilt"] = builder?.RebuiltWalls ?? 0,
+                ["wallTilesRetried"] = builder?.WallTilesRetried ?? 0, ["wallOrdersDropped"] = builder?.WallOrdersDropped ?? 0, ["wallBlueprintsRested"] = builder?.WallBlueprintsRested ?? 0, ["wallTilesRefused"] = builder?.WallTilesRefused ?? 0, ["wallTilesUnseen"] = builder?.WallTilesUnseen ?? 0, ["wallLooks"] = builder?.WallLooks ?? 0, ["wallBuildersEarly"] = builder?.WallBuildersEarly ?? 0, ["wallsKeptByGrace"] = builder?.WallsKeptByGrace ?? 0,
+                ["forcesFormed"] = formed, ["forcesNow"] = forces?.Run.Count ?? 0, ["pincersTimed"] = forces?.PincersTimed ?? 0, ["idleForceSeconds"] = forces?.IdleForceSeconds ?? 0.0,
+                ["forecastsMade"] = forecast?.Made ?? 0, ["forecastHits"] = forecast?.Hits ?? 0, ["forecastAttacks"] = forecast?.Attacks ?? 0, ["forecastsPassed"] = forecast?.Passed ?? 0,
+                ["forecastLead"] = forecast != null && forecast.Hits > 0 ? System.Math.Round(forecast.LeadSum / forecast.Hits, 1) : -1.0,
+                ["controlActions"] = s.ControlActions, ["modelPicks"] = production?.ModelPicks ?? 0,
+                ["repeatFailures"] = army?.RepeatFailures ?? 0, ["memoryEntries"] = army?.Memory.Entries ?? 0,
+                ["allyHelp"] = allies?.HelpSent ?? 0, ["allyJoinedAi"] = allies?.JoinedAi ?? 0, ["allyJoinedHuman"] = allies?.JoinedHuman ?? 0, ["claimConflicts"] = allies?.ClaimConflicts ?? 0, ["placeAccepted"] = PlaceAccepted, ["placeRefused"] = PlaceRefused, ["placeDropped"] = PlaceDropped, ["takenByKind"] = ByKind(takenByKind), ["droppedByKind"] = ByKind(droppedByKind), ["requestOutcomes"] = Manager<BuilderManager>()?.RequestOutcomes() ?? "",
+                ["allies"] = allies?.Allies.Count ?? 0,
+                // 2026-11-23: the army's new rules, the forecasts' trust, repeated orders skipped, and each manager's mean ms a think.
+                ["stragglers"] = army?.Stragglers ?? 0, ["bleedRetreats"] = army?.BleedRetreats ?? 0,
+                ["repeatOrdersSkipped"] = Context.RepeatOrdersSkipped, ["forecastTrusted"] = forecast != null && forecast.Trusted(Context),
+                ["managerMs"] = ManagerMs(),
+            };
+        }
+
+        private string[] GoalLines()
+        {
+            var lines = new System.Collections.Generic.List<string>(8);
+            Context.Goals.Describe(lines);
+            return lines.ToArray();
+        }
+
+        private System.Collections.Generic.Dictionary<string, int> GoalDrops()
+        {
+            var d = new System.Collections.Generic.Dictionary<string, int>();
+            foreach (var kv in Context.Goals.Drops) d[kv.Key.ToString()] = kv.Value;
+            return d;
+        }
+
+        private System.Collections.Generic.Dictionary<string, string> GoalStarts()
+        {
+            var d = new System.Collections.Generic.Dictionary<string, string>();
+            foreach (var kv in Context.Goals.StartedByKind)
+            {
+                Context.Goals.DoneByKind.TryGetValue(kv.Key, out int done);
+                d[kv.Key.ToString()] = $"{kv.Value}/{done}";
+            }
+            return d;
         }
 
         private string Axes()
@@ -220,13 +314,26 @@ namespace WAR2D.Ai
             return sb.ToString();
         }
 
+        /// <summary>Building placements: taken and accepted by the game, taken and refused, dropped by the action budget (waited too long).</summary>
+        public int PlaceAccepted, PlaceRefused, PlaceDropped;
+        private readonly int[] takenByKind = new int[32], droppedByKind = new int[32];
+
+        /// <summary>Actions taken and dropped by kind (dev reads: what spends its action budget).</summary>
+        private string ByKind(int[] counts)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int k = 0; k < counts.Length; k++)
+                if (counts[k] > 0) sb.Append(sb.Length > 0 ? " " : "").Append((AiActionKind)k).Append('=').Append(counts[k]);
+            return sb.ToString();
+        }
+
         public void Think(TeamView view)
         {
             if (view == null) return;
             Thinks++;
             Context.View = view;
             Budget.Refill(view.Time);
-            Context.Attentive = Dice.Next() < Difficulty.Attention;
+            Context.Attentive = Dice.Next() >= Difficulty.Mistakes; // a mistake: this think skips its army micro
             long b0 = System.Diagnostics.Stopwatch.GetTimestamp();
             Board.Observe(view);
             if (view.State == GameState.Playing && !double.IsNaN(lastViewTime)) Earned += view.Income * (view.Time - lastViewTime);
@@ -238,7 +345,7 @@ namespace WAR2D.Ai
             for (int i = 0; i < managers.Length; i++)
             {
                 IAiManager manager = managers[i];
-                Context.ArmyPool = manager is ArmyManager || manager is ScoutingManager || manager is RaidManager || manager is PostManager || manager is AlarmManager;
+                Context.ArmyPool = manager is ArmyManager || manager is ScoutingManager || manager is RaidManager || manager is PostManager || manager is AlarmManager || manager is ForceCommander;
                 Context.Manager = managerNames[i];
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 manager.Think(Context);
@@ -252,6 +359,19 @@ namespace WAR2D.Ai
                 snapshot ??= new AiDebugSnapshot();
                 AiDebugView.Fill(this, snapshot);
                 snapshot.Time = view.Time;
+            }
+        }
+
+        /// <summary>v0.21 part 3 §14: the panel's sections beyond Goals (each part adds its own lines).</summary>
+        internal void FillSections(AiDebugSnapshot into)
+        {
+            var lines = new System.Collections.Generic.List<string>(16);
+            foreach (IAiManager m in managers)
+            {
+                if (m is not IAiSections sections) continue;
+                lines.Clear();
+                string title = sections.Describe(Context, lines);
+                foreach (string l in lines) into.Sections.Add((title, l));
             }
         }
 

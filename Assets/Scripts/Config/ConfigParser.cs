@@ -513,18 +513,22 @@ namespace Config
                 if (config.Handicaps.ContainsKey(difficulty)) { errors.Add($"Ai: difficulty {difficulty} is listed twice."); continue; }
                 string c = $"Ai difficulty {difficulty}";
                 foreach (string moved in MovedToPolicy)
-                    if (node.SelectSingleNode(moved) != null) errors.Add($"{c}: <{moved}> moved to <Policy> (the AI overhaul: a difficulty only lists its handicaps).");
+                    if (node.SelectSingleNode(moved) != null || node.SelectSingleNode("Hands/" + moved) != null)
+                        errors.Add($"{c}: <{moved}> moved to <Policy> (the AI overhaul: a difficulty only lists its handicaps).");
+                // A difficulty is only its speed and its mistakes (owner, 2026-11-24): <Hands> holds both.
+                foreach (string flat in new[] { "ThinkSeconds", "ActionsPerMinute", "ReactionSeconds", "Mistakes" })
+                    if (node.SelectSingleNode(flat) != null) errors.Add($"{c}: <{flat}> moved into <Hands> (v0.21 part 3).");
+                foreach (string gone in new[] { "Mind", "Insight", "Ambition", "Foresight", "Attention", "Hands/Attention", "Peace", "GiftsSurplus" })
+                    if (node.SelectSingleNode(gone) != null)
+                        errors.Add($"{c}: <{gone.Replace("Hands/", "")}> is gone: difficulties differ only in speed and mistakes (<Peace> and <GiftsSurplus> are in <Policy>).");
+                XmlNode hands = Require(node, "Hands", errors);
+                if (hands == null) continue;
                 config.Handicaps[difficulty] = new AiHandicapConfig
                 {
-                    ThinkSeconds = Float(node, "ThinkSeconds", c, errors, min: 0.05f, max: 10),
-                    ActionsPerMinute = Int(node, "ActionsPerMinute", c, errors, min: 1, max: 6000),
-                    ReactionSeconds = Float(node, "ReactionSeconds", c, errors, min: 0, max: 60),
-                    Insight = Float(node, "Insight", c, errors, min: 0, max: 1),
-                    Attention = Float(node, "Attention", c, errors, min: 0, max: 1),
-                    Ambition = Float(node, "Ambition", c, errors, min: 0, max: 1),
-                    Mistakes = Float(node, "Mistakes", c, errors, min: 0, max: 1),
-                    Peace = Named(node, "Peace", c, errors, AiPeace.Always),
-                    GiftsSurplus = Flag(node, "GiftsSurplus", c, errors),
+                    ThinkSeconds = Float(hands, "ThinkSeconds", c, errors, min: 0.05f, max: 10),
+                    ActionsPerMinute = Int(hands, "ActionsPerMinute", c, errors, min: 1, max: 6000),
+                    ReactionSeconds = Float(hands, "ReactionSeconds", c, errors, min: 0, max: 60),
+                    Mistakes = Float(hands, "Mistakes", c, errors, min: 0, max: 1),
                 };
             }
             foreach (AiDifficulty d in new[] { AiDifficulty.Easy, AiDifficulty.Normal, AiDifficulty.Hard })
@@ -639,6 +643,8 @@ namespace Config
                 w.SafetyWeight = Float(warpath, "SafetyWeight", c, errors, min: 0, max: 100);
                 w.WallAhead = Float(warpath, "WallAhead", c, errors, min: 0, max: 32);
                 w.WallCheckSeconds = Float(warpath, "WallCheckSeconds", c, errors, min: 1, max: 3600);
+                w.WallGraceSeconds = Float(warpath, "WallGraceSeconds", c, errors, min: 0, max: 3600);
+                w.WallBuilderWaitSeconds = Float(warpath, "WallBuilderWaitSeconds", c, errors, min: 0, max: 3600);
                 w.FortifyMines = Int(warpath, "FortifyMines", c, errors, min: 0, max: 64);
                 w.OverflowSeconds = Float(warpath, "OverflowSeconds", c, errors, min: 0, max: 3600);
             }
@@ -650,8 +656,8 @@ namespace Config
                 AiPlannerConfig p = config.Planner;
                 p.LogSize = Int(planner, "LogSize", c, errors, min: 16, max: 65536);
                 p.UnreachableTries = Int(planner, "UnreachableTries", c, errors, min: 1, max: 16);
-                p.StrategySeconds = Float(planner, "StrategySeconds", c, errors, min: 0.5f, max: 600);
-                p.MinStrategySeconds = Float(planner, "MinStrategySeconds", c, errors, min: 0, max: 3600);
+                if (planner.SelectSingleNode("StrategySeconds") != null || planner.SelectSingleNode("CategoryWeights") != null)
+                    errors.Add($"{c}: the strategy is gone (v0.21 part 3: goals replace it); use <BaseWeights>.");
                 p.HoldRatio = Float(planner, "HoldRatio", c, errors, min: 0.1f, max: 100);
                 p.RecoverLoss = Float(planner, "RecoverLoss", c, errors, min: 0.01f, max: 1);
                 p.RecoverSeconds = Float(planner, "RecoverSeconds", c, errors, min: 1, max: 3600);
@@ -661,14 +667,45 @@ namespace Config
                 p.ProjectSeconds = Float(planner, "ProjectSeconds", c, errors, min: 0, max: 3600);
                 p.StartWithinSeconds = Float(planner, "StartWithinSeconds", c, errors, min: 1, max: 3600);
                 p.BuilderWaitSeconds = Float(planner, "BuilderWaitSeconds", c, errors, min: 1, max: 3600);
-                p.ExtraBuilders = Int(planner, "ExtraBuilders", c, errors, min: 0, max: 32);
-                XmlNode weights = Require(planner, "CategoryWeights", errors);
-                if (weights != null)
-                    foreach (AiStrategy st in (AiStrategy[])Enum.GetValues(typeof(AiStrategy)))
-                    {
-                        float[] row = Categories(Require(weights, st.ToString(), errors), $"{c} weights {st}", errors);
-                        for (int k = 0; k < row.Length; k++) p.CategoryWeights[(int)st, k] = row[k];
-                    }
+                float[] baseWeights = Categories(Require(planner, "BaseWeights", errors), $"{c} base weights", errors);
+                for (int k = 0; k < baseWeights.Length && k < p.BaseWeights.Length; k++) p.BaseWeights[k] = baseWeights[k];
+            }
+
+            XmlNode commander = Require(ai, "Commander", errors);
+            if (commander != null)
+            {
+                const string c = "Ai commander";
+                AiCommanderConfig m = config.Commander;
+                m.GoalSeconds = Float(commander, "GoalSeconds", c, errors, min: 0.25f, max: 600);
+                m.SwitchMargin = Float(commander, "SwitchMargin", c, errors, min: 0, max: 10);
+                m.DeadlineSlack = Float(commander, "DeadlineSlack", c, errors, min: 1, max: 20);
+                m.CommitSeconds = Float(commander, "CommitSeconds", c, errors, min: 0, max: 3600);
+                m.MaxGoals = Int(commander, "MaxGoals", c, errors, min: 1, max: 32);
+                m.MaxForces = Int(commander, "MaxForces", c, errors, min: 1, max: 16);
+                m.GoalHorizonSeconds = Float(commander, "GoalHorizonSeconds", c, errors, min: 10, max: 3600);
+                m.ForecastSeconds = Float(commander, "ForecastSeconds", c, errors, min: 0, max: 3600);
+                m.MaxBuilders = Int(commander, "MaxBuilders", c, errors, min: 1, max: 200);
+                m.ExpansionBuilders = Int(commander, "ExpansionBuilders", c, errors, min: 1, max: 16);
+                m.BuilderUse = Float(commander, "BuilderUse", c, errors, min: 0.05f, max: 1);
+                m.EscortRadius = Float(commander, "EscortRadius", c, errors, min: 0, max: 256);
+                m.WallReach = Float(commander, "WallReach", c, errors, min: 1, max: 128);
+                m.MaxWallSpan = Float(commander, "MaxWallSpan", c, errors, min: 2, max: 128);
+                m.WallThreat = Float(commander, "WallThreat", c, errors, min: 0, max: 1);
+                m.PincerShare = Float(commander, "PincerShare", c, errors, min: 0, max: 0.9f);
+                m.PincerSlack = Float(commander, "PincerSlack", c, errors, min: 0, max: 600);
+                m.StyleLean = Float(commander, "StyleLean", c, errors, min: 0, max: 10);
+                m.TechGain = Float(commander, "TechGain", c, errors, min: 1, max: 100);
+                m.PullBackHealth = Float(commander, "PullBackHealth", c, errors, min: 0, max: 1);
+                m.KiteMargin = Float(commander, "KiteMargin", c, errors, min: 0, max: 32);
+                m.KiteSeconds = Float(commander, "KiteSeconds", c, errors, min: 0.25f, max: 60);
+                m.CutOffSeconds = Float(commander, "CutOffSeconds", c, errors, min: 0, max: 600);
+                m.ForecastConfidence = Float(commander, "ForecastConfidence", c, errors, min: 0, max: 1);
+                m.FailedRaise = Float(commander, "FailedRaise", c, errors, min: 1, max: 10);
+                m.OtherLaneBonus = Float(commander, "OtherLaneBonus", c, errors, min: 0, max: 1);
+                m.GiveUpAttempts = Int(commander, "GiveUpAttempts", c, errors, min: 1, max: 32);
+                m.JoinStrength = Float(commander, "JoinStrength", c, errors, min: 0, max: 100);
+                m.JoinSeconds = Float(commander, "JoinSeconds", c, errors, min: 0, max: 600);
+                m.ForecastTrust = Float(commander, "ForecastTrust", c, errors, min: 0, max: 1);
             }
 
             XmlNode layout = Require(ai, "Layout", errors);
@@ -692,7 +729,6 @@ namespace Config
                 d.AlarmQuietSeconds = Float(defence, "AlarmQuietSeconds", c, errors, min: 1, max: 600);
                 d.ResponseAdvantage = Float(defence, "ResponseAdvantage", c, errors, min: 0.1f, max: 100);
                 d.MainResponseShare = Float(defence, "MainResponseShare", c, errors, min: 0, max: 10);
-                d.ExpansionTurretAfter = Float(defence, "ExpansionTurretAfter", c, errors, min: 0, max: 7200);
             }
 
             XmlNode play = Require(ai, "Play", errors);
@@ -759,6 +795,10 @@ namespace Config
                 p.RegroupShare = Float(play, "RegroupShare", c, errors, min: 0, max: 1);
                 p.SaturatedSeconds = Float(play, "SaturatedSeconds", c, errors, min: 1, max: 3600);
                 p.StuckPatch = Int(play, "StuckPatch", c, errors, min: 0, max: 32);
+                p.StageMinShare = Float(play, "StageMinShare", c, errors, min: 0, max: 1);
+                p.StragglerRadius = Float(play, "StragglerRadius", c, errors, min: 1, max: 100);
+                p.RetreatLossShare = Float(play, "RetreatLossShare", c, errors, min: 0, max: 10);
+                p.DefenceWeight = Float(play, "DefenceWeight", c, errors, min: 0, max: 100);
             }
 
             XmlNode policy = Require(ai, "Policy", errors);
@@ -786,7 +826,8 @@ namespace Config
             p.BuildersPerExpansion = Int(node, "BuildersPerExpansion", c, errors, min: 0, max: 20);
             p.MaxExpansions = Int(node, "MaxExpansions", c, errors, min: 0, max: 16);
             p.ExpandAfterSeconds = Float(node, "ExpandAfterSeconds", c, errors, min: 0, max: 7200);
-            p.SaturateAmbition = Float(node, "SaturateAmbition", c, errors, min: 0, max: 1);
+            p.Peace = Named(node, "Peace", c, errors, AiPeace.Always);
+            p.GiftsSurplus = Flag(node, "GiftsSurplus", c, errors);
             p.ExtraProducers = Int(node, "ExtraProducers", c, errors, min: 0, max: 64);
             p.IncomePerProducer = Float(node, "IncomePerProducer", c, errors, min: 0, max: 10000);
             p.UpkeepReserveSeconds = Float(node, "UpkeepReserveSeconds", c, errors, min: 0, max: 600);

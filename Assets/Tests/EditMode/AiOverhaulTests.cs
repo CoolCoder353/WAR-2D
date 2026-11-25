@@ -65,22 +65,23 @@ public class AiOverhaulTests
     }
 
     [Test]
-    public void ABetterHandicapNeverPlaysWorse()
+    public void DifficultiesDifferOnlyInSpeedAndMistakes()
     {
-        AiPolicyConfig p = Game().Ai.Policy;
-        AiHandicapConfig H(float v) => new AiHandicapConfig { ThinkSeconds = 1f, ActionsPerMinute = 60, ReactionSeconds = 1f, Insight = v, Attention = v, Ambition = v, Mistakes = 1f - v };
-        AiDifficultyConfig last = AiPolicy.Resolve(p, H(0f));
-        for (float v = 0.05f; v <= 1.0001f; v += 0.05f)
+        // Owner, 2026-11-24: a difficulty changes only how fast it plays and how many mistakes it makes.
+        AiConfig ai = Game().Ai;
+        AiDifficultyConfig hard = ai.GetDifficulty(AiDifficulty.Hard);
+        foreach (AiDifficulty level in new[] { AiDifficulty.Easy, AiDifficulty.Normal })
         {
-            AiDifficultyConfig d = AiPolicy.Resolve(p, H(v));
-            Assert.That(d.Builders, Is.GreaterThanOrEqualTo(last.Builders), $"at {v}");
-            Assert.That(d.MaxExpansions, Is.GreaterThanOrEqualTo(last.MaxExpansions), $"at {v}");
-            Assert.That(d.Scouts, Is.GreaterThanOrEqualTo(last.Scouts), $"at {v}");
-            Assert.That(d.ExpandAfterSeconds, Is.LessThanOrEqualTo(last.ExpandAfterSeconds), $"at {v}");
-            Assert.That(d.RescoutSeconds, Is.LessThanOrEqualTo(last.RescoutSeconds), $"at {v}");
-            Assert.That((int)d.Scouting, Is.GreaterThanOrEqualTo((int)last.Scouting), $"at {v}");
-            last = d;
+            AiDifficultyConfig d = ai.GetDifficulty(level);
+            foreach (System.Reflection.FieldInfo f in typeof(AiDifficultyConfig).GetFields())
+                if (System.Array.IndexOf(AiPolicy.DifficultyFields, f.Name) < 0)
+                    Assert.That(f.GetValue(d), Is.EqualTo(f.GetValue(hard)), $"{level}.{f.Name} must be the policy's, as Hard's is");
         }
+        foreach (System.Reflection.FieldInfo f in typeof(AiHandicapConfig).GetFields())
+            Assert.That(AiPolicy.DifficultyFields, Does.Contain(f.Name), $"<Difficulty> may set only speed and mistakes, not {f.Name}");
+        AiDifficultyConfig easy = ai.GetDifficulty(AiDifficulty.Easy);
+        Assert.That(easy.Mistakes, Is.GreaterThan(hard.Mistakes), "Easy makes more mistakes");
+        Assert.That(easy.ThinkSeconds, Is.GreaterThan(hard.ThinkSeconds), "Easy thinks slower");
     }
 
     // ---------- §2.3, §6: dice and variation ----------
@@ -106,10 +107,10 @@ public class AiOverhaulTests
     }
 
     [Test]
-    public void NoiseIsOneAtFullInsightAndBoundedBelowIt()
+    public void NoiseIsOneWithNoMistakesAndBoundedWithThem()
     {
         var dice = new AiDice(5, 0f, 10f);
-        Assert.That(dice.Noise(1f, 0.4f), Is.EqualTo(1f));
+        Assert.That(dice.Noise(0f, 0.4f), Is.EqualTo(1f));
         for (int i = 0; i < 1000; i++) Assert.That(dice.Noise(0.5f, 0.4f), Is.InRange(0.8f, 1.2f));
     }
 

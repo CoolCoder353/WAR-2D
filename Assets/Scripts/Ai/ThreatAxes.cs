@@ -9,7 +9,7 @@ namespace WAR2D.Ai
     /// predicted part is the lane the shortest way (over the map plan's region graph) from each enemy base it knows comes in
     /// by, weighted by that enemy's remembered army; before it knows one, every start site that isn't its own counts
     /// alike. The observed part is the enemy units it saw come at its buildings, by the lane nearest where they were seen,
-    /// halving every <c>AxisHalfLifeSeconds</c>. Insight weighs what it saw against what it predicts.
+    /// halving every <c>AxisHalfLifeSeconds</c>. What it saw outweighs what it predicts once it has seen any.
     /// </summary>
     public sealed class ThreatAxes
     {
@@ -120,7 +120,7 @@ namespace WAR2D.Ai
 
             float maxP = 0f, maxO = 0f;
             foreach (Axis a in Axes) { maxP = math.max(maxP, a.Predicted); maxO = math.max(maxO, a.Observed); }
-            float seen = maxO > 0f ? math.saturate(ai.Difficulty.Insight) : 0f;
+            float seen = maxO > 0f ? 1f : 0f;
             for (int i = 0; i < Axes.Count; i++)
             {
                 Axis a = Axes[i];

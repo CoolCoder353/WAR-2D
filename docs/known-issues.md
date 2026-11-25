@@ -2,6 +2,13 @@
 
 Bugs, mismatches and hygiene problems. The first three roadmaps (v0.2 to v0.9, v0.10 to v0.14 with v0.15 and v0.15.1, and v0.16 to v0.18) are complete; open items are backlog, and the sections after "Open" are the log of what past reviews and playtests found and fixed. Code-review findings that were triaged but not fixed are in [bug-review.md](bug-review.md). See the archived roadmaps ([v0.2 to v0.9](archive/roadmap-v0.2-v0.9.md), [v0.10 to v0.14](archive/roadmap-v0.10-v0.14.md), [v0.16 to v0.18](archive/roadmap-v0.16-v0.18.md)) for what each version delivered; the current plan is [roadmap.md](roadmap.md).
 
+## AI walls in useless places, with gaps and stubs (owner report, 2026-11-23, on `release/v0.21-commander`)
+
+| Item | State |
+| --- | --- |
+| AI wall lines that stop short of the rock, run into open ground, or stand where a lane is wide | **Fixed.** `BuilderManager.Wall` drew a straight line `WallAhead` past each lane's plot, half as wide as the **widest lane on the map** (`max(lane.Width)`), not the lane where it stood, so it could stop short of the rock (a gap units walk round) or run on into open ground (a stub). Now each lane's line is part of its base layout (`BaseLayout.Walls`, v0.21 part 3 §13): the narrowest cross-section from the lane's defence point out to `WallReach` (18), measured from rock (or a building) to rock across the lane, at most `MaxWallSpan` (16) tiles; the line runs end to end, corner tiles filled on a diagonal, its `WallGap` gate where the base's corridor crosses it. A lane wider than that gets no wall; a lane under `WallThreat` of the top lane's threat gets none either. `WallTests` in `CommanderTests` |
+| Half-built wall lines never finished; stubs left when the plan moved | **Fixed.** A line counted as done once **any** of its tiles was a wall or a blueprint, and only tiles that once stood were put back. Now a line is finished only when every tile is a wall: missing tiles (never placed, cancelled, destroyed) are placed again a straight run at a time, out of danger, as money allows. The unbuilt blueprints of a line it no longer wants (the lane's threat fell, the layout moved it) are removed (`AiAction.RemoveWalls`, the player's own remove-walls action), so no stub is left. `aistate part3` shows lines wanted, finished, tiles missing, put back and removed |
+
 ## AI blueprints revoked unbuilt (owner report, 2026-11-22, on `release/v0.21-planner`)
 
 | Item | State |

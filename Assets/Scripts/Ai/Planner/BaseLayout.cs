@@ -21,6 +21,20 @@ namespace WAR2D.Ai
     }
 
     /// <summary>
+    /// v0.21 part 3 §13: a lane's wall line: the tiles to wall (rock to rock, or to a building, across the lane at its
+    /// narrowest cross-section in reach), and the gate tiles left open where its base's corridor crosses.
+    /// </summary>
+    public sealed class WallLine
+    {
+        public int Lane;
+        public int2 Centre;
+        /// <summary>Floor tiles from one rock edge to the other.</summary>
+        public int Span;
+        public readonly List<int2> Tiles = new List<int2>(24);
+        public readonly List<int2> Gate = new List<int2>(4);
+    }
+
+    /// <summary>
     /// One base's layout (v0.21 part 2 §7.1), drawn over the tiles its side knows: corridors kept free of buildings (from
     /// the base's centre to each lane exit and each gem field), production plots in rows behind the centre (away from the
     /// top lane, a free row every second one so units walk out), two turret plots at each lane exit beside its corridor,
@@ -43,6 +57,8 @@ namespace WAR2D.Ai
         /// <summary>Tiles kept free of buildings.</summary>
         public readonly HashSet<int2> Corridor = new HashSet<int2>();
         public readonly List<Plot> Plots = new List<Plot>(16);
+        /// <summary>v0.21 part 3 §13: per lane, its wall line (null: no cross-section narrow enough in reach).</summary>
+        public readonly List<WallLine> Walls = new List<WallLine>(4);
         /// <summary>When it was drawn (AI clock).</summary>
         public double DrawnAt;
 
@@ -162,6 +178,15 @@ namespace WAR2D.Ai
                 }
             }
 
+            // v0.21 part 3 §13: each lane's wall line, at its narrowest cross-section within reach of its defences.
+            for (int lane = 0; lane < layout.LaneDirs.Count; lane++)
+            {
+                WallLine line = FindWall(ai, view, state, layout, lane, half);
+                layout.Walls.Add(line);
+                // Nothing is built on a wall line or its gate.
+                if (line != null) { foreach (int2 t in line.Tiles) layout.Corridor.Add(t); foreach (int2 t in line.Gate) layout.Corridor.Add(t); }
+            }
+
             // Intel: between production and the top lane.
             int2 radar = math.max(state.SizeOf(BuildingType.Radar), state.SizeOf(BuildingType.Jammer));
             for (int k = -1; k <= 1; k += 2)
@@ -170,6 +195,64 @@ namespace WAR2D.Ai
                 TryAdd(ai, layout, PlotKind.Intel, -1, AnchorFor(at, radar), radar, radius, gap);
             }
             return layout;
+        }
+
+        private static readonly List<int2> wallScratch = new List<int2>(64);
+        private static readonly int2[] Eight = { new int2(1, 0), new int2(1, 1), new int2(0, 1), new int2(-1, 1), new int2(-1, 0), new int2(-1, -1), new int2(0, -1), new int2(1, -1) };
+
+        /// <summary>
+        /// v0.21 part 3 §13: the narrowest cross-section of a lane from its defence point out to <c>WallReach</c>, measured
+        /// across the lane (snapped to 45°) from one stop to the other (rock, water, a wall, a building); the line runs from
+        /// stop to stop, corner tiles filled on a diagonal so nothing slips through, its gate (<c>WallGap</c> tiles) where the
+        /// corridor crosses it, else in the middle. Null when no cross-section is under <c>MaxWallSpan</c>.
+        /// </summary>
+        private static WallLine FindWall(AiContext ai, TeamView view, AiState state, BaseLayout layout, int lane, int corridorHalf)
+        {
+            AiCommanderConfig cfg = ai.Config.Commander;
+            float2 d = layout.LaneDirs[lane];
+            float2 perp = new float2(-d.y, d.x);
+            float angle = math.atan2(perp.y, perp.x);
+            int dir = ((int)math.round(angle / (math.PI / 4f)) % 8 + 8) % 8;
+            int2 across = Eight[dir];
+            int maxSpan = (int)cfg.MaxWallSpan;
+            float2 from = (float2)layout.DefencePoints[lane] + 0.5f;
+            int bestSpan = int.MaxValue;
+            int2 bestCentre = default, bestA = default, bestB = default;
+            for (float along = 2f; along <= cfg.WallReach; along += 1f)
+            {
+                int2 c = (int2)math.floor(from + d * along);
+                if (!Open(view, state, c)) continue;
+                int a = 0, b = 0;
+                while (a <= maxSpan && Open(view, state, c + across * (a + 1))) a++;
+                while (b <= maxSpan && Open(view, state, c - across * (b + 1))) b++;
+                int span = a + b + 1;
+                if (a > maxSpan || b > maxSpan || span > maxSpan) continue;
+                if (span < bestSpan) { bestSpan = span; bestCentre = c; bestA = c + across * a; bestB = c - across * b; }
+            }
+            if (bestSpan == int.MaxValue) return null;
+            var line = new WallLine { Lane = lane, Centre = bestCentre, Span = bestSpan };
+            // The game's own 4-connected wall line (what a wall drag draws: a diagonal is a staircase with no corner gaps),
+            // less any tile that is already rock.
+            WallRules.Line(bestB, bestA, wallScratch);
+            foreach (int2 t in wallScratch) if (Open(view, state, t)) line.Tiles.Add(t);
+            wallScratch.Clear();
+            // The gate: where the corridor crosses (its own routes stay open), else the middle.
+            int gap = math.max(1, ai.Config.Play.WallGap);
+            int gateAt = -1;
+            for (int i = 0; i < line.Tiles.Count && gateAt < 0; i++) if (layout.Corridor.Contains(line.Tiles[i])) gateAt = i;
+            if (gateAt < 0) gateAt = line.Tiles.Count / 2;
+            int lo = math.max(0, gateAt - (gap - 1) / 2), hi = math.min(line.Tiles.Count - 1, lo + gap - 1);
+            for (int i = hi; i >= lo; i--) { line.Gate.Add(line.Tiles[i]); line.Tiles.RemoveAt(i); }
+            return line;
+        }
+
+        /// <summary>Ground a wall line may cross: floor or its own wall (blueprint or built: part of a line already), with no building on it.</summary>
+        private static bool Open(TeamView view, AiState state, int2 t)
+        {
+            TileType k = view.TileAt(t);
+            if (k == TileType.PlayerWall)
+                return t.x >= 0 && t.y >= 0 && view.Walls.TryGetValue(t.y * view.Width + t.x, out AiWall w) && w.OwnerId == state.Context.Owner;
+            return (k == TileType.Ground || k == TileType.WallBlueprint) && !state.Placement.IsUsed(t);
         }
 
         private static int CountLane(BaseLayout layout, int lane)

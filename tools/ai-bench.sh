@@ -12,7 +12,9 @@
 # AI_BENCH_OUT is set). Use it for quick tuning runs; tools/ai-tune.js runs it for every candidate config.
 # Environment:
 #   AI_BENCH_SIZES      map sizes (default "256 512 1024")
-#   AI_BENCH_PAIRINGS   difficulty pairings (default "Hard-Normal Normal-Easy Hard-Hard Normal-Normal Easy-Easy")
+#   AI_BENCH_PAIRINGS   difficulty pairings (default "Hard-Normal Normal-Easy Hard-Hard Normal-Normal Easy-Easy"); a side
+#                       "HardxHard" is a team (v0.21 part 3: "HardxHard-HardxHard" plays 2v2)
+#   AI_BENCH_HANDS  gives the strongest difficulty in each match another preset's speed and mistakes
 #   AI_BENCH_STYLES     styles drawn per seat (default "Rusher Turtle Expander Balanced"; one name fixes it)
 #   AI_BENCH_CAP        match minutes before a match counts as a draw at the cap, a failure (default 40)
 #   AI_BENCH_SCALE      fast-forward (default 32)
@@ -165,6 +167,7 @@ mkdir -p "$dir"
 if (( brief )) && [[ -z "${AI_BENCH_OUT:-}" ]]; then out="$dir/report.md"; fi
 extra=()
 if [[ -n "${AI_BENCH_CONFIG:-}" ]]; then cp "$AI_BENCH_CONFIG" "$dir/GameConfig.xml"; extra=(-configFile "$dir/GameConfig.xml"); fi
+if [[ -n "${AI_BENCH_HANDS:-}" ]]; then extra+=(-benchHands "$AI_BENCH_HANDS"); fi
 
 # The job list: name, size, seed, seat A, seat B (Difficulty:Style).
 python3 - "$seeds" "$sizes" "$pairings" "$styles" "$seed0" > "$dir/jobs.txt" <<'PY'
@@ -177,10 +180,15 @@ for k in range(seeds):
         # pairs whatever its seed0, so the tuner's confirm seeds drew its screen seeds' styles.
         rng = random.Random(f"{size}-{seed}")
         sa, sb = rng.choice(styles), rng.choice(styles)
+        sc, sd = rng.choice(styles), rng.choice(styles)  # v0.21 part 3: teammates' styles (team pairings)
         for p in pairings:
             a, b = p.split("-")
             if k % 2: a, b = b, a  # alternate the seat order
-            print(f"{size}_{p}_{seed} {size} {seed} {a}:{sa} {b}:{sb}")
+            # A side "HardxNormal" is a team: its seats in order, styles drawn per seat.
+            def side(spec, first, second):
+                parts = spec.split("x")
+                return ",".join(f"{d}:{first if i == 0 else second}" for i, d in enumerate(parts))
+            print(f"{size}_{p}_{seed} {size} {seed} {side(a, sa, sc)} {side(b, sb, sd)}")
 PY
 total=$(wc -l < "$dir/jobs.txt")
 echo "AI bench: $total matches, $jobs at a time, cap $cap min, ${scale}x; results in $dir"

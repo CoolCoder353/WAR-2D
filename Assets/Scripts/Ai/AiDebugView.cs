@@ -13,6 +13,7 @@ namespace WAR2D.Ai
     {
         private static readonly List<int2> points = new List<int2>(8);
         private static readonly List<(int2 site, int units)> posts = new List<(int2, int)>(4);
+        private static readonly List<string> lines = new List<string>(16);
 
         public static void Fill(AiBrain brain, AiDebugSnapshot into)
         {
@@ -25,7 +26,6 @@ namespace WAR2D.Ai
 
             // ---- the panel's rows ----
             into.Rows.Add(("style", ai.StyleName.ToString()));
-            into.Rows.Add(("strategy", $"{state.Strategy} for {ai.Now - state.StrategySince:0} s: {state.StrategyReason}"));
             into.Rows.Add(("playing", $"{state.PlayingSeconds:0} s"));
             if (army != null) into.Rows.Add(("army", $"{army.Mode}{(army.Mode == ArmyMode.Attack ? $" → {army.Target.x},{army.Target.y}" : "")}"));
             into.Rows.Add(("free", $"{state.Free:0}"));
@@ -41,6 +41,10 @@ namespace WAR2D.Ai
             into.Rows.Add(("expansions", $"{exp.turreted} of {exp.held} held have a turret"));
             if (ai.Alarms != null) into.Rows.Add(("alarms", $"{ai.Alarms.Open.Count} open, {ai.Alarms.Opened} so far"));
             ai.Timeline.Describe(into.Timeline);
+            lines.Clear();
+            ai.Goals.Describe(lines);
+            foreach (string l in lines) into.Sections.Add(("Goals", l));
+            brain.FillSections(into);
 
             if (view == null || !state.HasHq) return;
 
@@ -83,6 +87,15 @@ namespace WAR2D.Ai
                     if (!p.Dropped) into.Plots.Add((p.Anchor, p.Size, p.Kind.ToString(), state.Placement.IsUsed(p.Anchor)));
                 foreach (int2 t in l.Corridor) into.Corridor.Add(t);
             }
+            BuilderManager builder = brain.Manager<BuilderManager>();
+            if (builder != null)
+                foreach (WallLine line in builder.WantedWallLines)
+                    for (int i = 0; i < line.Tiles.Count; i++)
+                    {
+                        int2 t = line.Tiles[i];
+                        bool built = view.TileAt(t) == TileType.PlayerWall;
+                        into.Marks.Add(new AiDebugMark { Kind = built ? "wall" : "wallgap", At = (float2)t + 0.5f, Radius = 0.45f, Label = "" });
+                    }
             if (ai.Alarms != null)
                 foreach (AlarmManager.Alarm a in ai.Alarms.Open)
                 {
@@ -90,6 +103,30 @@ namespace WAR2D.Ai
                     foreach (int id in a.Responders)
                         foreach (AiUnit u in view.OwnUnits) if (u.Id == id) { into.Links.Add((u.Position, a.At, "respond")); break; }
                 }
+            // v0.21 part 3 §14: forces (outline and a line to their task), forecasts, allies' claims.
+            ForceCommander forces = brain.Manager<ForceCommander>();
+            if (forces != null)
+                foreach (ForceGroup f in forces.Run)
+                {
+                    float2 c = 0f;
+                    int n = 0;
+                    foreach (AiUnit u in view.OwnUnits) if (f.Units.Contains(u.Id)) { c += u.Position; n++; }
+                    if (n == 0) continue;
+                    c /= n;
+                    into.Marks.Add(new AiDebugMark { Kind = "force", At = c, Radius = 3f, Label = $"{f.Kind} {f.Id} ({n})" });
+                    into.Links.Add((c, (float2)f.Target + 0.5f, "force"));
+                }
+            ForecastManager forecast = brain.Manager<ForecastManager>();
+            if (forecast != null)
+                foreach (AttackForecast f in forecast.Forecasts)
+                {
+                    into.Marks.Add(new AiDebugMark { Kind = "forecast", At = f.Spot, Radius = 4f, Label = $"{f.Owner} in {f.When - ai.Now:0} s ({f.Confidence:0.0})" });
+                    into.Links.Add((f.Spot, state.Home, "forecast"));
+                }
+            foreach (int r in state.AllyClaims)
+                if (r >= 0 && r < view.Regions.Length) into.Marks.Add(new AiDebugMark { Kind = "claim", At = (float2)view.Regions[r].Centre + 0.5f, Radius = view.Regions[r].Radius, Label = "ally's" });
+            foreach (Goal g in ai.Goals.All)
+                if (g.Running && g.Kind != GoalKind.Staff) into.Marks.Add(new AiDebugMark { Kind = "goal", At = (float2)g.At + 0.5f, Radius = 2.5f, Label = g.ToString() });
             for (int k = 0; k < ai.Timeline.Items.Count; k++)
             {
                 Timeline.Item it = ai.Timeline.Items[k];

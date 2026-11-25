@@ -49,7 +49,9 @@ namespace WAR2D.Ai
             if (!routeBuilt || (next >= route.Count && !AnyRunning()))
             {
                 if (routeBuilt) { routeDoneAt = ai.Now; firstRunDone = true; routeBuilt = false; route.Clear(); ClearStops(); }
-                if (firstRunDone && (!regular || ai.Now - routeDoneAt < ai.Difficulty.RescoutSeconds)) return;
+                // v0.21 part 3 §10: an unsure forecast sends it out again early.
+                if (firstRunDone && (!regular || ai.Now - routeDoneAt < ai.Difficulty.RescoutSeconds) && !state.RescoutWanted) return;
+                state.RescoutWanted = false;
                 BuildRoute(ai, view, state);
                 if (route.Count == 0) { firstRunDone = true; routeDoneAt = ai.Now; return; }
             }

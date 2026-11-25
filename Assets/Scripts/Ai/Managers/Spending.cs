@@ -41,7 +41,8 @@ namespace WAR2D.Ai
             bool maxed = !state.MayAddUpkeep(state.UpkeepOf(UnitType.Tank));
             state.Fortify = state.Overflowing && (maxed || state.Free >= 2f * ai.Config.Warpath.OverflowSeconds * math.max(0f, state.Income));
 
-            if (state.Overflowing && state.ForwardRegions.Count < ai.MaxForwardBases) ChooseForwardBase(ai, view, state);
+            // Banked, not only overflowing (owner, 2026-11-23: expansions used and developed): a held expansion grows into a base.
+            if (state.Banked && state.OpeningDone && state.ForwardRegions.Count < ai.MaxForwardBases) ChooseForwardBase(ai, view, state);
             for (int k = 0; k < state.ForwardRegions.Count; k++) GrowForwardBase(ai, view, state, state.ForwardRegions[k]);
         }
 

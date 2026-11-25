@@ -60,7 +60,7 @@ namespace WAR2D.Ai
             // Dead units leave; a post with none left is gone.
             for (int k = posts.Count - 1; k >= 0; k--)
             {
-                posts[k].Units.RemoveWhere(id => IndexOf(view, id) < 0 || state.Raiders.Contains(id) || state.Scouts.Contains(id) || state.Responding.Contains(id));
+                posts[k].Units.RemoveWhere(id => IndexOf(view, id) < 0 || state.Raiders.Contains(id) || state.Scouts.Contains(id) || state.Responding.Contains(id) || state.Tasked.Contains(id));
                 if (posts[k].Units.Count == 0) posts.RemoveAt(k);
             }
             // Its base under attack: every post comes home to help.
@@ -135,7 +135,7 @@ namespace WAR2D.Ai
             foreach (int i in state.Combat)
             {
                 AiUnit u = view.OwnUnits[i];
-                if (state.Scouts.Contains(u.Id) || state.Raiders.Contains(u.Id) || state.Posted.Contains(u.Id) || state.InAttack.Contains(u.Id) || u.HasOrder) continue;
+                if (state.Scouts.Contains(u.Id) || state.Raiders.Contains(u.Id) || state.Posted.Contains(u.Id) || state.InAttack.Contains(u.Id) || state.Tasked.Contains(u.Id) || u.HasOrder) continue;
                 free.Add((u.Id, math.distancesq(u.Position, home)));
             }
             if (free.Count < size) return;

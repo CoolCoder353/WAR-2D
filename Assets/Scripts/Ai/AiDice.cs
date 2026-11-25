@@ -69,10 +69,10 @@ namespace WAR2D.Ai
             return slip;
         }
 
-        /// <summary>A factor in 1 ± (1 − <paramref name="insight"/>) × <paramref name="amount"/>: how far off an estimate is.</summary>
-        public float Noise(float insight, float amount)
+        /// <summary>A factor in 1 ± <paramref name="mistakes"/> × <paramref name="amount"/>: how far off an estimate is.</summary>
+        public float Noise(float mistakes, float amount)
         {
-            float spread = (1f - insight) * amount;
+            float spread = mistakes * amount;
             return spread <= 0f ? 1f : 1f + Range(-spread, spread);
         }
     }

@@ -106,11 +106,13 @@ namespace WAR2D.Dev.Overlays
             {
                 Color32 c = m.Kind switch
                 {
-                    "target" => Red, "gather" => Blue, "post" => Purple, "raid" => Orange, "breach" => Red, "expansion" => Teal, "alarm" => Red, "plan" => Yellow, _ => White,
+                    "target" => Red, "gather" => Blue, "post" => Purple, "raid" => Orange, "breach" => Red, "expansion" => Teal, "alarm" => Red, "plan" => Yellow,
+                    "goal" => White, "force" => Green, "forecast" => Orange, "claim" => Teal, "wall" => Grey, "wallgap" => Red, _ => White,
                 };
                 Circle(canvas, m.At, math.max(0.5f, m.Radius), c);
             }
-            foreach (var (from, to, kind) in s.Links) canvas.Line(from, to, kind == "raid" ? Orange : kind == "attack" ? Red : kind == "respond" ? Purple : White);
+            foreach (var (from, to, kind) in s.Links)
+                canvas.Line(from, to, kind == "raid" ? Orange : kind == "attack" ? Red : kind == "respond" ? Purple : kind == "force" ? Green : kind == "forecast" ? Orange : kind == "wall" ? Grey : kind == "ally" ? Teal : White);
         }
 
         private static void Box(OverlayCanvas c, int2 lo, int2 hi, Color32 col) => Box(c, (float2)lo, (float2)hi, col);

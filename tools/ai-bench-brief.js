@@ -44,11 +44,21 @@ function loadGames(dirs) {
 
 const isMirror = (pairing) => { const [a, b] = pairing.split('-'); return a === b; };
 
-/** The stronger and the weaker seat of a non-mirror match. */
+/** The stronger and the weaker seat of a non-mirror match (v0.21 part 3: of a team match, a seat of the stronger and of the weaker side, the winner first if it won). */
 function strongWeak(g) {
-  const [a, b] = g.seats;
-  return ORDER[a.difficulty] > ORDER[b.difficulty] ? [a, b] : [b, a];
+  if (g.seats.length === 2) {
+    const [a, b] = g.seats;
+    return ORDER[a.difficulty] > ORDER[b.difficulty] ? [a, b] : [b, a];
+  }
+  const side = (t) => g.seats.filter((x) => (x.team || 0) === t);
+  const power = (t) => side(t).reduce((n, x) => n + ORDER[x.difficulty], 0);
+  const [s0, s1] = power(0) >= power(1) ? [side(0), side(1)] : [side(1), side(0)];
+  const pick = (xs) => xs.find((x) => x.won) || xs[0];
+  return [pick(s0), pick(s1)];
 }
+
+/** A finished match's seats count (1v1 or a team match). */
+const played = (g) => g.seats.length >= 2;
 
 /** The 95% Wilson score interval for k successes in n trials, as [low, high]. */
 function wilson(k, n, z = 1.96) {
@@ -73,13 +83,14 @@ const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : Na
 /** Everything the brief, the tuner's scores and the exit criteria need, from a list of games. */
 function summarise(games) {
   const sizes = [...new Set(games.map((g) => g.size))].sort((a, b) => a - b);
-  const pairings = PAIRING_ORDER.filter((p) => games.some((g) => g.pairing === p));
+  // v0.21 part 3: team pairings ("HardxHard-HardxHard") after the 1v1 ones.
+  const pairings = PAIRING_ORDER.filter((p) => games.some((g) => g.pairing === p)).concat([...new Set(games.map((g) => g.pairing))].filter((p) => p && !PAIRING_ORDER.includes(p)));
   const fails = games.filter((g) => g.outcome !== 'win');
   let met = fails.length === 0;
   const rows = pairings.map((p) => {
     const gs = games.filter((g) => g.pairing === p);
     const mirror = isMirror(p);
-    const wonByStronger = (g) => g.outcome === 'win' && g.seats.length === 2 && strongWeak(g)[0].won;
+    const wonByStronger = (g) => g.outcome === 'win' && played(g) && strongWeak(g)[0].won;
     const bySize = sizes.map((s) => {
       const c = gs.filter((g) => g.size === s);
       const wins = mirror ? 0 : c.filter(wonByStronger).length;
@@ -143,7 +154,6 @@ function summarise(games) {
       oldRuleCancels: mean(seats.map((x) => x.oldRuleCancels || 0)),
       waitFirstMean: mean(seats.filter((x) => x.waitFirstMean > 0).map((x) => x.waitFirstMean)),
       waitFirstMax: seats.reduce((m, x) => Math.max(m, x.waitFirstMax || 0), 0),
-      strategyChanges: mean(seats.map((x) => x.strategyChanges || 0)),
       expTurretShare: (() => { const h = seats.reduce((n, x) => n + (x.expansionsHeld || 0), 0), t = seats.reduce((n, x) => n + (x.expansionsTurreted || 0), 0); return h > 0 ? t / h : NaN; })(),
       claimToTurret: median(seats.filter((x) => x.claimToTurret >= 0).map((x) => x.claimToTurret)),
       alarms: mean(seats.map((x) => x.alarmsOpened || 0)),
@@ -151,6 +161,36 @@ function summarise(games) {
       alarmArrival: median(seats.filter((x) => x.alarmArrival >= 0).map((x) => x.alarmArrival)),
       spentShare: (() => { const e = seats.reduce((n, x) => n + (x.earned || 0), 0), k = seats.reduce((n, x) => n + Math.max(0, x.finalResources || 0), 0); return e > 0 ? 1 - k / e : NaN; })(),
     };
+    // v0.21 part 3 fields (absent in older results): goals, Builders, expansions, walls, forces, forecasts, unit control, memory, allies.
+    const p3 = games.flatMap((g) => g.seats.filter((x) => x.difficulty === d && x.part3).map((x) => ({ ...x.part3, minutes: Math.max(1, (g.matchSeconds || 60) / 60) })));
+    if (p3.length) {
+      const sum = (k) => p3.reduce((n, x) => n + (Number(x[k]) || 0), 0);
+      const drops = {};
+      for (const x of p3) for (const [k, v] of Object.entries(x.goalDrops || {})) drops[k] = (drops[k] || 0) + v;
+      const formed = {};
+      for (const x of p3) for (const [k, v] of Object.entries(x.forcesFormed || {})) formed[k] = (formed[k] || 0) + v;
+      byDifficulty[d].part3 = {
+        seats: p3.length, goalsStarted: sum('goalsStarted') / p3.length, goalsDone: sum('goalsDone') / p3.length, goalsDropped: sum('goalsDropped') / p3.length,
+        deadlineShare: sum('goalsStarted') > 0 ? (drops.Deadline || 0) / sum('goalsStarted') : NaN,
+        topDrops: Object.entries(drops).sort((a, b) => b[1] - a[1]).slice(0, 3),
+        builders: mean(p3.map((x) => x.builders || 0)), builderTarget: mean(p3.map((x) => x.builderTarget || 0)),
+        expStarted: sum('expansionsStarted'), expBuilt: sum('expansionsBuilt'), expDropped: sum('expansionsDropped'),
+        // 2026-11-24: of the expansions that resolved (built or dropped), the share built; the same for seats still standing; still going at the end; lost after building.
+        expLost: sum('expansionsLost'), expRunning: sum('expansionGoalsRunning'),
+        expStandBuilt: p3.filter((x) => !x.eliminated).reduce((n, x) => n + (x.expansionsBuilt || 0), 0), expStandDropped: p3.filter((x) => !x.eliminated).reduce((n, x) => n + (x.expansionsDropped || 0), 0),
+        expHeldNow: sum('expansionsHeldNow') / p3.length, expMiners: sum('expansionMiners') / p3.length, fwdNow: sum('forwardBasesNow') / p3.length, fwdProducers: sum('forwardProducers') / p3.length,
+        startToPackage: median(p3.filter((x) => x.startToPackage >= 0).map((x) => x.startToPackage)),
+        wallsWanted: sum('wallsWanted'), wallsFinished: sum('wallsFinished'), wallsRemoved: sum('wallsRemoved') / p3.length, wallTilesMissing: sum('wallTilesMissing'), wallTilesUnbuilt: sum('wallTilesUnbuilt'), wallTilesBlocked: sum('wallTilesBlocked'), wallsOverdue: sum('wallsOverdue'), wallsOverduePeak: sum('wallsOverduePeak') / p3.length, wallTilesRetried: sum('wallTilesRetried') / p3.length, wallOrdersDropped: sum('wallOrdersDropped') / p3.length, wallBlueprintsRested: sum('wallBlueprintsRested') / p3.length, wallTilesRefused: sum('wallTilesRefused') / p3.length, wallTilesUnseen: sum('wallTilesUnseen'), wallLooks: sum('wallLooks') / p3.length, wallBuildersEarly: sum('wallBuildersEarly') / p3.length, wallsKeptByGrace: sum('wallsKeptByGrace'),
+        formed: Object.entries(formed).map(([k, v]) => `${k} ${(v / p3.length).toFixed(1)}`).join(', '), pincersTimed: sum('pincersTimed') / p3.length,
+        forecastsMade: sum('forecastsMade'), forecastHits: sum('forecastHits'), forecastAttacks: sum('forecastAttacks'), forecastLead: median(p3.filter((x) => x.forecastLead >= 0).map((x) => x.forecastLead)),
+        controlPerMinute: mean(p3.map((x) => (x.controlActions || 0) / x.minutes)), modelPicks: sum('modelPicks') / p3.length,
+        repeatFailures: sum('repeatFailures') / p3.length,
+        stragglers: sum('stragglers') / p3.length, bleedRetreats: sum('bleedRetreats') / p3.length, repeatSkipped: sum('repeatOrdersSkipped') / p3.length,
+        forecastTrusted: p3.filter((x) => x.forecastTrusted === true).length / p3.length,
+        managerMs: (() => { const m = {}; for (const x of p3) for (const [k, v] of Object.entries(x.managerMs || {})) m[k] = (m[k] || 0) + v / p3.length; return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 4); })(),
+        allySeats: p3.filter((x) => (x.allies || 0) > 0).length, allyHelp: sum('allyHelp'), allyJoined: sum('allyJoinedAi') + sum('allyJoinedHuman'), claimConflicts: sum('claimConflicts'),
+      };
+    }
     // The economy at minute 10 (seats still playing then): unlike the highest balance, it doesn't grow with match length.
     const at10 = seats.map((x) => (x.timeline || []).map(parseMinute).find((t) => t && t.minute === 10)).filter(Boolean);
     if (at10.length) byDifficulty[d].at10 = { seats: at10.length, ...Object.fromEntries(['res', 'inc', 'upk', 'army'].map((k) => [k, mean(at10.map((t) => t[k]))])) };
@@ -193,9 +233,21 @@ function formatBrief(s) {
   if (diff.some(([, x]) => !Number.isNaN(x.tradeRatio))) out.push(`  Killed/lost: ${diff.map(([d, x]) => `${d} ${Number.isNaN(x.tradeRatio) ? '–' : x.tradeRatio.toFixed(2)}`).join(' · ')}; caution: ${diff.map(([d, x]) => `${d} ${Number.isNaN(x.caution) ? '–' : x.caution.toFixed(2)}`).join(' · ')}; raids/seat: ${diff.map(([d, x]) => `${d} ${x.raids.toFixed(1)}`).join(' · ')}; style switches: ${diff.map(([d, x]) => `${d} ${x.switches}`).join(' · ')}`);
   if (diff.some(([, x]) => x.hasV021)) out.push(`  Idle army min/seat: ${diff.map(([d, x]) => `${d} ${x.idleMinutes.toFixed(1)}`).join(' · ')}; give-ups/seat: ${diff.map(([d, x]) => `${d} ${x.giveUps.toFixed(1)}`).join(' · ')}`);
   const f0 = (v) => (Number.isFinite(v) ? v.toFixed(0) : '–');
-  if (diff.some(([, x]) => x.hasPlanner)) out.push(`  Planner: strategy changes/seat ${diff.map(([d, x]) => `${d} ${x.strategyChanges.toFixed(1)}`).join(' · ')}; held expansions with a turret ${diff.map(([d, x]) => `${d} ${Number.isFinite(x.expTurretShare) ? (x.expTurretShare * 100).toFixed(0) + '%' : '–'}`).join(' · ')}; claim to turret (median s) ${diff.map(([d, x]) => `${d} ${f0(x.claimToTurret)}`).join(' · ')}`);
+  if (diff.some(([, x]) => x.hasPlanner)) out.push(`  Planner: held expansions with a turret ${diff.map(([d, x]) => `${d} ${Number.isFinite(x.expTurretShare) ? (x.expTurretShare * 100).toFixed(0) + '%' : '–'}`).join(' · ')}; claim to turret (median s) ${diff.map(([d, x]) => `${d} ${f0(x.claimToTurret)}`).join(' · ')}`);
   if (diff.some(([, x]) => x.hasPlanner)) out.push(`  Alarms/seat ${diff.map(([d, x]) => `${d} ${x.alarms.toFixed(1)}`).join(' · ')}; to response order (median s) ${diff.map(([d, x]) => `${d} ${f0(x.alarmResponse)}`).join(' · ')}; to arrival ${diff.map(([d, x]) => `${d} ${f0(x.alarmArrival)}`).join(' · ')}`);
   if (diff.some(([, x]) => x.hasPlanner)) out.push(`  Blueprints/seat: cancels ${diff.map(([d, x]) => `${d} stuck ${x.cancelStuck.toFixed(1)}, unreachable ${x.cancelUnreachable.toFixed(1)}, upkeep ${x.cancelUpkeep.toFixed(1)}`).join(' · ')}; old rule would cancel ${diff.map(([d, x]) => `${d} ${x.oldRuleCancels.toFixed(1)}`).join(' · ')}; wait to start ${diff.map(([d, x]) => `${d} ${Number.isFinite(x.waitFirstMean) ? x.waitFirstMean.toFixed(0) : '–'} s (longest ${x.waitFirstMax.toFixed(0)})`).join(' · ')}`);
+  const p3 = diff.filter(([, x]) => x.part3);
+  const pc = (v) => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : '–');
+  if (p3.length) {
+    out.push(`  Goals/seat: ${p3.map(([d, { part3: x }]) => `${d} ${x.goalsStarted.toFixed(1)} started, ${x.goalsDone.toFixed(1)} done, ${x.goalsDropped.toFixed(1)} dropped (deadline ${pc(x.deadlineShare)}; ${x.topDrops.map(([k, v]) => `${k} ${v}`).join(', ')})`).join(' · ')}`);
+    out.push(`  Builders (mean last): ${p3.map(([d, { part3: x }]) => `${d} ${x.builders.toFixed(1)} of ${x.builderTarget.toFixed(1)}`).join(' · ')}; expansions built/started ${p3.map(([d, { part3: x }]) => `${d} ${x.expBuilt}/${x.expStarted} (${pc(x.expStarted ? x.expBuilt / x.expStarted : NaN)}, dropped ${x.expDropped}, ${f0(x.startToPackage)} s; built of resolved ${pc(x.expBuilt + x.expDropped ? x.expBuilt / (x.expBuilt + x.expDropped) : NaN)}, seats standing ${pc(x.expStandBuilt + x.expStandDropped ? x.expStandBuilt / (x.expStandBuilt + x.expStandDropped) : NaN)}, going at the end ${x.expRunning || 0}, lost ${x.expLost || 0})`).join(' · ')}; at the end/seat: held, their Miners, forward bases, their producers ${p3.map(([d, { part3: x }]) => `${d} ${(x.expHeldNow ?? 0).toFixed(1)}, ${(x.expMiners ?? 0).toFixed(1)}, ${(x.fwdNow ?? 0).toFixed(1)}, ${(x.fwdProducers ?? 0).toFixed(1)}`).join(' · ')}`);
+    out.push(`  Walls finished/wanted (last): ${p3.map(([d, { part3: x }]) => `${d} ${x.wallsFinished}/${x.wallsWanted} (${pc(x.wallsWanted ? x.wallsFinished / x.wallsWanted : NaN)}), removed/seat ${x.wallsRemoved.toFixed(1)}, tiles missing ${x.wallTilesMissing} (unbuilt ${x.wallTilesUnbuilt || 0}, blocked ${x.wallTilesBlocked || 0}), overdue (>3 min) ${x.wallsOverdue || 0}, peak overdue/seat ${(x.wallsOverduePeak || 0).toFixed(1)}; tiles/seat retried ${(x.wallTilesRetried || 0).toFixed(0)}, refused ${(x.wallTilesRefused || 0).toFixed(0)}, orders dropped ${(x.wallOrdersDropped || 0).toFixed(0)}, blueprints rested ${(x.wallBlueprintsRested || 0).toFixed(1)}; unseen at the end ${x.wallTilesUnseen || 0}; looks/seat ${(x.wallLooks || 0).toFixed(1)}, early Builders/seat ${(x.wallBuildersEarly || 0).toFixed(1)}, lines kept by grace ${x.wallsKeptByGrace || 0}`).join(' · ')}`);
+    out.push(`  Forces formed/seat: ${p3.map(([d, { part3: x }]) => `${d} ${x.formed || 'none'}, pincers timed ${x.pincersTimed.toFixed(1)}`).join(' · ')}`);
+    out.push(`  Forecasts hit/made, hit/attacks: ${p3.map(([d, { part3: x }]) => `${d} ${x.forecastHits}/${x.forecastsMade}, of attacks ${x.forecastHits}/${x.forecastAttacks || 0} (lead ${f0(x.forecastLead)} s)`).join(' · ')}; unit control/min ${p3.map(([d, { part3: x }]) => `${d} ${x.controlPerMinute.toFixed(1)}`).join(' · ')}; model picks/seat ${p3.map(([d, { part3: x }]) => `${d} ${x.modelPicks.toFixed(0)}`).join(' · ')}; repeat failures/seat ${p3.map(([d, { part3: x }]) => `${d} ${x.repeatFailures.toFixed(1)}`).join(' · ')}`);
+    out.push(`  Army and orders/seat: stragglers let go ${p3.map(([d, { part3: x }]) => `${d} ${(x.stragglers ?? 0).toFixed(0)}`).join(' · ')}; bleeding retreats ${p3.map(([d, { part3: x }]) => `${d} ${(x.bleedRetreats ?? 0).toFixed(1)}`).join(' · ')}; repeat orders skipped (units) ${p3.map(([d, { part3: x }]) => `${d} ${(x.repeatSkipped ?? 0).toFixed(0)}`).join(' · ')}; forecasts trusted at the end ${p3.map(([d, { part3: x }]) => `${d} ${pc(x.forecastTrusted)}`).join(' · ')}`);
+    out.push(`  Think ms (mean a think, top 4): ${p3.map(([d, { part3: x }]) => `${d} ${(x.managerMs || []).map(([k, v]) => `${k} ${v.toFixed(3)}`).join(', ')}`).join(' · ')}`);
+    if (p3.some(([, { part3: x }]) => x.allySeats > 0)) out.push(`  Allies: ${p3.map(([d, { part3: x }]) => `${d} help ${x.allyHelp}, joined pushes ${x.allyJoined}, claim conflicts ${x.claimConflicts} (${x.allySeats} seats with allies)`).join(' · ')}`);
+  }
   if (diff.some(([, x]) => x.hasV021)) out.push(`  Per seat: posts ${diff.map(([d, x]) => `${d} ${x.postsTaken.toFixed(1)}`).join(' · ')}; forward bases ${diff.map(([d, x]) => `${d} ${x.forwardBases.toFixed(1)}`).join(' · ')}; breaches ${diff.map(([d, x]) => `${d} ${x.breaches.toFixed(1)}`).join(' · ')}`);
   const f = s.failures;
   if (f.files.length) out.push(`  Unfinished: ${f.caps} caps, ${f.draws} draws, ${f.errors} errors (${f.files.slice(0, 4).join(', ')}${f.files.length > 4 ? ', …' : ''})`);

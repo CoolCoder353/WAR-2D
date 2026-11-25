@@ -100,18 +100,6 @@ public class WarpathTests
         Assert.That(id, Is.EqualTo(open), "the breach costs: the open Miner first");
     }
 
-    [Test]
-    public void EasySkipsWalledTargets()
-    {
-        AiSandbox world = Flat(AiDifficulty.Easy, out int2 home);
-        int2 at = home + new int2(25, 0);
-        world.Ring(at, 5, TileType.PlayerWall, world.Enemy);
-        world.ThinkNow();
-        KnownMiner(world, at, 9001);
-        Assert.That(world.Brain.Context.Difficulty.Breaches, Is.False);
-        Assert.That(Choose(world, out _), Is.False, "Easy doesn't breach");
-    }
-
     // ---------- §4.1: the breach plan ----------
 
     [Category("Slow")]
@@ -217,16 +205,14 @@ public class WarpathTests
     // ---------- §6.2, §6.3, §7.2: how many, by difficulty ----------
 
     [Test]
-    public void PostsRaidsAndForwardBasesScaleByDifficulty()
+    public void PostsRaidsAndForwardBasesAreTheSameAtEveryDifficulty()
     {
         AiSandbox world = new AiSandbox(256, 5);
-        int Posts(AiDifficulty d) => world.MakeBrain(d, AiStyle.Balanced).Context.MaxPosts;
-        int Raids(AiDifficulty d) => world.MakeBrain(d, AiStyle.Balanced).Context.MaxRaids;
-        int Forward(AiDifficulty d) => world.MakeBrain(d, AiStyle.Balanced).Context.MaxForwardBases;
-        Assert.That((Posts(AiDifficulty.Easy), Posts(AiDifficulty.Normal), Posts(AiDifficulty.Hard)), Is.EqualTo((0, 1, 3)));
-        Assert.That((Raids(AiDifficulty.Easy), Raids(AiDifficulty.Normal), Raids(AiDifficulty.Hard)), Is.EqualTo((1, 1, 3)));
-        Assert.That(Forward(AiDifficulty.Easy), Is.Zero);
-        Assert.That(Forward(AiDifficulty.Hard), Is.EqualTo(2));
+        foreach (AiDifficulty d in new[] { AiDifficulty.Easy, AiDifficulty.Normal, AiDifficulty.Hard })
+        {
+            AiContext ai = world.MakeBrain(d, AiStyle.Balanced).Context;
+            Assert.That((ai.MaxPosts, ai.MaxRaids, ai.MaxForwardBases), Is.EqualTo((3, 3, 3)), $"{d}"); // MaxForwardBases 3 (owner, 2026-11-23)
+        }
     }
 
     // ---------- §6.2: posts ----------
@@ -295,14 +281,37 @@ public class WarpathTests
         // The line is built ...
         var line = new System.Collections.Generic.List<int2>();
         WallRules.Line(wall.Tile, wall.To, line);
-        int2 tile = line.First(t => world.TileAt(t) == TileType.Ground);
-        foreach (int2 t in line) if (world.TileAt(t) == TileType.Ground) world.SetTile(t, TileType.PlayerWall, world.Ai);
+        // The sandbox lays the blueprints (v0.21 part 3); the test builds them.
+        bool Placed(int2 t) => world.TileAt(t) == TileType.Ground || world.TileAt(t) == TileType.WallBlueprint;
+        int2 tile = line.First(Placed);
+        foreach (int2 t in line) if (Placed(t)) world.SetTile(t, TileType.PlayerWall, world.Ai);
         world.Run(2.0);
         // ... then a tile of it is destroyed.
         world.SetTile(tile, TileType.Ground);
         int before = world.Actions.Count;
         world.Resources = math.max(world.Resources, 3000f);
         world.Run(world.Game.Ai.Warpath.WallCheckSeconds + 2.0);
-        Assert.That(world.Actions.Skip(before).Any(a => a.Kind == AiActionKind.PlaceWall && a.Tile.Equals(tile) && a.To.Equals(tile)), Is.True, $"it puts the tile back {tile} (planned {world.Brain.Manager<BuilderManager>().PlannedWalls}, stood {world.Brain.Manager<BuilderManager>().StoodWalls}, rebuilt {world.Brain.Manager<BuilderManager>().RebuiltWalls}, waiting {world.Brain.Budget.Pending}, walls placed since {string.Join(" ", world.Actions.Skip(before).Where(a => a.Kind == AiActionKind.PlaceWall).Select(a => $"{a.Tile}-{a.To}"))}, line {string.Join(" ", line)})");
+        Assert.That(world.Actions.Skip(before).Any(a => a.Kind == AiActionKind.PlaceWall && a.Tile.Equals(tile) && a.To.Equals(tile)), Is.True, $"it puts the tile back {tile} (lines {world.Brain.Manager<BuilderManager>().WallsWanted}, missing {world.Brain.Manager<BuilderManager>().WallTilesMissing}, rebuilt {world.Brain.Manager<BuilderManager>().RebuiltWalls}, waiting {world.Brain.Budget.Pending}, walls placed since {string.Join(" ", world.Actions.Skip(before).Where(a => a.Kind == AiActionKind.PlaceWall).Select(a => $"{a.Tile}-{a.To}"))}, line {string.Join(" ", line)})");
+
+        // 2026-11-24: a destroyed tile out of sight isn't placed (the server would refuse it); a Builder goes to look.
+        world.SetTile(tile, TileType.PlayerWall, world.Ai);
+        world.Run(2.0);
+        world.SetTile(tile, TileType.Ground);
+        world.Blind.Add(tile);
+        BuilderManager builder = world.Brain.Manager<BuilderManager>();
+        int looks = builder.WallLooks;
+        before = world.Actions.Count;
+        world.Resources = math.max(world.Resources, 3000f);
+        // Its Builders may all be busy: a look takes a busy one once the line waited WallBuilderWaitSeconds.
+        world.Run(world.Game.Ai.Warpath.WallCheckSeconds + world.Game.Ai.Warpath.WallBuilderWaitSeconds + 2.0);
+        Assert.That(world.Actions.Skip(before).Any(a => a.Kind == AiActionKind.PlaceWall && a.Tile.Equals(tile)), Is.False, "no wall on a tile it can't see");
+        Assert.That(builder.WallTilesUnseen, Is.GreaterThan(0), "the unseen tile is counted");
+        Assert.That(builder.WallLooks > looks || builder.Lookers > 0 || world.Brain.Context.State.Builders.Any(i => world.Brain.Context.View.OwnUnits[i].HasOrder
+            && math.distance((float2)world.Brain.Context.View.OwnUnits[i].OrderGoal, (float2)tile) < 12f), Is.True, $"a Builder goes to look (looks {builder.WallLooks} from {looks}, held {builder.Lookers}, unseen {builder.WallTilesUnseen}, idle {world.Brain.Context.State.IdleBuilders.Count} of {world.Brain.Context.State.Builders.Count})");
+        // Seen again, it is put back.
+        world.Blind.Remove(tile);
+        before = world.Actions.Count;
+        world.Run(world.Game.Ai.Warpath.WallCheckSeconds + 2.0);
+        Assert.That(world.Actions.Skip(before).Any(a => a.Kind == AiActionKind.PlaceWall && a.Tile.Equals(tile)), Is.True, "put back once seen");
     }
 }

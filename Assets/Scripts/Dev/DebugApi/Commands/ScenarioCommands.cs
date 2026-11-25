@@ -63,7 +63,7 @@ namespace WAR2D.Dev.DebugApi
                 AiLogKind? kind = null;
                 if (DebugArgs.Has(a, "kind"))
                 {
-                    if (!System.Enum.TryParse(DebugArgs.Str(a, "kind"), true, out AiLogKind k)) throw new DebugError("kind: Strategy, Plan, Place, Cancel, Dropped, Order or Alarm");
+                    if (!System.Enum.TryParse(DebugArgs.Str(a, "kind"), true, out AiLogKind k)) throw new DebugError("kind: Strategy, Plan, Place, Cancel, Dropped, Order, Alarm, Goal, Force, Forecast, Lesson or Ally");
                     kind = k;
                 }
                 var lines = new System.Collections.Generic.List<AiLogLine>();

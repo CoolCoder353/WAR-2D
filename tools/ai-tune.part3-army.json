@@ -1,0 +1,12 @@
+{
+  "note": "v0.21 part 3 tuning, the army (2026-11-23): attacks now start with most of the group there, let stragglers go, retreat when bleeding and prefer weakly defended targets, but bad trades rose and mirrors still cap. Tries the defence weight, the bleeding retreat and the staging minimum; scored by the share of matches that end. Check the ladder with a full bench after.",
+  "bench": { "sizes": "512 1024", "pairings": "Hard-Hard Normal-Normal Hard-Normal", "seeds": 4, "jobs": 6, "maxSeeds": 4 },
+  "objective": { "kind": "finish" },
+  "knobs": {
+    "Play.DefenceWeight": [0, 3],
+    "Play.RetreatLossShare": [0.2, 0.6],
+    "Play.StageMinShare": [0.35]
+  },
+  "passes": 1,
+  "confirm": { "top": 2, "seeds": 8 }
+}

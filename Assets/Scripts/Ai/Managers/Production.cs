@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Config;
 using Unity.Mathematics;
 using WAR2D.AiView;
@@ -15,7 +16,7 @@ namespace WAR2D.Ai
     /// queue). Every unit asks the economy first (cost and upkeep). New units rally at the army's gathering point. A
     /// production slip (AI overhaul §2.3) leaves one producer unrefilled for a think.
     /// </summary>
-    public sealed class ProductionManager : IAiManager
+    public sealed class ProductionManager : IAiManager, IAiSections
     {
         private static readonly int Types = System.Enum.GetValues(typeof(UnitType)).Length + 1;
         private readonly float[] mix = new float[Types];
@@ -33,7 +34,7 @@ namespace WAR2D.Ai
             TeamView view = ai.View;
             AiState state = ai.State;
             if (view.State != GameState.Playing || !state.HasHq) return;
-            if (state.OpeningDone) BuildMix(ai, state);
+            if (state.OpeningDone) { BuildMix(ai, state); Expect(ai, state); }
             int army = 0;
             for (int t = 0; t < Types && t < state.UnitCount.Length; t++)
                 if ((UnitType)t != UnitType.Builder) army += state.UnitCount[t] + state.QueuedCount[t];
@@ -47,8 +48,15 @@ namespace WAR2D.Ai
                 if (p.Queued >= ahead) continue;
                 if (!slipped && ai.Slip(AiSlip.Production)) { slipped = true; continue; }
                 UnitType want = Requested(state, p.Type);
-                bool forArmy = false;
-                if (want == UnitType.None && state.OpeningDone && p.Type != BuildingType.Base) { want = ArmyChoice(state, p.Type, army); forArmy = true; }
+                bool forArmy = false, modelPick = false;
+                if (want == UnitType.None && state.OpeningDone && p.Type != BuildingType.Base)
+                {
+                    // v0.21 part 3 §8: the fight model's pick, else (a mistake, or nothing expected) the style's mix.
+                    want = hasExpected && ai.Dice.Next() >= ai.Difficulty.Mistakes ? FightChoice(ai, state, p.Type) : UnitType.None;
+                    if (want == UnitType.None) want = ArmyChoice(state, p.Type, army);
+                    else modelPick = true;
+                    forArmy = true;
+                }
                 if (want == UnitType.None) continue;
                 if (p.Producing != want && p.Queued > 0) continue; // let the queue run out before switching (a switch clears it)
                 // An empty army producer takes a batch when it can pay for all of it (fewer clicks); upkeep-planning difficulties (all, since the overhaul) claim the whole
@@ -71,16 +79,163 @@ namespace WAR2D.Ai
                     }
                     if (step == 0) continue;
                 }
-                ids.Clear();
-                ids.Add(p.Id);
                 // v0.21: topping up a queue that still runs can wait behind placements (Low); an empty one can't.
                 float priority = want == UnitType.Builder ? AiPriority.High : p.Queued > 0 ? AiPriority.Low : AiPriority.Normal;
-                if (p.Producing != want) ai.Propose(priority, AiAction.SetProduction(ids, want), AiKeys.Of(AiKeys.Produce, p.Id));
-                ai.Propose(priority, AiAction.ChangeQueues(ids, step), AiKeys.Of(AiKeys.Queue, p.Id));
+                orders.Add(new QueueOrder { Producer = p.Id, Want = want, Step = step, Priority = priority, Switch = p.Producing != want });
                 state.QueuedCount[(int)want] += step;
+                if (modelPick) ModelPicks += step;
                 if (want != UnitType.Builder) army += step;
             }
+            ProposeOrders(ai);
             Rally(ai, view, state);
+        }
+
+        private struct QueueOrder { public int Producer, Step; public UnitType Want; public float Priority; public bool Switch; }
+        private readonly List<QueueOrder> orders = new List<QueueOrder>(32);
+        private readonly List<int> groupIds = new List<int>(32);
+
+        /// <summary>
+        /// The queue orders of this think as few actions as a player would click: producers that switch to one unit type in
+        /// one action, and producers that queue the same unit by the same step in one more (a player selects them together).
+        /// One action per producer spent most of a big base's action budget on queue clicks.
+        /// </summary>
+        private void ProposeOrders(AiContext ai)
+        {
+            // Switches: one action per unit type.
+            for (int i = 0; i < orders.Count; i++)
+            {
+                if (!orders[i].Switch || !Leads(i, true)) continue;
+                groupIds.Clear();
+                float priority = 0f;
+                for (int k = i; k < orders.Count; k++)
+                    if (orders[k].Switch && orders[k].Want == orders[i].Want) { groupIds.Add(orders[k].Producer); priority = math.max(priority, orders[k].Priority); }
+                ai.Propose(priority, AiAction.SetProduction(groupIds, orders[i].Want), AiKeys.Of(AiKeys.Produce, (int)orders[i].Want, 0x51));
+            }
+            // Queue steps: one action per unit type and step.
+            for (int i = 0; i < orders.Count; i++)
+            {
+                if (!Leads(i, false)) continue;
+                groupIds.Clear();
+                float priority = 0f;
+                for (int k = i; k < orders.Count; k++)
+                    if (orders[k].Want == orders[i].Want && orders[k].Step == orders[i].Step) { groupIds.Add(orders[k].Producer); priority = math.max(priority, orders[k].Priority); }
+                ai.Propose(priority, AiAction.ChangeQueues(groupIds, orders[i].Step), AiKeys.Of(AiKeys.Queue, (int)orders[i].Want, orders[i].Step));
+            }
+            orders.Clear();
+        }
+
+        /// <summary>True when order <paramref name="i"/> is the first of its group (switches: same unit; queues: same unit and step).</summary>
+        private bool Leads(int i, bool switches)
+        {
+            for (int k = 0; k < i; k++)
+            {
+                if (orders[k].Want != orders[i].Want) continue;
+                if (switches ? orders[k].Switch : orders[k].Step == orders[i].Step) return false;
+            }
+            return true;
+        }
+
+        // ---- v0.21 part 3 §8: production chosen with the fight model ----
+        private Force expected, ours;
+        private bool hasExpected;
+        private string expectedFrom = "";
+        private readonly List<(UnitType type, float gain)> gains = new List<(UnitType, float)>(12);
+        /// <summary>Army units chosen by the fight model so far (dev reads).</summary>
+        public int ModelPicks { get; private set; }
+
+        /// <summary>
+        /// The force it expects to meet: at a running Push goal, that enemy's army it remembers plus the turrets it knows there;
+        /// else (a Defend goal, or none) the strongest enemy army it remembers. Also its gains per type for the panel, and a
+        /// Tech goal's producer when a type it can't make yet gains <c>TechGain</c> times the best it can.
+        /// </summary>
+        private void Expect(AiContext ai, AiState state)
+        {
+            hasExpected = false;
+            Goal push = ai.Goals.Find(GoalKind.Push);
+            if (push != null && push.Owner != 0)
+            {
+                expected = AiForces.EnemyArmy(ai, push.Owner);
+                Force turrets = AiForces.KnownTurrets(ai, (float2)push.At + 0.5f, ai.Config.Play.ArmyRadius, push.Owner);
+                expected.Add(turrets);
+                expectedFrom = $"the push at {push.At.x},{push.At.y}";
+            }
+            else
+            {
+                expected = default;
+                foreach (EnemyModel m in ai.Board.Models.Values)
+                {
+                    if (!ai.View.IsEnemy(m.Owner)) continue;
+                    Force f = AiForces.EnemyArmy(ai, m.Owner);
+                    if (f.Value > expected.Value) { expected = f; expectedFrom = $"enemy {m.Owner}'s army"; }
+                }
+            }
+            hasExpected = !expected.Empty;
+            state.TechWanted = BuildingType.None;
+            gains.Clear();
+            if (!hasExpected) return;
+            ours = AiForces.Own(ai);
+            float bestOwned = 0f, bestMissing = 0f;
+            BuildingType missingProducer = BuildingType.None;
+            foreach (KeyValuePair<UnitType, float> w in ai.Style.ArmyMix)
+            {
+                float g = Gain(ai, state, w.Key);
+                if (g <= 0f) continue;
+                gains.Add((w.Key, g));
+                BuildingType producer = ProducerOf(w.Key);
+                bool have = producer != BuildingType.None && state.CompleteCount[(int)producer] > 0;
+                if (have) bestOwned = math.max(bestOwned, g);
+                else if (g > bestMissing) { bestMissing = g; missingProducer = producer; }
+            }
+            gains.Sort((a, b) => b.gain.CompareTo(a.gain));
+            if (missingProducer != BuildingType.None && bestMissing >= ai.Config.Commander.TechGain * math.max(1e-6f, bestOwned)) state.TechWanted = missingProducer;
+        }
+
+        /// <summary>The fight-model gain of one more unit of a type per cost (§8), lifted by the style's share of it.</summary>
+        private float Gain(AiContext ai, AiState state, UnitType t)
+        {
+            float cost = state.CostOf(t);
+            if (cost <= 0f) return 0f;
+            Force more = ours;
+            FightModel.AddUnit(ref more, ai.Game, t, 1f, ai.Policy);
+            float before = FightModel.Advantage(ours, expected, ai.Policy.RangeWeight);
+            float after = FightModel.Advantage(more, expected, ai.Policy.RangeWeight);
+            if (float.IsInfinity(before) || float.IsInfinity(after)) return 0f;
+            float share = (int)t < mix.Length ? mix[(int)t] : 0f;
+            return (after - before) / cost * 1000f * (1f + ai.Config.Commander.StyleLean * share);
+        }
+
+        /// <summary>The type this producer makes with the best fight-model gain (only types its style's mix has), or None.</summary>
+        private UnitType FightChoice(AiContext ai, AiState state, BuildingType producer)
+        {
+            UnitType best = UnitType.None;
+            float bestGain = 0f;
+            foreach (UnitType t in SpawnerRules.Produces(producer))
+            {
+                if ((int)t >= mix.Length || mix[(int)t] <= 0f) continue;
+                float g = Gain(ai, state, t);
+                if (g > bestGain) { bestGain = g; best = t; }
+            }
+            return best;
+        }
+
+        private static BuildingType ProducerOf(UnitType t)
+        {
+            foreach (BuildingType p in new[] { BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop })
+                foreach (UnitType u in SpawnerRules.Produces(p)) if (u == t) return p;
+            return BuildingType.None;
+        }
+
+        /// <summary>v0.21 part 3 §14: the panel's Production section.</summary>
+        public string Describe(AiContext ai, List<string> into)
+        {
+            if (!hasExpected) { into.Add("no enemy army known: the style's mix"); return "Production"; }
+            into.Add($"expects {expected.Value:0} ({expectedFrom}); model picks {ModelPicks} (Mistakes {ai.Difficulty.Mistakes:0.00})");
+            var top = new System.Text.StringBuilder();
+            for (int i = 0; i < gains.Count && i < 3; i++) top.Append(i > 0 ? ", " : "").Append($"{gains[i].type} {gains[i].gain:0.00}/k");
+            into.Add(top.ToString());
+            if (ai.State.TechWanted != BuildingType.None) into.Add($"its best counter needs a {ai.State.TechWanted}");
+            if (ai.State.SiegeWanted) into.Add("turrets stopped its last attack: siege first");
+            return "Production";
         }
 
         /// <summary>A unit some manager asked for that this producer makes (taken off the requests), or None.</summary>
@@ -166,6 +321,10 @@ namespace WAR2D.Ai
                 }
             }
 
+            // v0.21 part 3 §11: turrets stopped its last attack there: its siege types weigh more.
+            if (state.SiegeWanted)
+                foreach (UnitType t in new[] { UnitType.Artillery, UnitType.Bomber, UnitType.Digger })
+                    if ((int)t < mix.Length) mix[(int)t] *= 1.5f;
             // The strategy's bias (AI overhaul §4.3), only on types the mix already has (a style's roster is kept).
             float biased = 0f;
             for (int t = 0; t < mix.Length && t < state.MixBias.Length; t++) { mix[t] *= state.MixBias[t]; biased += mix[t]; }

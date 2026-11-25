@@ -15,7 +15,7 @@ namespace WAR2D.Ai
     /// (saving up for opening steps), runs the placement search (spread over thinks) and proposes the placement. It sends
     /// idle Builders to its blueprints and wall blueprints, and to repair damaged buildings out of danger.
     /// </summary>
-    public sealed class BuilderManager : IAiManager
+    public sealed class BuilderManager : IAiManager, IAiSections
     {
         private readonly Dictionary<int, PlacementSearch> searches = new Dictionary<int, PlacementSearch>();
         private readonly Dictionary<int, double> failedUntil = new Dictionary<int, double>();
@@ -24,20 +24,77 @@ namespace WAR2D.Ai
         private readonly List<int> stale = new List<int>();
         private readonly List<int> ids = new List<int>(8);
         private readonly List<int2> wallTiles = new List<int2>(64);
-        private readonly HashSet<long> walledSpots = new HashSet<long>();
-        /// <summary>v0.21 §4.2: every wall tile it planned, to put back when destroyed.</summary>
-        private readonly HashSet<int2> plannedWalls = new HashSet<int2>();
-        /// <summary>v0.21 §4.2: the planned wall tiles it has seen stand (a wall); one that is ground again was destroyed.</summary>
-        private readonly HashSet<int2> stoodWalls = new HashSet<int2>();
         private readonly List<int2> wallScratch = new List<int2>(64);
-        private double nextWallCheck;
-        /// <summary>Wall tiles it has put back (dev reads).</summary>
-        public int RebuiltWalls { get; private set; }
-        /// <summary>Planned wall tiles, and those it has seen stand (dev reads).</summary>
-        public int PlannedWalls => plannedWalls.Count;
-        public int StoodWalls => stoodWalls.Count;
-        /// <summary>When it last proposed each wall line (a proposal the budget dropped is tried again).</summary>
+        /// <summary>v0.21 part 3 §13: the wall lines it wants this round and the ones it placed (key → its tiles), and when it last tried each.</summary>
+        private readonly Dictionary<long, WallLine> wantedWalls = new Dictionary<long, WallLine>(), placedWalls = new Dictionary<long, WallLine>();
         private readonly Dictionary<long, double> wallTriedAt = new Dictionary<long, double>();
+        private readonly List<long> wallKeys = new List<long>(8);
+        private double nextWallCheck;
+        /// <summary>Wall lines it wants, finished (every tile a wall), and tiles still missing, as of its last check; tiles it put back (dev reads).</summary>
+        public int WallsWanted { get; private set; }
+        public int WallsFinished { get; private set; }
+        public int WallTilesMissing { get; private set; }
+        /// <summary>Of the missing tiles: placed but not built yet, and blocked (not ground, or ground marked used).</summary>
+        public int WallTilesUnbuilt { get; private set; }
+        public int WallTilesBlocked { get; private set; }
+        /// <summary>Lines wanted for over <see cref="OverdueSeconds"/> and still not finished (now); and the most seen at once.</summary>
+        public int WallsOverdue { get; private set; }
+        public int WallsOverduePeak { get; private set; }
+        private const double OverdueSeconds = 180.0;
+        private readonly Dictionary<long, double> wantedSince = new Dictionary<long, double>();
+        public int RebuiltWalls { get; private set; }
+        /// <summary>Wall tiles proposed again after a line's first placement (whatever happened to the first try).</summary>
+        public int WallTilesRetried { get; private set; }
+        /// <summary>Wall tiles placed earlier that were still bare, seen ground at the next check (refused by the server or the order dropped).</summary>
+        public int WallTilesRefused { get; private set; }
+        /// <summary>Missing wall tiles it couldn't see at the last check (the server refuses walls on unseen tiles).</summary>
+        public int WallTilesUnseen { get; private set; }
+        /// <summary>Builders sent to look at a wall line it couldn't see.</summary>
+        public int WallLooks { get; private set; }
+        /// <summary>Builders sent to a wall blueprint that had waited WallBuilderWaitSeconds, ahead of building blueprints.</summary>
+        public int WallBuildersEarly { get; private set; }
+        /// <summary>Started wall lines kept wanted at the last check only by WallGraceSeconds.</summary>
+        public int WallsKeptByGrace { get; private set; }
+        private readonly Dictionary<long, (WallLine line, double at)> lastWanted = new Dictionary<long, (WallLine, double)>();
+        private readonly Dictionary<int, double> wallPlacedAt = new Dictionary<int, double>(), wallRestUntil = new Dictionary<int, double>(), wallBlueprintSince = new Dictionary<int, double>(), wallLookAt = new Dictionary<int, double>();
+        private readonly Dictionary<int, int> wallFails = new Dictionary<int, int>();
+        private readonly HashSet<int> everWall = new HashSet<int>();
+        private readonly List<long> graceKeys = new List<long>();
+        private System.Action<AiAction, bool> onWallOutcome;
+        private int width;
+        private double now;
+        private readonly List<int2> outcomeLine = new List<int2>(32);
+        /// <summary>Wall placements that waited too long for an action and were dropped (not refusals).</summary>
+        public int WallOrdersDropped { get; private set; }
+        /// <summary>Wall blueprints given up for a while: Builders sent WallSendLimit times and it never started.</summary>
+        public int WallBlueprintsRested { get; private set; }
+        private readonly Dictionary<int, int> wallSends = new Dictionary<int, int>();
+        private readonly Dictionary<int, int> lookers = new Dictionary<int, int>(); // Builder id -> line key it looks for
+        /// <summary>Builders held now for a look at a wall line.</summary>
+        public int Lookers => lookers.Count;
+        private readonly Dictionary<int, double> lookerSince = new Dictionary<int, double>();
+        private readonly List<int> lookerScratch = new List<int>();
+        private readonly Dictionary<int, double> unseenSince = new Dictionary<int, double>();
+        private double earlyWindow;
+        private int earlyInWindow;
+        private const int WallSendLimit = 4;
+        private const double LookHoldSeconds = 30.0;
+
+        /// <summary>
+        /// 2026-11-24: a wall placement that ran marks its tiles placed (a tile still bare, seen ground later was refused);
+        /// one dropped by the budget is only counted (it never reached the server).
+        /// </summary>
+        private void OnWallOutcome(AiAction a, bool ran)
+        {
+            if (!ran) { WallOrdersDropped++; return; }
+            outcomeLine.Clear();
+            WallRules.Line(a.Tile, a.To, outcomeLine);
+            foreach (int2 t in outcomeLine) wallPlacedAt[t.y * width + t.x] = now;
+        }
+        private const int WallFailsToRest = 3;
+        private const double WallRestSeconds = 120.0;
+        /// <summary>Unbuilt wall blueprints it removed from lines it no longer wants (dev reads).</summary>
+        public int WallsRemoved { get; private set; }
         private static readonly System.Comparison<BuildRequest> HighestFirst = (a, b) => b.Priority.CompareTo(a.Priority);
         private double nextSpots;
         /// <summary>Milliseconds spent in each part of its think so far (dev reads, perf).</summary>
@@ -93,6 +150,10 @@ namespace WAR2D.Ai
             context = ai;
             onCancelled ??= OnCancelled;
             ai.Cancelled = onCancelled;
+            onWallOutcome ??= OnWallOutcome;
+            ai.WallOutcome = onWallOutcome;
+            width = view.Width;
+            now = ai.Now;
             if (view.State != GameState.Playing || !state.HasHq) return;
             state.BaseRegions.Clear();
             int homeRegion = state.RegionAt(state.Home);
@@ -105,9 +166,10 @@ namespace WAR2D.Ai
             HomeTurrets(ai, state);
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); WantBuildings(ai, view, state); Part("wants", _t); }
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ExpansionPackages.Want(ai, this, view, state); Part("packages", _t); }
-            // v0.21 §4.2: destroyed wall tiles first (a few resources each), before requests claim the money.
-            foreach (int2 t in plannedWalls) if (view.TileAt(t) == TileType.PlayerWall) stoodWalls.Add(t);
-            if (ai.Now >= nextWallCheck) { RebuildWalls(ai, view, state); nextWallCheck = ai.Now + ai.Config.Warpath.WallCheckSeconds; }
+            HoldLookers(ai, view, state);
+            // v0.21 part 3 §13: its wall lines finished and kept (missing tiles placed, unwanted blueprints removed), before requests claim the money.
+            if (ai.Now >= nextWallCheck) { { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); KeepWalls(ai, view, state); Part("walls", _t); } nextWallCheck = ai.Now + ai.Config.Warpath.WallCheckSeconds; }
+            wantedWalls.Clear();
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ai.Timeline.Plan(ai); Part("timeline", _t); } // v0.21 part 2 §6: the wants that can start soon become requests
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ServeRequests(ai, state); Part("serve", _t); }
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); CancelStuck(ai, view, state); Part("stuck", _t); }
@@ -380,15 +442,14 @@ namespace WAR2D.Ai
                         if (share < lowest) { lowest = share; next = t; }
                     }
                     // Tech: a type it has none of comes first.
-                    if (state.Strategy == AiStrategy.Tech)
-                        foreach (BuildingType t in ProducerOrder)
-                            if (ai.Style.Producers.TryGetValue(t, out int w) && w > 0 && state.BuildingCount[(int)t] == 0) { next = t; lowest = 0f; break; }
+                    // v0.21 part 3: a running Tech goal's producer comes first.
+                    if (state.TechProducer != BuildingType.None && state.BuildingCount[(int)state.TechProducer] == 0) { next = state.TechProducer; lowest = 0f; }
                     if (next != BuildingType.None)
                         state.Want(WantCategory.Production, next, hq, play.BaseRadius, 1f - lowest, AiKeys.Of(AiKeys.Place, (int)next), play.BuildingGap);
                 }
             }
             if (!HasProducer(state)) return;
-            bool hold = state.Strategy == AiStrategy.Hold || state.Strategy == AiStrategy.Recover;
+            bool hold = state.Holding;
             if (!state.OpeningDone && !hold) return;
 
             if ((ai.Style.Radar || ai.Difficulty.Scouting == AiScouting.RegularWithRadar) && state.BuildingCount[(int)BuildingType.Radar] == 0)
@@ -411,6 +472,8 @@ namespace WAR2D.Ai
             float urgency = hold ? 1f : 0f;
             for (int s = 0; s < state.DefenceSpots.Count; s++)
             {
+                // v0.21 part 3 §12.3: a lane an ally nearer it fortifies is theirs.
+                if (state.CoveredSpots.Contains(s)) continue;
                 float2 spot = state.DefenceSpots[s], dir = state.DefenceDirs[s];
                 // v0.21 §5: a lane less threatened than the top one gets its share of the defences (at least one turret).
                 float weight = s < state.DefenceWeights.Count ? state.DefenceWeights[s] : 1f;
@@ -423,25 +486,83 @@ namespace WAR2D.Ai
                 float ahead = ai.Config.Warpath.WallAhead;
                 float2 front = where + dir * (ahead + 2f + spread * 0.5f), back = where - dir * spread * 0.5f;
                 int have = state.CountNear(BuildingType.GunTurret, where, spread + 4f);
+                // v0.21 part 3 §4: a lane short of its turrets is a Fortify goal (its score by the lane's threat).
+                if (have < spotTurrets)
+                    ai.Goals.Propose(GoalKind.Fortify, at, 1.1f + 0.7f * weight + (hold ? 0.5f : 0f), 90f, state.RegionAt(where), HomeLane(ai, s),
+                        detail: $"{have}/{spotTurrets} turrets on lane {s}");
                 if (have < spotTurrets)
                 {
                     state.Want(WantCategory.Defence, BuildingType.GunTurret, at, spread, (1f - (float)have / spotTurrets) * math.max(0.4f, weight),
                         AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, s), lane: HomeLane(ai, s), urgency: urgency);
+                    // 2026-11-24: a wall line already started stays wanted while the lane is short of a turret (one lost, or one more against light enemies).
+                    if (walls && s < ai.Style.WallLanes)
+                    {
+                        BaseLayout layout = ai.Layouts.Home;
+                        int l = HomeLane(ai, s);
+                        WallLine started = layout != null && l >= 0 && l < layout.Walls.Count ? layout.Walls[l] : null;
+                        if (started != null && Started(ai.View, started)) WantWall(ai, layout, started);
+                    }
                     continue;
                 }
-                // v0.21 §4.2: once its turret stands, the wall across the lane (a Mine or Jammer it can't place never holds it up).
-                if (walls && s < ai.Style.WallLanes)
+                // v0.21 part 3 §13: once its turret stands, the lane's wall line from its layout (rock to rock at its narrowest
+                // cross-section in reach), on a lane threatened enough; a lane short of it is a Fortify goal too.
+                if (walls && s < ai.Style.WallLanes && weight >= ai.Config.Commander.WallThreat)
                 {
-                    float2 line = ai.Style.HoldsChokes && s == 0 ? spot + dir * ahead : where + dir * ahead;
-                    Wall(ai, state, line, dir, s, 0);
-                    // Fortifying (§7.1): more lines behind the first, while money piles up.
-                    if (state.Fortify)
-                        for (int layer = 1; layer < ai.Style.MaxWallLayers; layer++) Wall(ai, state, line - dir * 2f * layer, dir, s, layer);
+                    BaseLayout home = ai.Layouts.Home;
+                    int lane = HomeLane(ai, s);
+                    WallLine line = home != null && lane >= 0 && lane < home.Walls.Count ? home.Walls[lane] : null;
+                    if (line != null && WantWall(ai, home, line) > 0)
+                        ai.Goals.Propose(GoalKind.Fortify, line.Centre, 1.1f + 0.5f * weight + (hold ? 0.5f : 0f), 90f, state.RegionAt(where), lane, detail: $"wall on lane {s} unfinished");
                 }
                 if (state.CountNear(BuildingType.Mine, front, spread) < spotBombs)
                     state.Want(WantCategory.Defence, BuildingType.Mine, (int2)math.floor(front), spread, 0.4f, AiKeys.Of(AiKeys.Place, (int)BuildingType.Mine, s));
                 else if (state.CountNear(BuildingType.Jammer, back, spread + 2f) < jammers)
                     state.Want(WantCategory.Defence, BuildingType.Jammer, (int2)math.floor(back), spread, 0.4f, AiKeys.Of(AiKeys.Place, (int)BuildingType.Jammer, s), play.BuildingGap);
+            }
+        }
+
+        /// <summary>
+        /// 2026-11-24: wall blueprints that waited <c>WallBuilderWaitSeconds</c> get a Builder ahead of building blueprints
+        /// (two every <c>AssignSeconds</c>). A blueprint Builders were sent to <see cref="WallSendLimit"/> times that never
+        /// started rests for a while (unreachable, or always refused).
+        /// </summary>
+        private void EarlyWalls(AiContext ai, TeamView view, AiState state, float reach)
+        {
+            AiPlayConfig play = ai.Config.Play;
+            if (ai.Now - earlyWindow >= play.AssignSeconds) { earlyWindow = ai.Now; earlyInWindow = 0; }
+            for (int i = 0; i < wallTiles.Count && state.IdleBuilders.Count > 0 && earlyInWindow < 2; i++)
+            {
+                int2 t = wallTiles[i];
+                int ti = t.y * view.Width + t.x;
+                if (view.TileAt(t) != TileType.WallBlueprint) { wallBlueprintSince.Remove(ti); wallSends.Remove(ti); continue; }
+                if (!wallBlueprintSince.TryGetValue(ti, out double since) || ai.Now - since < ai.Config.Warpath.WallBuilderWaitSeconds) continue;
+                if (wallRestUntil.TryGetValue(ti, out double until) && ai.Now < until) continue;
+                // Started (it has health): Builders got there, no limit.
+                bool started = view.Walls.TryGetValue(ti, out AiWall w) && w.Health > 0;
+                wallSends.TryGetValue(ti, out int sends);
+                if (!started && sends >= WallSendLimit)
+                {
+                    wallRestUntil[ti] = ai.Now + WallRestSeconds;
+                    wallSends.Remove(ti);
+                    WallBlueprintsRested++;
+                    continue;
+                }
+                int key = AiKeys.Of(AiKeys.Wall, t.x, t.y);
+                if (assignedAt.TryGetValue(key, out double was) && ai.Now - was < play.AssignSeconds) continue;
+                bool working = false;
+                foreach (int b in state.Builders)
+                {
+                    AiUnit u = view.OwnUnits[b];
+                    if (u.HasOrder && math.distancesq((float2)u.OrderGoal, (float2)t) <= reach * reach) { working = true; break; }
+                }
+                if (working) continue;
+                Pick(view, state, (float2)t + 0.5f, 1);
+                if (ids.Count == 0) break;
+                ai.Propose(AiPriority.High, AiAction.OrderUnits(ids, OrderKind.Build, t), key);
+                assignedAt[key] = ai.Now;
+                wallSends[ti] = started ? 0 : sends + 1;
+                earlyInWindow++;
+                WallBuildersEarly++;
             }
         }
 
@@ -477,76 +598,286 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// A wall line across the lane at a spot, leaving <c>WallGap</c> tiles open in the middle, once per spot and
-        /// <paramref name="layer"/> (v0.21: extra lines behind the first while it fortifies). Its tiles are remembered, to
-        /// be put back when destroyed.
+        /// v0.21 part 3 §13: wants a layout's wall line this round; returns its tiles not yet a wall (0: finished).
+        /// <see cref="KeepWalls"/> places what is missing.
         /// </summary>
-        internal void Wall(AiContext ai, AiState state, float2 spot, float2 dir, int index, int layer)
+        internal int WantWall(AiContext ai, BaseLayout layout, WallLine line)
         {
-            long key = ((long)(index * 8 + layer) << 32) | (uint)state.Hq.Id;
-            if (walledSpots.Contains(key)) return;
-            // Walls are straight lines (horizontal, vertical or diagonal): snap the line across the lane to 45 degrees.
-            float angle = math.atan2(dir.y, dir.x) + math.PI / 2f;
-            float step = math.PI / 4f;
-            angle = math.round(angle / step) * step;
-            int2 across = new int2((int)math.round(math.cos(angle)), (int)math.round(math.sin(angle)));
-            int half = 0;
-            foreach (AiLane lane in ai.View.Lanes) half = math.max(half, lane.Width);
-            half = math.max(3, half / 2 + 2);
-            int gap = ai.Config.Play.WallGap;
-            int2 centre = (int2)math.floor(spot);
-            int2 a0 = centre + across * half, a1 = centre + across * ((gap + 1) / 2);
-            int2 b0 = centre - across * (gap / 2 + 1), b1 = centre - across * half;
-            float cost = ai.Game.Siege.WallCost * (2 * half - gap);
-            wallScratch.Clear();
-            WallRules.Line(a0, a1, wallScratch);
-            WallRules.Line(b0, b1, wallScratch);
-            // Done once its wall (or a blueprint of it) stands on the line; until then a dropped proposal is tried again.
-            foreach (int2 t in wallScratch)
+            // A line already started (a blueprint or a wall on it) stays where it is when the layout is redrawn.
+            long lane = ((long)(layout.Region + 1) << 8) | (uint)(line.Lane & 0xFF);
+            if (laneLines.TryGetValue(lane, out WallLine kept) && kept != line && Started(ai.View, kept)) line = kept;
+            else laneLines[lane] = line;
+            long key = WallKey(layout, line);
+            wantedWalls[key] = line;
+            lastWanted[key] = (line, ai.Now);
+            int missing = 0;
+            foreach (int2 t in line.Tiles) if (ai.View.TileAt(t) != TileType.PlayerWall) missing++;
+            return missing;
+        }
+
+        private static long WallKey(BaseLayout layout, WallLine line) => ((long)(layout.Region + 1) << 40) ^ ((long)line.Lane << 32) ^ (uint)(line.Centre.x * 4099 + line.Centre.y);
+
+        /// <summary>
+        /// v0.21 part 3 §13: every wanted line's missing tiles (ground: never placed, cancelled or destroyed) are placed, a
+        /// straight run at a time, out of danger and as money allows; a line is finished only when every tile is a wall. The
+        /// unbuilt blueprints of lines it no longer wants (the lane's threat fell, its layout moved the line) are removed, so
+        /// no stub is left.
+        /// </summary>
+        private void KeepWalls(AiContext ai, TeamView view, AiState state)
+        {
+            float r2 = ai.Config.Play.ArmyRadius * ai.Config.Play.ArmyRadius;
+            double settle = ai.Config.Brain.ProposalWaitSeconds + ai.Config.Play.AssignSeconds;
+            // 2026-11-24: a started line stays wanted for WallGraceSeconds after its lane stops asking (one turret lost, the
+            // threat dipped for a moment), so a half-built wall isn't torn down and started again.
+            int kept = 0;
+            graceKeys.Clear();
+            foreach (KeyValuePair<long, (WallLine line, double at)> kv in lastWanted)
             {
-                TileType kind = ai.View.TileAt(t);
-                if (kind == TileType.WallBlueprint || kind == TileType.PlayerWall) { walledSpots.Add(key); return; }
+                if (wantedWalls.ContainsKey(kv.Key)) continue;
+                if (ai.Now - kv.Value.at > ai.Config.Warpath.WallGraceSeconds || !Started(view, kv.Value.line)) { graceKeys.Add(kv.Key); continue; }
+                wantedWalls[kv.Key] = kv.Value.line;
+                kept++;
             }
-            if (wallTriedAt.TryGetValue(key, out double tried) && ai.Now - tried < ai.Config.Brain.ProposalWaitSeconds + ai.Config.Play.AssignSeconds) return;
-            if (!state.TrySpend(cost, 0f)) return;
-            ai.Propose(AiPriority.Low + 10f, AiAction.PlaceWall(a0, a1), AiKeys.Of(AiKeys.Wall, index * 8 + layer, 0));
-            ai.Propose(AiPriority.Low + 10f, AiAction.PlaceWall(b0, b1), AiKeys.Of(AiKeys.Wall, index * 8 + layer, 1));
-            wallTriedAt[key] = ai.Now;
-            foreach (int2 t in wallScratch)
+            foreach (long key in graceKeys) lastWanted.Remove(key);
+            WallsKeptByGrace = kept;
+            int finished = 0, missingAll = 0, unbuilt = 0, blocked = 0, overdue = 0, unseenAll = 0;
+            foreach (KeyValuePair<long, WallLine> kv in wantedWalls)
             {
-                if (!wallTiles.Contains(t)) wallTiles.Add(t);
-                // Only floor it planned on: a tile of rock in the line was never going to be wall.
-                if (TileRules.IsFloor(ai.View.TileAt(t))) plannedWalls.Add(t);
+                WallLine line = kv.Value;
+                placedWalls[kv.Key] = line;
+                int missing = 0, unseen = 0, again = 0;
+                wallScratch.Clear();
+                foreach (int2 t in line.Tiles)
+                {
+                    TileType k = view.TileAt(t);
+                    int ti = t.y * view.Width + t.x;
+                    if (k != TileType.PlayerWall) missing++;
+                    if (k == TileType.WallBlueprint || k == TileType.PlayerWall) { everWall.Add(ti); wallPlacedAt.Remove(ti); wallFails.Remove(ti); }
+                    if (k == TileType.Ground && !state.Placement.IsUsed(t))
+                    {
+                        // 2026-11-24: the server places walls only on tiles its side sees now (and says nothing when it refuses).
+                        if (view.FogAt((float2)t + 0.5f) != 2) { unseen++; continue; }
+                        // Placed before and still bare ground it sees: refused or its order dropped. Three times, and the tile rests.
+                        if (wallPlacedAt.TryGetValue(ti, out double placed) && ai.Now - placed >= settle)
+                        {
+                            wallPlacedAt.Remove(ti);
+                            WallTilesRefused++;
+                            wallFails.TryGetValue(ti, out int fails);
+                            wallFails[ti] = ++fails;
+                            if (fails >= WallFailsToRest) { wallRestUntil[ti] = ai.Now + WallRestSeconds; wallFails.Remove(ti); }
+                        }
+                        if (wallRestUntil.TryGetValue(ti, out double until) && ai.Now < until) { blocked++; continue; }
+                        wallScratch.Add(t);
+                        if (everWall.Contains(ti)) again++;
+                    }
+                    else if (k == TileType.WallBlueprint)
+                    {
+                        unbuilt++;
+                        if (!wallTiles.Contains(t)) wallTiles.Add(t);
+                        if (!wallBlueprintSince.ContainsKey(ti)) wallBlueprintSince[ti] = ai.Now;
+                    }
+                    else if (k != TileType.PlayerWall) blocked++;
+                }
+                missingAll += missing;
+                unseenAll += unseen;
+                if (unseen == 0) unseenSince.Remove((int)(kv.Key & 0x7FFFFFFF));
+                if (!wantedSince.TryGetValue(kv.Key, out double since)) wantedSince[kv.Key] = since = ai.Now;
+                if (missing == 0) { finished++; continue; }
+                if (ai.Now - since > OverdueSeconds) overdue++;
+                if (wallScratch.Count == 0 && unseen == 0) continue;
+                bool danger = false;
+                foreach (AiUnit u in view.OtherUnits)
+                    if (view.IsEnemy(u.OwnerId) && math.distancesq(u.Position, (float2)line.Centre + 0.5f) <= r2) { danger = true; break; }
+                if (danger) continue;
+                // Tiles out of sight: a Builder walks to the nearest of them so its side sees them.
+                if (unseen > 0) Look(ai, view, state, kv.Key, line);
+                if (wallScratch.Count == 0) continue;
+                if (wallTriedAt.TryGetValue(kv.Key, out double tried) && ai.Now - tried < settle) continue;
+                if (!state.TrySpend(ai.Game.Siege.WallCost * wallScratch.Count, 0f)) continue;
+                wallTriedAt[kv.Key] = ai.Now;
+                // The missing tiles as wall drags: each run of edge-neighbours that the game's line draws exactly, one action each.
+                PlaceRuns(ai, wallScratch, ai.Now - since >= ai.Config.Warpath.WallBuilderWaitSeconds ? AiPriority.High : AiPriority.Building - 1f); // 2026-11-24: an overdue line goes ahead of the queue
+                foreach (int2 t in wallScratch) if (!wallTiles.Contains(t)) wallTiles.Add(t);
+                RebuiltWalls += again;
+                if (placedOnce.Contains(kv.Key)) WallTilesRetried += wallScratch.Count; else placedOnce.Add(kv.Key);
+                ai.Log.Add(ai.Now, AiLogKind.Place, "Builder", (int)kv.Key, line.Centre, () => $"wall on lane {line.Lane}: {wallScratch.Count} tile(s) of {line.Tiles.Count}");
+            }
+            WallsWanted = wantedWalls.Count;
+            WallTilesUnseen = unseenAll;
+            WallsFinished = finished;
+            WallTilesMissing = missingAll;
+            WallTilesUnbuilt = unbuilt;
+            WallTilesBlocked = blocked;
+            WallsOverdue = overdue;
+            WallsOverduePeak = math.max(WallsOverduePeak, overdue);
+            sinceKeys.Clear();
+            foreach (long key in wantedSince.Keys) if (!wantedWalls.ContainsKey(key)) sinceKeys.Add(key);
+            foreach (long key in sinceKeys) wantedSince.Remove(key);
+
+            // Lines no longer wanted: their unbuilt blueprints go (tiles another wanted line uses stay).
+            wallKeys.Clear();
+            foreach (long key in placedWalls.Keys) if (!wantedWalls.ContainsKey(key)) wallKeys.Add(key);
+            foreach (long key in wallKeys)
+            {
+                WallLine old = placedWalls[key];
+                placedWalls.Remove(key);
+                wallScratch.Clear();
+                foreach (int2 t in old.Tiles)
+                {
+                    if (view.TileAt(t) != TileType.WallBlueprint || InWantedLine(t)) continue;
+                    if (t.x >= 0 && t.y >= 0 && view.Walls.TryGetValue(t.y * view.Width + t.x, out AiWall w) && w.Health > 0) continue; // started: keep
+                    wallScratch.Add(t);
+                }
+                if (wallScratch.Count == 0) continue;
+                WallsRemoved += wallScratch.Count;
+                ai.Propose(AiPriority.Building - 2f, AiAction.RemoveWalls(wallScratch), AiKeys.Of(AiKeys.Wall, (int)(key & 0xFFFFFF), 262144));
+                ai.Log.Add(ai.Now, AiLogKind.Cancel, "Builder", (int)key, old.Centre, () => $"wall on lane {old.Lane} no longer wanted: {wallScratch.Count} blueprint tile(s) removed (Replanned)");
             }
         }
 
+        private readonly HashSet<long> placedOnce = new HashSet<long>();
+        private readonly List<long> sinceKeys = new List<long>();
+        private readonly Dictionary<long, WallLine> laneLines = new Dictionary<long, WallLine>();
+
         /// <summary>
-        /// v0.21 §4.2: wall tiles it planned that are ground again (destroyed) are put back, a few at a time, once no enemy it
-        /// sees is near them and it can pay.
+        /// 2026-11-24: a Builder walks to the nearest missing tile of a wall line its side can't see (Builder sight is short:
+        /// the line's middle shows little of a long line). It is held for the look (kept out of other work) until the line's
+        /// tiles are seen or <see cref="LookHoldSeconds"/> pass.
         /// </summary>
-        private void RebuildWalls(AiContext ai, TeamView view, AiState state)
+        private void Look(AiContext ai, TeamView view, AiState state, long key, WallLine line)
         {
-            if (stoodWalls.Count == 0) return;
-            float r2 = ai.Config.Play.ArmyRadius * ai.Config.Play.ArmyRadius;
-            int put = 0;
-            wallScratch.Clear();
-            foreach (int2 t in stoodWalls)
+            int k = (int)(key & 0x7FFFFFFF);
+            foreach (KeyValuePair<int, int> l in lookers) if (l.Value == k) return; // one already on its way
+            if (wallLookAt.TryGetValue(k, out double at) && ai.Now - at < ai.Config.Play.AssignSeconds + ai.Config.Brain.ProposalWaitSeconds) return;
+            if (!unseenSince.TryGetValue(k, out double since)) unseenSince[k] = since = ai.Now;
+            // No Builder idle: once the line has waited WallBuilderWaitSeconds, one not working (walking to a job, not an expansion's) is taken.
+            bool overdue = ai.Now - since >= ai.Config.Warpath.WallBuilderWaitSeconds;
+            if (state.IdleBuilders.Count == 0 && !overdue) return;
+            // The unseen missing tile nearest an idle Builder's side of the line: the nearest to its home.
+            int2 goal = line.Centre;
+            float best = float.MaxValue;
+            foreach (int2 t in line.Tiles)
             {
-                if (put >= 8) break;
-                if (view.TileAt(t) != TileType.Ground || state.Placement.IsUsed(t)) continue;
-                bool danger = false;
-                foreach (AiUnit u in view.OtherUnits)
-                    if (view.IsEnemy(u.OwnerId) && math.distancesq(u.Position, (float2)t + 0.5f) <= r2) { danger = true; break; }
-                if (danger || !state.TrySpend(ai.Game.Siege.WallCost, 0f)) continue;
-                RebuiltWalls++;
-                ai.Propose(AiPriority.Normal, AiAction.PlaceWall(t, t), AiKeys.Of(AiKeys.Wall, t.x, t.y + 65536));
-                if (!wallTiles.Contains(t)) wallTiles.Add(t);
-                wallScratch.Add(t);
-                put++;
+                if (view.TileAt(t) != TileType.Ground || view.FogAt((float2)t + 0.5f) == 2) continue;
+                float d = math.distancesq((float2)t, state.Home);
+                if (d < best) { best = d; goal = t; }
             }
-            // Put back: it counts as standing again once it sees the wall.
-            foreach (int2 t in wallScratch) stoodWalls.Remove(t);
+            Pick(view, state, (float2)goal + 0.5f, 1);
+            if (ids.Count == 0 && overdue)
+            {
+                int pick = -1;
+                float near = float.MaxValue;
+                foreach (int i in state.Builders)
+                {
+                    AiUnit u = view.OwnUnits[i];
+                    if (u.Work != 0 || state.ClaimedBuilders.ContainsKey(u.Id) || lookers.ContainsKey(u.Id)) continue;
+                    float d = math.distancesq(u.Position, (float2)goal);
+                    if (d < near) { near = d; pick = u.Id; }
+                }
+                if (pick >= 0) ids.Add(pick);
+            }
+            if (ids.Count == 0) return;
+            ai.Propose(overdue ? AiPriority.High : AiPriority.Building, AiAction.OrderUnits(ids, OrderKind.Move, state.GroundNear((float2)goal + 0.5f, 2)), AiKeys.Of(AiKeys.Wall, (int)(key & 0xFFFFFF), 131072));
+            foreach (int id in ids) { lookers[id] = k; lookerSince[id] = ai.Now; }
+            wallLookAt[k] = ai.Now;
+            WallLooks++;
+            ai.Log.Add(ai.Now, AiLogKind.Order, "Builder", k, goal, () => $"a Builder to look at the wall on lane {line.Lane} ({goal})");
         }
+
+        /// <summary>
+        /// 2026-11-24: Builders held for a look stay out of other work until their line's tiles are seen (the line is then
+        /// checked at once) or the hold runs out; dead ones are let go.
+        /// </summary>
+        private void HoldLookers(AiContext ai, TeamView view, AiState state)
+        {
+            if (lookers.Count == 0) return;
+            lookerScratch.Clear();
+            foreach (KeyValuePair<int, int> l in lookers)
+            {
+                bool alive = false;
+                foreach (int i in state.Builders) if (view.OwnUnits[i].Id == l.Key) { alive = true; break; }
+                bool seen = true;
+                if (alive && placedWalls.TryGetValue(LineOf(l.Value), out WallLine line))
+                    foreach (int2 t in line.Tiles)
+                        if (view.TileAt(t) == TileType.Ground && view.FogAt((float2)t + 0.5f) != 2) { seen = false; break; }
+                if (seen) unseenSince.Remove(l.Value);
+                if (!alive || seen || ai.Now - lookerSince[l.Key] > LookHoldSeconds)
+                {
+                    lookerScratch.Add(l.Key);
+                    if (alive && seen) nextWallCheck = math.min(nextWallCheck, ai.Now); // place its tiles now, not at the next check
+                }
+            }
+            foreach (int id in lookerScratch) { lookers.Remove(id); lookerSince.Remove(id); }
+            for (int i = state.IdleBuilders.Count - 1; i >= 0; i--)
+                if (lookers.ContainsKey(view.OwnUnits[state.IdleBuilders[i]].Id)) state.IdleBuilders.RemoveAt(i);
+        }
+
+        private long LineOf(int k)
+        {
+            foreach (long key in placedWalls.Keys) if ((int)(key & 0x7FFFFFFF) == k) return key;
+            return 0;
+        }
+
+        private static bool Started(TeamView view, WallLine line)
+        {
+            foreach (int2 t in line.Tiles) { TileType k = view.TileAt(t); if (k == TileType.WallBlueprint || k == TileType.PlayerWall) return true; }
+            return false;
+        }
+        private readonly List<int2> runScratch = new List<int2>(32), drawScratch = new List<int2>(32);
+
+        /// <summary>
+        /// Splits tiles (in line order) into runs of edge-neighbours and places each as one wall drag when the game's
+        /// 4-connected line from its first to its last tile is exactly that run; else as straight pieces.
+        /// </summary>
+        private void PlaceRuns(AiContext ai, List<int2> tiles, float priority)
+        {
+            int start = 0;
+            for (int i = 1; i <= tiles.Count; i++)
+            {
+                bool joins = i < tiles.Count && math.abs(tiles[i].x - tiles[i - 1].x) + math.abs(tiles[i].y - tiles[i - 1].y) == 1;
+                if (joins) continue;
+                runScratch.Clear();
+                for (int k = start; k < i; k++) runScratch.Add(tiles[k]);
+                Drag(ai, runScratch, priority);
+                start = i;
+            }
+        }
+
+        private void Drag(AiContext ai, List<int2> run, float priority)
+        {
+            drawScratch.Clear();
+            WallRules.Line(run[0], run[run.Count - 1], drawScratch);
+            bool same = drawScratch.Count == run.Count;
+            for (int k = 0; same && k < run.Count; k++) same = drawScratch[k].Equals(run[k]);
+            if (same) { ai.Propose(priority, AiAction.PlaceWall(run[0], run[run.Count - 1]), AiKeys.Of(AiKeys.Wall, run[0].x, run[0].y + 131072)); return; }
+            // Straight pieces (a straight line always draws exactly).
+            int a = 0;
+            for (int k = 1; k <= run.Count; k++)
+            {
+                bool straight = k < run.Count && (run[k].x == run[a].x || run[k].y == run[a].y) && (k - a < 2 || (run[k] - run[k - 1]).Equals(run[k - 1] - run[k - 2]));
+                if (straight) continue;
+                ai.Propose(priority, AiAction.PlaceWall(run[a], run[k - 1]), AiKeys.Of(AiKeys.Wall, run[a].x, run[a].y + 131072));
+                a = k;
+            }
+        }
+
+        private bool InWantedLine(int2 t)
+        {
+            foreach (WallLine l in wantedWalls.Values) if (l.Tiles.Contains(t)) return true;
+            return false;
+        }
+
+        /// <summary>v0.21 part 3 §14: the panel's Builders and walls section.</summary>
+        public string Describe(AiContext ai, List<string> into)
+        {
+            into.Add(ai.State.StaffText.Length > 0 ? ai.State.StaffText : $"{ai.State.Builders.Count} Builders");
+            into.Add($"{ai.State.IdleBuilders.Count} idle, {ai.State.ClaimedBuilders.Count} claimed by expansions");
+            into.Add($"walls: {WallsFinished} of {WallsWanted} lines finished, {WallTilesMissing} tile(s) missing, {RebuiltWalls} put back, {WallsRemoved} unwanted removed");
+            return "Builders and walls";
+        }
+
+        /// <summary>The wall lines it wants (dev reads, the overlay).</summary>
+        internal IEnumerable<WallLine> WantedWallLines => placedWalls.Values;
 
         /// <summary>
         /// The spots it defends. Hard (<c>DefendsChokepoints</c>): where each lane out of its start region leaves it,
@@ -652,6 +983,16 @@ namespace WAR2D.Ai
 
         // ---- serving requests ----
 
+        /// <summary>What happened to requests each think, summed: why one wasn't placed, or how it was.</summary>
+        private readonly long[] outcomes = new long[8];
+        private static readonly string[] OutcomeNames = { "money", "upkeep", "buildingShare", "retryWait", "searching", "notFound", "plot", "search" };
+        internal string RequestOutcomes()
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < outcomes.Length; i++) sb.Append(i > 0 ? " " : "").Append(OutcomeNames[i]).Append('=').Append(outcomes[i]);
+            return sb.ToString();
+        }
+
         private void ServeRequests(AiContext ai, AiState state)
         {
             List<BuildRequest> requests = state.BuildRequests;
@@ -661,13 +1002,14 @@ namespace WAR2D.Ai
             foreach (BuildRequest r in requests)
             {
                 requestKeys.Add(r.Key);
-                if (failedUntil.TryGetValue(r.Key, out double until) && ai.Now < until) continue;
+                if (failedUntil.TryGetValue(r.Key, out double until) && ai.Now < until) { outcomes[3]++; continue; }
                 float cost = state.CostOf(r.Type), upkeep = state.UpkeepOf(r.Type);
                 // A Miner adds no upkeep and pays for itself in seconds: it may use the upkeep reserve (an AI whose upkeep
                 // has caught up with its income would otherwise never afford the Miners that free it).
                 bool earner = r.Type == BuildingType.Miner && upkeep <= 0f;
                 if (earner ? !state.TrySpendEarner(cost) : !state.TrySpendBuilding(cost, upkeep))
                 {
+                    outcomes[state.Free < cost ? 0 : !state.MayAddUpkeep(upkeep) ? 1 : 2]++;
                     if (r.Save && state.MayAddUpkeep(upkeep) && state.MayAddBuildingUpkeep(upkeep)) state.Reserve(cost); // saves up: nothing after it is bought
                     continue;
                 }
@@ -675,6 +1017,7 @@ namespace WAR2D.Ai
                 if (ai.Layouts.TryPlot(ai, r.Type, r.Near, r.Lane, out int2 plot))
                 {
                     searches.Remove(r.Key);
+                    outcomes[6]++;
                     ai.Propose(r.Priority, AiAction.PlaceBuilding(r.Type, plot, 0f), r.Key);
                     state.AddPending(r.Type, plot);
                     ai.Log.Add(ai.Now, AiLogKind.Place, "Builder", r.Key, plot, () => $"{r.Type} on its plot");
@@ -685,16 +1028,18 @@ namespace WAR2D.Ai
                 searches.TryGetValue(r.Key, out PlacementSearch search);
                 if (!search.Same(r.Type, r.Near, radius, r.Gap)) search = PlacementSearch.Around(r.Type, r.Near, radius, r.Gap);
                 SearchResult result = state.Placement.Search(ref search, ref tries, out int2 anchor, out float rotation);
-                if (result == SearchResult.Searching) { searches[r.Key] = search; continue; }
+                if (result == SearchResult.Searching) { outcomes[4]++; searches[r.Key] = search; continue; }
                 searches.Remove(r.Key);
                 if (result == SearchResult.NotFound)
                 {
+                    outcomes[5]++;
                     state.Release(cost, earner ? 0f : upkeep, building: !earner);
                     failedUntil[r.Key] = ai.Now + ai.Config.Play.SearchRetrySeconds;
                     // No Miner spot and no gem left to explore there: that area is full (saturation, expansions).
                     if (!Explore(ai, state, r) && r.Type == BuildingType.Miner) state.SaturatedUntil[r.Key] = ai.Now + ai.Config.Play.SaturatedSeconds;
                     continue;
                 }
+                outcomes[7]++;
                 ai.Propose(r.Priority, AiAction.PlaceBuilding(r.Type, anchor, rotation), r.Key);
                 state.AddPending(r.Type, anchor);
                 ai.Log.Add(ai.Now, AiLogKind.Place, "Builder", r.Key, anchor, () => $"{r.Type} by search");
@@ -754,10 +1099,13 @@ namespace WAR2D.Ai
                     return math.distancesq((float2)x.Anchor, home).CompareTo(math.distancesq((float2)y.Anchor, home));
                 });
             }
+            bool earlyDone = false;
             foreach (int index in order)
             {
                 if (state.IdleBuilders.Count == 0) return;
                 AiBuilding b = view.Buildings[index];
+                // 2026-11-24: overdue wall blueprints come after the Miners, before everything else.
+                if (!earlyDone && Rank(b.Type) > 0) { earlyDone = true; EarlyWalls(ai, view, state, reach); if (state.IdleBuilders.Count == 0) return; }
                 if (assignedAt.TryGetValue(b.Id, out double at) && ai.Now - at < play.AssignSeconds) continue;
                 float2 centre = state.CentreOf(b);
                 int2 size = state.SizeOf(b.Type);
@@ -779,6 +1127,7 @@ namespace WAR2D.Ai
                 foreach (int id in ids) rec.Builders.Add(id);
                 ai.Log.Add(ai.Now, AiLogKind.Order, "Builder", b.Id, b.Anchor, () => $"{ids.Count} Builder(s) to {b.Type} {b.Id}");
             }
+            if (!earlyDone) EarlyWalls(ai, view, state, reach);
             // Its wall blueprints, one Builder per segment.
             for (int i = wallTiles.Count - 1; i >= 0 && state.IdleBuilders.Count > 0; i--)
             {
@@ -793,7 +1142,7 @@ namespace WAR2D.Ai
                 if (assignedAt.TryGetValue(key, out double at) && ai.Now - at < play.AssignSeconds) continue;
                 Pick(view, state, (float2)t + 0.5f, 1);
                 if (ids.Count == 0) break;
-                ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.Build, t), key);
+                ai.Propose(AiPriority.Building, AiAction.OrderUnits(ids, OrderKind.Build, t), key);
                 assignedAt[key] = ai.Now;
             }
             // Repairs: a damaged, finished building out of danger.
@@ -845,9 +1194,12 @@ namespace WAR2D.Ai
                 float bestD = float.MaxValue;
                 for (int k = 0; k < state.IdleBuilders.Count; k++)
                 {
-                    float d = math.distancesq(view.OwnUnits[state.IdleBuilders[k]].Position, at);
+                    AiUnit u = view.OwnUnits[state.IdleBuilders[k]];
+                    if (!state.MayWork(u.Id, at)) continue; // v0.21 part 3 §6: claimed by an expansion elsewhere
+                    float d = math.distancesq(u.Position, at);
                     if (d < bestD) { bestD = d; best = k; }
                 }
+                if (best < 0) return;
                 ids.Add(view.OwnUnits[state.IdleBuilders[best]].Id);
                 state.IdleBuilders.RemoveAt(best);
             }

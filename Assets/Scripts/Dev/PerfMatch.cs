@@ -549,7 +549,7 @@ public sealed class PerfMatch : MonoBehaviour
         // A headless host (WAR_PERF_HEADLESS_HOST=1, tools/perf-10k.sh) draws nothing, so its frame rate means nothing (perf-run.sh);
         // there the measured client's perf.client.fps is the frame budget.
         if (!Application.isBatchMode) budgets["perf.fps"] = ("mean", 60.0, false);
-        if (AiRun) budgets["perf.part.ai"] = ("p95", 2.0, true); // v0.14 spec §12: AI thinking with 7 Hard AIs
+        if (AiRun) budgets["perf.part.ai"] = ("p95", 8.0, true); // v0.14 spec §12: AI thinking with 7 Hard AIs (v0.21 part 3: 8 ms, owner 2026-11-23)
         // Server stability (proposed with the 10,000-unit benchmark): no errors and no dropped connections at any scale, and at 10,000
         // units Unity's memory grows at most 64 MB over the sampled window (memory.csv has it each second, for a soak's trend).
         if (!double.IsNaN(firstMemoryMb))
@@ -607,7 +607,7 @@ public sealed class PerfMatch : MonoBehaviour
     /// (Hard by default, Random styles) play a real Free-for-all on the 1024² map (seed 1) with the host sitting out (no
     /// HQ); the match is fast-forwarded (<c>-perfAiScale</c>, 8) through <c>-perfAiWarmupMinutes</c> (12) of play, so the
     /// AIs have bases and armies, then runs at normal speed for <see cref="SampleTicks"/> ticks, recording the tick and
-    /// <c>perf.part.ai</c> (budget 2 ms p95). No bots, armies or virtual clients: the AIs make the load.
+    /// <c>perf.part.ai</c> (budget 8 ms p95, v0.21 part 3). No bots, armies or virtual clients: the AIs make the load.
     /// </summary>
     private static bool AiRun => ArgValue("-perfAi") != null || Array.IndexOf(Environment.GetCommandLineArgs(), "-perfAi") >= 0;
 

@@ -35,8 +35,20 @@ namespace WAR2D.Ai
         /// <summary>Extra weight on top of the strategy's (a deficit for Miners, an alarm for defences).</summary>
         public float Urgency;
         public int Key, Gap, Lane;
+        /// <summary>v0.21 part 3 §4: the goal it is a step of (0: matched by kind and place, or none).</summary>
+        public int GoalId;
         /// <summary>Its score this think (set by the timeline).</summary>
         public float Score;
+    }
+
+    /// <summary>v0.21 part 3 §12: a force the ally manager asks for.</summary>
+    public struct ForceAsk
+    {
+        public ForceKind Kind;
+        public int GoalId, TargetId, TargetOwner;
+        public int2 Target;
+        public float Strength;
+        public float2 Stage;
     }
 
     /// <summary>A unit a manager wants made (plan Task 7): the Production manager queues it on a producer that makes it.</summary>
@@ -134,6 +146,8 @@ namespace WAR2D.Ai
         public readonly List<int> Builders = new List<int>(16), IdleBuilders = new List<int>(16);
         /// <summary>Indices into <see cref="TeamView.OwnUnits"/>: every unit that fights (not Builders).</summary>
         public readonly List<int> Combat = new List<int>(256);
+        /// <summary>Its units' index in <c>View.OwnUnits</c> by id, this think.</summary>
+        public readonly Dictionary<int, int> UnitIndex = new Dictionary<int, int>(256);
 
         // ---- economy ----
         /// <summary>Income and upkeep per second, worked out from what it owns (its own records and the public numbers).</summary>
@@ -198,14 +212,43 @@ namespace WAR2D.Ai
         public readonly List<int> HeldExpansions = new List<int>(4);
         /// <summary>v0.21 part 2: the expansions (regions) it has claimed, held or not (set by the Economy manager).</summary>
         public readonly List<int> Claimed = new List<int>(4);
-        /// <summary>v0.21 part 2 §5: its strategy now, since when, and why (set by the planner).</summary>
-        public AiStrategy Strategy = AiStrategy.Open;
-        public double StrategySince;
-        public string StrategyReason = "";
+        /// <summary>v0.21 part 3 §4 (set by the goal planner each think): a Defend or Recover goal runs (defences first), and the producer a Tech goal wants (None).</summary>
+        public bool Holding;
+        public BuildingType TechProducer = BuildingType.None;
+        /// <summary>v0.21 part 3 §8: a producer its best counter needs (set by Production; the planner proposes Tech for it).</summary>
+        public BuildingType TechWanted = BuildingType.None;
+        /// <summary>v0.21 part 3 §6: expansions whose package stands (Miners, turret, wall where it walls).</summary>
+        public readonly HashSet<int> PackagedExpansions = new HashSet<int>();
+        /// <summary>v0.21 part 3 §5: the Builders its work needs (set by the timeline after every want is in; the Economy queues to it next think).</summary>
+        public int BuilderTarget;
+        /// <summary>v0.21 part 3 §5: the Staff goal's line for the panel.</summary>
+        public string StaffText = "";
+        /// <summary>
+        /// v0.21 part 3 §6: Builders an Expand goal claimed (unit id → goal id), and each claiming goal's area (centre, radius).
+        /// A claimed Builder takes no work outside its goal's area (<see cref="MayWork"/>).
+        /// </summary>
+        public readonly Dictionary<int, int> ClaimedBuilders = new Dictionary<int, int>();
+        public readonly Dictionary<int, (float2 centre, float radius)> ClaimAreas = new Dictionary<int, (float2, float)>();
+        /// <summary>v0.21 part 3 §6: Expand goals (id → where) whose Builders want an escort (the force commander sends one).</summary>
+        public readonly Dictionary<int, float2> EscortWanted = new Dictionary<int, float2>();
+        /// <summary>v0.21 part 3 §12.3: regions its allies claimed or mine (it doesn't expand there).</summary>
+        public readonly HashSet<int> AllyClaims = new HashSet<int>();
+        /// <summary>v0.21 part 3 §12.3: its defended spots (indices) an ally nearer them fortifies.</summary>
+        public readonly HashSet<int> CoveredSpots = new HashSet<int>();
+        /// <summary>v0.21 part 3 §12.1: the enemy its allies fight (its attacks prefer it), -1 none.</summary>
+        public int AllyTargetOwner = -1;
+        /// <summary>v0.21 part 3 §11: turrets stopped its last attack at its target: siege types first.</summary>
+        public bool SiegeWanted;
+
+        /// <summary>True when Builder <paramref name="unitId"/> may take work at <paramref name="at"/>: it is unclaimed, or the work is in its goal's area.</summary>
+        public bool MayWork(int unitId, float2 at)
+        {
+            if (!ClaimedBuilders.TryGetValue(unitId, out int goal)) return true;
+            if (!ClaimAreas.TryGetValue(goal, out var area)) return true;
+            return math.distancesq(at, area.centre) <= area.radius * area.radius;
+        }
         /// <summary>v0.21 part 2 §6: what the managers want built this think (cleared each think; the timeline picks from them).</summary>
         public readonly List<Want> Wants = new List<Want>(32);
-        /// <summary>v0.21 part 2 §6.3: Builders added beyond its difficulty's while its backlog waits on Builders.</summary>
-        public int ExtraBuilders;
         /// <summary>v0.21 part 2 §8.3: unit ids answering an alarm (the army leaves them alone).</summary>
         public readonly HashSet<int> Responding = new HashSet<int>();
         /// <summary>v0.21 §7.2: the regions it grows into forward bases (set by the Spending manager).</summary>
@@ -225,6 +268,23 @@ namespace WAR2D.Ai
         /// <summary>v0.21 §6: its attack group's unit ids and target, as of the army's last think (posts and raids leave them alone).</summary>
         public readonly HashSet<int> InAttack = new HashSet<int>();
         public int2 AttackTarget;
+        /// <summary>v0.21 part 3 §10: the sure forecast it defends against: its lane, where it comes in, until when, how strong (set by the forecast manager).</summary>
+        public int ForecastLane = -1;
+        public float2 ForecastSpot;
+        public double ForecastUntil = double.NegativeInfinity;
+        public float ForecastStrength;
+        /// <summary>v0.21 part 3 §10: an unsure forecast wants a scouting run now.</summary>
+        public bool RescoutWanted;
+        /// <summary>v0.21 part 3 §9: unit-control actions it proposed so far (dev reads).</summary>
+        public int ControlActions;
+        /// <summary>v0.21 part 3 §12: forces the ally manager asks the force commander for this think (help, a joint push).</summary>
+        public readonly List<ForceAsk> ForceAsks = new List<ForceAsk>(2);
+        /// <summary>v0.21 part 3 §12: set by the ally manager: whether an ally task is still live, and whether a joint push may go now.</summary>
+        public System.Func<ForceGroup, bool> AllyLive, AllyReady;
+        public bool AllyTaskLive(ForceGroup f) => AllyLive != null && AllyLive(f);
+        public bool AllyGo(ForceGroup f) => AllyReady == null || AllyReady(f);
+        /// <summary>v0.21 part 3 §7: unit ids in a force the force commander runs (escort, clear, pincer, ally help, joint push; every other manager leaves them alone).</summary>
+        public readonly HashSet<int> Tasked = new HashSet<int>();
         /// <summary>Unit ids the Scouting manager uses (the army leaves them alone).</summary>
         public readonly HashSet<int> Scouts = new HashSet<int>();
 
@@ -249,6 +309,7 @@ namespace WAR2D.Ai
             Builders.Clear();
             IdleBuilders.Clear();
             Combat.Clear();
+            UnitIndex.Clear();
             BuildRequests.Clear();
             UnitRequests.Clear();
             Wants.Clear();
@@ -292,6 +353,7 @@ namespace WAR2D.Ai
             for (int i = 0; i < view.OwnUnits.Count; i++)
             {
                 AiUnit u = view.OwnUnits[i];
+                UnitIndex[u.Id] = i;
                 if ((uint)u.Type < (uint)UnitCount.Length) UnitCount[(int)u.Type]++;
                 UnitConfig config = UnitOf(u.Type);
                 if (config != null) upkeep += config.RunningCost;
@@ -436,8 +498,8 @@ namespace WAR2D.Ai
         /// and Builders, and turns the best into requests (<see cref="RequestBuilding"/>) when they can start soon.
         /// <paramref name="need"/>: 0 to 1, how far below its target; <paramref name="urgency"/>: extra weight (a deficit, an alarm).
         /// </summary>
-        public void Want(WantCategory category, BuildingType type, int2 near, float radius, float need, int key, int gap = 0, int lane = -1, float urgency = 0f) =>
-            Wants.Add(new Want { Category = category, Type = type, Near = near, Radius = radius, Need = need, Key = key, Gap = gap, Lane = lane, Urgency = urgency });
+        public void Want(WantCategory category, BuildingType type, int2 near, float radius, float need, int key, int gap = 0, int lane = -1, float urgency = 0f, int goal = 0) =>
+            Wants.Add(new Want { Category = category, Type = type, Near = near, Radius = radius, Need = need, Key = key, Gap = gap, Lane = lane, Urgency = urgency, GoalId = goal });
 
         /// <summary>
         /// Its own buildings of a type within a square of half-side <paramref name="radius"/> around a point (blueprints and
@@ -450,6 +512,15 @@ namespace WAR2D.Ai
                 if (b.OwnerId == ai.Owner && !b.Ghost && b.Type == type && math.cmax(math.abs((float2)b.Anchor - at)) <= radius) n++;
             foreach (PendingBuilding p in Pending)
                 if (p.Type == type && math.cmax(math.abs((float2)p.Anchor - at)) <= radius) n++;
+            return n;
+        }
+
+        /// <summary>2026-11-24: its own finished buildings of a type in the same square as <see cref="CountNear"/> (no blueprints or pending).</summary>
+        public int FinishedNear(BuildingType type, float2 at, float radius)
+        {
+            int n = 0;
+            foreach (AiBuilding b in View.Buildings)
+                if (b.OwnerId == ai.Owner && !b.Ghost && b.Type == type && b.Progress >= 100 && math.cmax(math.abs((float2)b.Anchor - at)) <= radius) n++;
             return n;
         }
 

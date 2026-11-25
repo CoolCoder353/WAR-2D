@@ -28,6 +28,19 @@ public class AiDiplomacyTests
         return world;
     }
 
+    /// <summary><see cref="World(AiDifficulty, IAiManager[])"/> with the policy's peace temperament set (every difficulty shares it).</summary>
+    private static AiSandbox World(AiDifficulty difficulty, AiPeace peace, params IAiManager[] managers)
+    {
+        var world = new AiSandbox(256, 5);
+        world.Game.Ai.Policy.Peace = peace;
+        AiPolicy.ResolveAll(world.Game.Ai);
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.State = GameState.Playing;
+        world.DiplomacyOn = true;
+        world.MakeBrain(difficulty, AiStyle.Balanced, managers);
+        return world;
+    }
+
     /// <summary>A spot next to the AI's HQ (in its sight).</summary>
     private static float2 Near(AiSandbox world, float dx = 3f, float dy = 3f) => (float2)world.Sites[0] + new float2(dx, dy);
 
@@ -67,23 +80,23 @@ public class AiDiplomacyTests
     [Test]
     public void PeaceComesAfterPeaceSecondsOfSharedVisionWithoutAHit()
     {
-        AiSandbox world = World(AiDifficulty.Easy, new DiplomacyManager());
+        AiSandbox world = World(AiDifficulty.Easy, AiPeace.Always, new DiplomacyManager());
         world.Run(2.0);
         world.SharesWithAi.Add(world.Enemy);
         world.Run(PeaceSeconds(world) - 5.0);
         Assert.That(world.AiAttacks, Has.Member(world.Enemy), "not before PeaceSeconds");
         world.Run(10.0);
-        Assert.That(AtPeace(world, world.Enemy), Is.True, "Easy takes peace: it stops attacking and shares vision back");
+        Assert.That(AtPeace(world, world.Enemy), Is.True, "peace taken: it stops attacking and shares vision back");
     }
 
     [Test]
     public void NoPeaceWithoutSharedVisionOrWithDiplomacyOff()
     {
-        AiSandbox world = World(AiDifficulty.Easy, new DiplomacyManager());
+        AiSandbox world = World(AiDifficulty.Easy, AiPeace.Always, new DiplomacyManager());
         world.Run(PeaceSeconds(world) * 2);
         Assert.That(world.AiAttacks, Has.Member(world.Enemy), "an enemy who doesn't share vision is never offered peace");
 
-        AiSandbox off = World(AiDifficulty.Easy, new DiplomacyManager());
+        AiSandbox off = World(AiDifficulty.Easy, AiPeace.Always, new DiplomacyManager());
         off.DiplomacyOn = false;
         off.SharesWithAi.Add(off.Enemy);
         off.Run(PeaceSeconds(off) * 2);
@@ -93,7 +106,7 @@ public class AiDiplomacyTests
     [Test]
     public void AHitRestartsThePeaceWait()
     {
-        AiSandbox world = World(AiDifficulty.Easy, new DiplomacyManager());
+        AiSandbox world = World(AiDifficulty.Easy, AiPeace.Always, new DiplomacyManager());
         int mine = world.AddUnit(world.Ai, UnitType.Tank, Near(world));
         int theirs = world.AddUnit(world.Enemy, UnitType.Tank, Near(world, 5f, 3f));
         world.SharesWithAi.Add(world.Enemy);
@@ -106,16 +119,16 @@ public class AiDiplomacyTests
     }
 
     [Test]
-    public void NormalRefusesPeaceWhenClearlyWinningAndTakesItOtherwise()
+    public void UnlessWinningRefusesPeaceWhenClearlyWinningAndTakesItOtherwise()
     {
-        AiSandbox winning = World(AiDifficulty.Normal, new DiplomacyManager());
+        AiSandbox winning = World(AiDifficulty.Normal, AiPeace.UnlessWinning, new DiplomacyManager());
         Army(winning, winning.Ai, 20, -8f);
         Army(winning, winning.Enemy, 2, 4f);
         winning.SharesWithAi.Add(winning.Enemy);
         winning.Run(PeaceSeconds(winning) + 10.0);
-        Assert.That(winning.AiAttacks, Has.Member(winning.Enemy), "Normal won't take peace from someone it is clearly beating");
+        Assert.That(winning.AiAttacks, Has.Member(winning.Enemy), "UnlessWinning won't take peace from someone it is clearly beating");
 
-        AiSandbox even = World(AiDifficulty.Normal, new DiplomacyManager());
+        AiSandbox even = World(AiDifficulty.Normal, AiPeace.UnlessWinning, new DiplomacyManager());
         Army(even, even.Ai, 10, -6f);
         Army(even, even.Enemy, 10, 3f);
         even.SharesWithAi.Add(even.Enemy);
@@ -156,7 +169,7 @@ public class AiDiplomacyTests
     public void ABetrayalMeansWarAtOnceAndAGrudge()
     {
         var manager = new DiplomacyManager();
-        AiSandbox world = World(AiDifficulty.Easy, manager);
+        AiSandbox world = World(AiDifficulty.Easy, AiPeace.Always, manager);
         int mine = world.AddUnit(world.Ai, UnitType.Tank, Near(world));
         int theirs = world.AddUnit(world.Enemy, UnitType.Tank, Near(world, 5f, 3f));
         world.SharesWithAi.Add(world.Enemy);
@@ -179,14 +192,14 @@ public class AiDiplomacyTests
     [Test]
     public void AGiftFromANonTeammateHalvesThePeaceWaitOnce()
     {
-        AiSandbox world = World(AiDifficulty.Easy, new DiplomacyManager());
+        AiSandbox world = World(AiDifficulty.Easy, AiPeace.Always, new DiplomacyManager());
         world.SharesWithAi.Add(world.Enemy);
         world.PendingAlerts.Add(new AiAlert { Kind = AlertKind.GiftReceived, OtherOwnerId = world.Enemy, Amount = 100f, Time = world.Time });
         world.Run(PeaceSeconds(world) * 0.5 + 3.0);
         Assert.That(AtPeace(world, world.Enemy), Is.True, "half the wait after a gift (O6)");
 
         var twice = new DiplomacyManager();
-        AiSandbox again = World(AiDifficulty.Easy, twice);
+        AiSandbox again = World(AiDifficulty.Easy, AiPeace.Always, twice);
         again.Run(1.0);
         again.PendingAlerts.Add(new AiAlert { Kind = AlertKind.GiftReceived, OtherOwnerId = again.Enemy, Amount = 100f, Time = again.Time });
         again.Run(1.0);
@@ -222,13 +235,19 @@ public class AiDiplomacyTests
     }
 
     [Test]
-    public void EasyNeverGiftsAndNobodyGiftsBelowTheSurplus()
+    public void NoGiftsWithGiftsSurplusOffOrBelowTheSurplus()
     {
-        AiSandbox easy = World(AiDifficulty.Easy, new DiplomacyManager());
+        var easy = new AiSandbox(256, 5);
+        easy.Game.Ai.Policy.GiftsSurplus = false;
+        AiPolicy.ResolveAll(easy.Game.Ai);
+        easy.AddBuilding(easy.Ai, BuildingType.Base, easy.Sites[0]);
+        easy.State = GameState.Playing;
+        easy.DiplomacyOn = true;
+        easy.MakeBrain(AiDifficulty.Easy, AiStyle.Balanced, new DiplomacyManager());
         easy.AddPlayer(Mate, 0);
         easy.Resources = 9000f;
         easy.Run(150.0);
-        Assert.That(easy.Gifts, Is.Empty, "Easy never gifts (O5: Normal and Hard only)");
+        Assert.That(easy.Gifts, Is.Empty, "no gifts with GiftsSurplus off");
 
         AiSandbox poor = World(AiDifficulty.Hard, new DiplomacyManager());
         poor.AddPlayer(Mate, 0);
@@ -249,7 +268,7 @@ public class AiDiplomacyTests
         Assert.That(rows, Is.EquivalentTo(new[] { nameof(TeamView.Attacking), nameof(TeamView.SharingWith), nameof(TeamView.SharedWithMe), nameof(TeamView.TerrainChanged) }));
 
         // An enemy who quietly stopped attacking it (their row, which it can't see) but doesn't share vision gets no peace.
-        AiSandbox world = World(AiDifficulty.Easy, new DiplomacyManager());
+        AiSandbox world = World(AiDifficulty.Easy, AiPeace.Always, new DiplomacyManager());
         world.Run(PeaceSeconds(world) * 2);
         Assert.That(world.AiAttacks, Has.Member(world.Enemy));
     }
@@ -257,7 +276,7 @@ public class AiDiplomacyTests
     [Test]
     public void APeaceBetweenAllSurvivorsEndsTheMatchAsAWin()
     {
-        AiSandbox world = World(AiDifficulty.Easy, new DiplomacyManager());
+        AiSandbox world = World(AiDifficulty.Easy, AiPeace.Always, new DiplomacyManager());
         // The enemy (a person) has stopped attacking the AI and shares vision with it.
         var enemyAttacks = new HashSet<int>();
         world.SharesWithAi.Add(world.Enemy);
