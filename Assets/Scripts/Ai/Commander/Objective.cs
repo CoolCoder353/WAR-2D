@@ -1,0 +1,86 @@
+using System.Collections.Generic;
+using Unity.Mathematics;
+
+namespace WAR2D.Ai
+{
+    /// <summary>v0.21.3 §4.2: a concrete job with a place, a value, a deadline and a plan.</summary>
+    public sealed class Objective
+    {
+        /// <summary>The objective's id.</summary>
+        public int Id;
+        /// <summary>What is planned.</summary>
+        public ObjectiveKind Kind;
+        /// <summary>The lasting purpose it serves.</summary>
+        public AmbitionKind Ambition;
+        /// <summary>The tile it is about.</summary>
+        public int2 At;
+        /// <summary>The region it is about (-1 none).</summary>
+        public int Region = -1;
+        /// <summary>The lane it is about (-1 none).</summary>
+        public int Lane = -1;
+        /// <summary>The enemy or ally owner it is about (0 none).</summary>
+        public int Owner;
+        /// <summary>A target building or force id it is about (0 none).</summary>
+        public int Target;
+        /// <summary>True when Owner is an ally rather than an enemy.</summary>
+        public bool Ally;
+        /// <summary>The aim of a Capability objective.</summary>
+        public CapabilityKind Capability;
+        /// <summary>Army: the strength wanted.</summary>
+        public float Strength;
+        /// <summary>Army: the time it is wanted by.</summary>
+        public double By = double.PositiveInfinity;
+        /// <summary>How much the objective is worth.</summary>
+        public float Value;
+        /// <summary>When it was proposed.</summary>
+        public double Proposed;
+        /// <summary>When it started (NaN until it does).</summary>
+        public double Started = double.NaN;
+        /// <summary>When it must end by (infinity: no deadline).</summary>
+        public double Deadline = double.PositiveInfinity;
+        /// <summary>When it ended (NaN until it does).</summary>
+        public double Ended = double.NaN;
+        /// <summary>The chosen method's plan (null until one is chosen).</summary>
+        public Plan Plan;
+        /// <summary>Methods tried and failed for this objective (not tried again until it is re-proposed after ending).</summary>
+        public readonly HashSet<string> Failed = new HashSet<string>();
+        /// <summary>The state of the objective.</summary>
+        public ObjectiveState State;
+        /// <summary>Why it ended.</summary>
+        public ObjectiveEnd End;
+        /// <summary>Under way for real (Builders or a force on their way): can't be outscored.</summary>
+        public bool Committed;
+        /// <summary>A Commit mistake: broken assumptions are tolerated until this time.</summary>
+        public double GraceUntil = double.NegativeInfinity;
+        /// <summary>The objective that asked for it (an Army for a Destroy base), 0 none.</summary>
+        public int Parent;
+        /// <summary>A short text for the log.</summary>
+        public string Detail = "";
+        /// <summary>Set when the objective was seen in the latest planning pass.</summary>
+        internal bool Seen;
+        /// <summary>True while the objective is under way.</summary>
+        public bool Running => State == ObjectiveState.Running;
+
+        /// <summary>Builds the key that identifies the same objective across proposals.</summary>
+        /// <param name="kind">The objective kind.</param>
+        /// <param name="region">The region (-1 none).</param>
+        /// <param name="lane">The lane (-1 none).</param>
+        /// <param name="owner">The owner it is about.</param>
+        /// <param name="target">The target id.</param>
+        /// <param name="cap">The capability aim.</param>
+        /// <param name="ally">True when the owner is an ally.</param>
+        public static long KeyOf(ObjectiveKind kind, int region, int lane, int owner, int target, CapabilityKind cap, bool ally) =>
+            ((long)kind << 56) ^ ((long)(region + 1) << 44) ^ ((long)(lane + 1) << 36) ^ ((long)(byte)cap << 32) ^ (uint)(owner * 7919 + target * 31 + (ally ? 1 : 0));
+
+        /// <summary>The key of this objective.</summary>
+        internal long Key => KeyOf(Kind, Region, Lane, Owner, Target, Capability, Ally);
+
+        /// <summary>A short description for the log.</summary>
+        public override string ToString() => Kind switch
+        {
+            ObjectiveKind.Capability => $"Capability {Capability}",
+            ObjectiveKind.Army => $"Army {Strength:0} by {By:0}s",
+            _ => Region >= 0 ? $"{Kind} region {Region}" : Lane >= 0 ? $"{Kind} lane {Lane}" : $"{Kind} {At.x},{At.y}",
+        };
+    }
+}
