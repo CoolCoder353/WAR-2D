@@ -5,6 +5,17 @@ namespace WAR2D.Ai
     /// <summary>v0.21.3 §6.3: one step of a plan.</summary>
     public sealed class Step
     {
+        /// <summary>
+        /// The <see cref="Building"/> of a Place step that builds a wall line (walls are tiles, not a building type). Its
+        /// <see cref="At"/> is the line's centre (<see cref="WallLine.Centre"/>) and its <see cref="Count"/> the line's lane
+        /// in the layout holding it: the Builder executor finds the line as the wall line of that layout whose centre is
+        /// At, else the one nearest At (a redraw may move it a little).
+        /// </summary>
+        public const BuildingType Wall = BuildingType.None;
+
+        /// <summary>True for a Place step that builds a wall line (<see cref="Wall"/>).</summary>
+        public bool IsWall => Kind == StepKind.Place && Building == Wall;
+
         /// <summary>What the step asks an executor to do.</summary>
         public StepKind Kind;
         /// <summary>What the step reserves in the projection.</summary>

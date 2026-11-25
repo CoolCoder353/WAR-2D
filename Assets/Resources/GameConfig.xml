@@ -480,6 +480,12 @@
         <Support><AllyAttacked>1.5</AllyAttacked><AllyPush>0.8</AllyPush></Support>  <!-- per ally: AllyAttacked x its worth threatened / its worth + AllyPush for a push it could join -->
       </Ambitions>
       <Methods>                                <!-- method weights by name: <Method name="TakeRegion.Full">1</Method> (phase 4 lists every method) -->
+        <Method name="TakeRegion.Full">1</Method>      <!-- claim Builders, Miner, turret on the lane plot, wall line, Radar; x (1 + threat at the region) -->
+        <Method name="TakeRegion.Quick">1</Method>     <!-- claim Builders, Miner only; x (1 + share the bank is under BankHigh) -->
+        <Method name="TakeRegion.Forward">1</Method>   <!-- Full plus a producer; only with the bank over BankHigh and under MaxForwardBases -->
+        <Method name="HoldLane.Turrets">1</Method>     <!-- a turret on each free turret plot of the lane, at once -->
+        <Method name="HoldLane.Wall">1</Method>        <!-- the lane's wall line and a turret; lanes up to MaxWallSpan -->
+        <Method name="HoldLane.Guard">1</Method>       <!-- a force of the lane threat x DefendMargin posted at the lane -->
       </Methods>
     </Commander>
     <Layout>  <!-- v0.21 part 2: base layouts -->

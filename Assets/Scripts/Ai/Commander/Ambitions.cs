@@ -206,7 +206,7 @@ namespace WAR2D.Ai
         }
 
         /// <summary>A forecast that counts: of an attack on its own bases, sure enough, within reach and not long past.</summary>
-        private static bool Counts(AiContext ai, in AttackForecast f) =>
+        internal static bool Counts(AiContext ai, in AttackForecast f) =>
             f.ForOwner == ai.Owner && f.Confidence >= ai.Config.Commander.ForecastConfidence
             && f.When >= ai.Now - ai.Config.Commander.PincerSlack * 3f && f.When - ai.Now <= ai.Difficulty.ForecastSeconds;
 
@@ -221,10 +221,18 @@ namespace WAR2D.Ai
         /// The enemy forces it believes in, seen within <c>EventMemorySeconds</c>, each weighed by e^(-distance /
         /// <paramref name="scale"/>) from a point.
         /// </summary>
-        private float Near(AiContext ai, float2 at, float scale)
+        private float Near(AiContext ai, float2 at, float scale) => ForcesNear(ai, forces, at, scale);
+
+        /// <summary>
+        /// The enemy forces in <paramref name="forces"/> (a read of <see cref="Beliefs.Forces"/>), seen within
+        /// <c>EventMemorySeconds</c>, each weighed by e^(-distance / <paramref name="scale"/>) from a point (the ambitions'
+        /// lane threat, and the methods' threat at a place).
+        /// </summary>
+        public static float ForcesNear(AiContext ai, IReadOnlyList<BelievedForce> forces, float2 at, float scale)
         {
             float sum = 0f;
             double memory = ai.Board.EventMemorySeconds;
+            scale = math.max(1f, scale);
             for (int i = 0; i < forces.Count; i++)
             {
                 BelievedForce f = forces[i];

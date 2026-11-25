@@ -45,6 +45,28 @@ namespace WAR2D.Ai
             return null;
         }
 
+        /// <summary>
+        /// v0.21.3 §4.3: the layout a method plans a base by. The home layout for the home region; else the region's drawn
+        /// layout; else a draft drawn now for a region it doesn't hold yet (a Take region plan's plots), kept for
+        /// <see cref="MinRedrawSeconds"/> so the methods tried for one objective, and the executor that carries out their
+        /// steps soon after, read the same plots. A draft is not in <see cref="All"/>: its corridors reach placement only
+        /// once the region is claimed and drawn for real. Null for a region out of range, or home before it is drawn.
+        /// </summary>
+        public BaseLayout OfOrDraft(AiContext ai, int region)
+        {
+            AiState state = ai.State;
+            if (region == state.RegionAt(state.Home)) return Home;
+            BaseLayout l = Of(region);
+            if (l != null) return l;
+            if (region < 0 || ai.View == null || region >= ai.View.Regions.Length) return null;
+            if (drafts.TryGetValue(region, out l) && ai.Now - l.DrawnAt < MinRedrawSeconds) return l;
+            l = DrawRegion(ai, region);
+            drafts[region] = l;
+            return l;
+        }
+
+        private readonly Dictionary<int, BaseLayout> drafts = new Dictionary<int, BaseLayout>();
+
         /// <summary>The layout whose square holds a tile (home first), or null.</summary>
         public BaseLayout At(int2 tile)
         {
