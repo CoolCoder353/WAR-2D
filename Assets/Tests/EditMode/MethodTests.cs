@@ -455,7 +455,9 @@ public class MethodTests
     public void ArmyExpandProductionOnlyProducesWhatItsProducersWillMake()
     {
         var (_, ai) = Brain();
-        ai.Style.ArmyMix = new Dictionary<UnitType, float> { { UnitType.Tank, 1f }, { UnitType.Heavy, 4f }, { UnitType.Digger, 1f }, { UnitType.Bomber, 1f } };
+        ai.Style.ArmyMix = new Dictionary<UnitType, float> { { UnitType.Tank, 1f }, { UnitType.Heavy, 8f }, { UnitType.Digger, 1f }, { UnitType.Bomber, 1f } };
+        // Heavy weighs 8 of 11 so it still clearly beats the Siege workshop's types (2 of 11) once its load is halved by the
+        // Heavy factory already being a blueprint (8/11 / 2 against 2/11 / 1): no near tie decided by rounding.
         HaveProducers(ai, BuildingType.Barracks);
         Objective o = Army(ai, 100000f, ai.Now + 60);
         IMethod m = Method(ai, "Army.ExpandProduction");
@@ -549,6 +551,36 @@ public class MethodTests
         Assert.That(c.Started, Is.GreaterThanOrEqualTo(1));
         Assert.That(c.Ends.GetValueOrDefault(ObjectiveEnd.NoLongerNeeded), Is.GreaterThanOrEqualTo(1), "its parent never ran");
         Assert.That(c.Finished, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void ARunningKnowKeepsItsWatchAndItsSightingForAsLongAsItRuns()
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c);
+        world.Brain.SetDials(1f, 0f);
+        c.Register(new FakeExecutor { Result = StepState.Running });
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.SeeAll = false;
+        int2 far = world.Sites[0];
+        foreach (int2 s in world.Sites) if (math.distancesq((float2)s, (float2)world.Sites[0]) > math.distancesq((float2)far, (float2)world.Sites[0])) far = s;
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f, far) };
+        world.Run(6.0);
+        Objective know = c.All.FirstOrDefault(x => x.Kind == ObjectiveKind.Know && x.Running);
+        Assert.That(know, Is.Not.Null, "the Know objective runs");
+        for (int t = 0; t < 30; t++)   // 300 s, nobody calls LastSeenAt; a sighting at about 200 s
+        {
+            know.Committed = true;     // the fake executor never finishes it: keep the deadline out of this test
+            world.SeeAll = t == 19;
+            world.Run(10.0);
+        }
+        world.SeeAll = false;
+        Assert.That(know.Running, Is.True);
+        Assert.That(world.Brain.Context.Board.LastSeenAt(far), Is.GreaterThan(know.Started), "the watch outlived its 120 s expiry and kept the sighting");
     }
 
     [Test]

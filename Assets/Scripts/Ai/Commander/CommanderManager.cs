@@ -175,6 +175,8 @@ namespace WAR2D.Ai
             {
                 Objective o = objectives[i];
                 if (!o.Running) continue;
+                // A Know's watch lives as long as its objective (a probe may walk longer than a watch's expiry).
+                if (o.Kind == ObjectiveKind.Know) ai.Board.Watch(o.At);
                 long key = o.Key;
                 // The parent the objective had before this round's proposal overwrites it (v0.21.3 §4.3).
                 bool orphan = o.Kind == ObjectiveKind.Army && o.Parent != 0 && !ParentRunning(o.Parent);
