@@ -56,6 +56,8 @@ namespace WAR2D.Ai
         public int Parent;
         /// <summary>A short text for the log.</summary>
         public string Detail = "";
+        /// <summary>Destroy base: an ally pushes the same target, so the plan joins it (the Joint method reads this).</summary>
+        public bool Joint;
         /// <summary>Set when the objective was seen in the latest planning pass.</summary>
         internal bool Seen;
         /// <summary>When the commander last checked its plan (plans are checked oldest first).</summary>

@@ -809,8 +809,8 @@ namespace Config
     }
 
     /// <summary>
-    /// Eliminate: per enemy, <c>Base × our projected strength / max(1, their believed army + DefenceWeight × their known
-    /// defence)</c>, + <c>AllyPushBonus</c> when an ally pushes them.
+    /// Eliminate: per enemy, with r = our strength now / max(1, their believed army + DefenceWeight × their known defence),
+    /// <c>Base × 2r / (1 + r)</c>, + <c>AllyPushBonus</c> when an ally pushes them.
     /// </summary>
     public class AiEliminateConfig
     {
@@ -819,6 +819,8 @@ namespace Config
         public float ArmyLeadSeconds;
         /// <summary>An enemy base last seen longer ago than this is scouted again (a Know objective).</summary>
         public float KnowFreshSeconds;
+        /// <summary>Each objective's worth against the ambition's value (Destroy base 1).</summary>
+        public float ArmyWorth, KnowWorth, StrikeWorth, BreachWorth;
     }
 
     /// <summary>
@@ -828,6 +830,8 @@ namespace Config
     public class AiSurviveConfig
     {
         public float Base, ThreatWeight, ForecastWeight, LossWeight;
+        /// <summary>Believed enemy strength on a lane at or under this is no threat (about three of the cheapest fighting unit).</summary>
+        public float ThreatMin;
         /// <summary>A lane threat (0..1) above this, lacking its turrets, is held (a Hold lane objective).</summary>
         public float HoldThreat;
         /// <summary>Its defence Army's strength is the threat's times this.</summary>

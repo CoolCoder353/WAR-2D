@@ -173,6 +173,39 @@ public class CommanderLoopTests
         Assert.That(AiStyleConfig.AmbitionNames, Is.EqualTo(System.Enum.GetNames(typeof(AmbitionKind))));
     }
 
+    [Test]
+    public void EliminateStaysUnderTwiceItsWeightWithAnHqAndNoArmy()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher);
+        world.ThinkNow(); world.Run(2.0);
+        world.State = GameState.Playing;
+        world.AddBuilding(world.Enemy, BuildingType.Base, world.Sites[1]);
+        for (int i = 0; i < 10; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)world.Sites[0] + new float2(4 + i % 5, 4 + i / 5));
+        world.RevealAll();
+        world.Run(6.0);
+        AiStyleConfig style = world.Brain.Context.Style;
+        float weight = world.Game.Ai.Commander.Ambitions.Eliminate.Base * style.AmbitionLeanOf((int)AmbitionKind.Eliminate) * style.OpeningOf((int)AmbitionKind.Eliminate);
+        float value = world.Brain.Context.Commander.AmbitionValue(AmbitionKind.Eliminate);
+        Assert.Less(value, 2f * weight, "2r / (1 + r) stays under 2 however weak the enemy");
+        Assert.Greater(value, weight, "ten Tanks against an HQ with no army is better than parity");
+    }
+
+    [Test]
+    public void AFarScoutInTheOpeningHoldsNoLane()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced);
+        world.ThinkNow(); world.Run(2.0);
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.AddUnit(world.Enemy, UnitType.Scout, (float2)world.Sites[1]);
+        world.Run(10.0);
+        Assert.AreEqual(0, world.Brain.Context.Commander.StartedByKind.GetValueOrDefault(ObjectiveKind.HoldLane));
+        Assert.AreEqual(0f, world.Brain.Context.Commander.AmbitionValue(AmbitionKind.Survive) - world.Game.Ai.Commander.Ambitions.Survive.Base * world.Brain.Context.Style.AmbitionLeanOf((int)AmbitionKind.Survive), 1e-4f,
+            "one Scout is under ThreatMin: no lane threat");
+    }
+
     [Test, Ignore("needs phase 4")]
     public void ThreatOnALaneRaisesSurviveAndProposesHoldLane()
     {

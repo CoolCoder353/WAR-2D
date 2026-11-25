@@ -944,22 +944,27 @@ namespace Config
             if (e != null)
             {
                 const string ce = c + " Eliminate";
-                Known(e, ce, errors, "Base", "DefenceWeight", "AllyPushBonus", "ArmyLeadSeconds", "KnowFreshSeconds");
+                Known(e, ce, errors, "Base", "DefenceWeight", "AllyPushBonus", "ArmyLeadSeconds", "KnowFreshSeconds", "ArmyWorth", "KnowWorth", "StrikeWorth", "BreachWorth");
                 a.Eliminate.Base = Float(e, "Base", ce, errors, min: 0, max: 100);
                 a.Eliminate.DefenceWeight = Float(e, "DefenceWeight", ce, errors, min: 0, max: 100);
                 a.Eliminate.AllyPushBonus = Float(e, "AllyPushBonus", ce, errors, min: 0, max: 100);
                 a.Eliminate.ArmyLeadSeconds = Float(e, "ArmyLeadSeconds", ce, errors, min: 0, max: 3600);
                 a.Eliminate.KnowFreshSeconds = Float(e, "KnowFreshSeconds", ce, errors, min: 1, max: 3600);
+                a.Eliminate.ArmyWorth = Float(e, "ArmyWorth", ce, errors, min: 0, max: 1);
+                a.Eliminate.KnowWorth = Float(e, "KnowWorth", ce, errors, min: 0, max: 1);
+                a.Eliminate.StrikeWorth = Float(e, "StrikeWorth", ce, errors, min: 0, max: 1);
+                a.Eliminate.BreachWorth = Float(e, "BreachWorth", ce, errors, min: 0, max: 1);
             }
             XmlNode v = Require(node, "Survive", errors);
             if (v != null)
             {
                 const string cv = c + " Survive";
-                Known(v, cv, errors, "Base", "ThreatWeight", "ForecastWeight", "LossWeight", "HoldThreat", "DefendMargin", "DefendValue");
+                Known(v, cv, errors, "Base", "ThreatWeight", "ForecastWeight", "LossWeight", "ThreatMin", "HoldThreat", "DefendMargin", "DefendValue");
                 a.Survive.Base = Float(v, "Base", cv, errors, min: 0, max: 100);
                 a.Survive.ThreatWeight = Float(v, "ThreatWeight", cv, errors, min: 0, max: 100);
                 a.Survive.ForecastWeight = Float(v, "ForecastWeight", cv, errors, min: 0, max: 100);
                 a.Survive.LossWeight = Float(v, "LossWeight", cv, errors, min: 0, max: 100);
+                a.Survive.ThreatMin = Float(v, "ThreatMin", cv, errors, min: 0, max: 1e6f);
                 a.Survive.HoldThreat = Float(v, "HoldThreat", cv, errors, min: 0, max: 1);
                 a.Survive.DefendMargin = Float(v, "DefendMargin", cv, errors, min: 0.1f, max: 10);
                 a.Survive.DefendValue = Float(v, "DefendValue", cv, errors, min: 0, max: 1e6f);

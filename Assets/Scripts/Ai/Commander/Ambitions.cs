@@ -11,20 +11,27 @@ namespace WAR2D.Ai
     /// of play, its style's opening factor (§4.3), and proposes objectives to the commander
     /// (<see cref="CommanderManager.Propose"/>) worth its value times their own worth (at most 1):
     /// <list type="bullet">
-    /// <item><b>Eliminate</b>: per enemy on its attack mask that its units can reach, <c>Base × its projected strength /
-    /// max(1, their believed army + DefenceWeight × their believed defence)</c>, plus <c>AllyPushBonus</c> when an ally pushes
-    /// them. It picks the best (a Choice mistake: one of the top three) and proposes Destroy base on their HQ, an Army to beat
-    /// them, a Breach capability when walls are in the way, Know when their base is unknown or its record old, and Strike
-    /// on their least-defended expansion when its raiders beat that by the attack advantage. In the opening it also proposes
-    /// the style's first Army (its first producer's units).</item>
+    /// <item><b>Eliminate</b>: per enemy on its attack mask, still in, that its units can reach, with r = its strength now /
+    /// max(1, their believed army + DefenceWeight × their believed defence): <c>Base × 2r / (1 + r)</c> (1 at parity, under 2,
+    /// 0 with no army), plus <c>AllyPushBonus</c> when an ally pushes them. It picks the best (a Choice mistake: one of the
+    /// top three) and proposes Destroy base on their HQ, an Army to beat them, a Breach capability when walls are in the
+    /// way, Know when their base is unknown or its record old, and Strike on their least-defended expansion when its
+    /// raiders beat that by the attack advantage, each at its worth (<c>ArmyWorth</c>, <c>BreachWorth</c>, ...). Knowing
+    /// them and the opening's first Army (its first producer's units) are wanted before it has an army: they count the
+    /// ambition at least at parity.</item>
     /// <item><b>Survive</b>: <c>Base + ThreatWeight × the top lane threat + ForecastWeight × the trusted forecast's strength /
-    /// its own + LossWeight × the worth it lost in RecoverSeconds / its worth</c>. It proposes Hold lane on each lane over
-    /// <c>HoldThreat</c> lacking its turrets, Defend (worth <c>DefendValue</c>) for each base attacked or forecast, and an
-    /// Army of the threat × <c>DefendMargin</c> when its own is short of that.</item>
+    /// its own + LossWeight × the worth it lost in RecoverSeconds / its worth</c>. A lane's threat is the enemy forces it
+    /// believes in, seen within <c>EventMemorySeconds</c>, weighed by nearness on the scale of <c>DefendRadius</c>, over
+    /// its own strength, once they exceed <c>ThreatMin</c>. It proposes Hold lane on each lane over <c>HoldThreat</c>
+    /// lacking its turrets or its wall line, Defend (worth <c>DefendValue</c>; one per base) for each base attacked (until
+    /// <c>AlarmQuietSeconds</c> after the last sighting) or forecast, and an Army of the threat × <c>DefendMargin</c> when
+    /// its own is short of that.</item>
     /// <item><b>Prosper</b>: <c>Base × the share its income is short of IncomeWant + BankWeight × bank / BankRef</c>. It
     /// proposes Take region on the best <c>ExpandCandidates</c> regions by <see cref="RegionScore"/> no ally claims.</item>
     /// <item><b>Support</b>: per ally, <c>AllyAttacked × the share of its worth threatened + AllyPush × (a push it could
-    /// join)</c>. For the best ally it proposes Defend (the ally's) and a joint Destroy base on the ally's target.</item>
+    /// join)</c>. For the best ally it proposes Defend (the ally's) and a joint Destroy base on the ally's target's HQ
+    /// (under the same key as Eliminate's, <see cref="Objective.Joint"/> set), or Know that owner when no HQ of theirs is
+    /// believed.</item>
     /// </list>
     /// Every enemy reading goes through <see cref="AiContext.Beliefs"/>, so its hallucinations act here. Values are finite
     /// and at least 0. Subclass it (tests) to propose other objectives.
@@ -56,6 +63,9 @@ namespace WAR2D.Ai
         private BuildingType openingProducer = BuildingType.None;
         private float openingUnit;
         private string openingDetail = "";
+        /// <summary>This round's beliefs, read once (the lists Beliefs rebuilds on each read).</summary>
+        private IReadOnlyList<BelievedForce> forces;
+        private IReadOnlyList<BelievedBuilding> believed;
 
         /// <summary>The enemy Eliminate chose last round (-1 none; dev reads).</summary>
         public int Enemy { get; private set; } = -1;
@@ -73,6 +83,8 @@ namespace WAR2D.Ai
             AiAmbitionsConfig cfg = ai.Config.Commander.Ambitions;
             bool opening = ai.State.PlayingSeconds < cfg.OpeningSeconds;
             float own = StrengthEstimate.Own(ai.Game, view, float2.zero, 0f);
+            forces = ai.Beliefs.Forces;
+            believed = ai.Beliefs.Buildings;
             values[(int)AmbitionKind.Survive] = Survive(ai, c, cfg, own, Factor(ai, AmbitionKind.Survive, opening));
             values[(int)AmbitionKind.Prosper] = Prosper(ai, c, cfg, Factor(ai, AmbitionKind.Prosper, opening));
             values[(int)AmbitionKind.Support] = Support(ai, c, cfg, Factor(ai, AmbitionKind.Support, opening));
@@ -98,23 +110,23 @@ namespace WAR2D.Ai
             TeamView view = ai.View;
             AiState state = ai.State;
             double now = ai.Now;
-            float scale = math.max(1f, ai.Config.Play.ExpansionDistanceScale);
+            float scale = math.max(1f, ai.Config.Play.DefendRadius);
 
-            // Lane threats: the enemy forces it believes in, by nearness to where each lane leaves its base, over its own
-            // strength; half again on the lanes it expects attacks by (the axes' scores).
+            // Lane threats: the enemy forces it believes in (seen lately), by nearness to where each lane leaves its base,
+            // over its own strength once over ThreatMin; half again on the lanes it expects attacks by (the axes' scores).
             List<ThreatAxes.Axis> axes = ai.Board.Axes.Axes;
             float top = 0f, topStrength = 0f;
             for (int i = 0; i < axes.Count; i++)
             {
                 float e = Near(ai, axes[i].Spot, scale);
-                float t = e / math.max(1f, e + own) * (1f + math.saturate(axes[i].Score)) * 0.5f;
+                float t = LaneThreat(e, own, axes[i].Score, s.ThreatMin);
                 if (t > top) { top = t; topStrength = e; }
             }
             if (axes.Count == 0)
             {
                 float e = Near(ai, state.Home, scale);
-                top = e / math.max(1f, e + own);
-                topStrength = e;
+                top = LaneThreat(e, own, 1f, s.ThreatMin);
+                topStrength = top > 0f ? e : 0f;
             }
 
             // Trusted forecasts of attacks on its own bases.
@@ -142,13 +154,13 @@ namespace WAR2D.Ai
 
             float value = Clean(factor * (s.Base + s.ThreatWeight * top + s.ForecastWeight * forecastMax / math.max(1f, own) + s.LossWeight * lost / math.max(1f, worth)));
 
-            // Defend: each base attacked now (threats it has reacted to, seen this round) ...
+            // Defend: each base attacked (threats it has reacted to, until AlarmQuietSeconds after the last sighting) ...
             int home = state.RegionAt(state.Home);
             attacked.Clear();
             foreach (KeyValuePair<int, Threat> e in ai.Board.Threats)
             {
                 Threat th = e.Value;
-                if (!ai.Board.IsActionable(th) || now - th.LastSeen > ai.Config.Commander.AmbitionSeconds) continue;
+                if (!ai.Board.IsActionable(th) || now - th.LastSeen > ai.Config.Defence.AlarmQuietSeconds) continue;
                 int region = state.RegionAt(th.Near);
                 if (region != home && !state.BaseRegions.Contains(region)) continue;
                 int k = -1;
@@ -158,16 +170,16 @@ namespace WAR2D.Ai
             }
             foreach ((int region, int2 at, int _) in attacked)
                 c.Propose(ObjectiveKind.Defend, AmbitionKind.Survive, Clean(s.DefendValue), at, region, detail: "attacked");
-            // ... and each trusted forecast of an attack on it, by its lane.
+            // ... and each trusted forecast of an attack on it: one Defend per base (lane -1), the lane in its detail.
             if (trusted)
                 for (int i = 0; i < forecasts.Forecasts.Count; i++)
                 {
                     AttackForecast f = forecasts.Forecasts[i];
                     if (Counts(ai, f))
-                        c.Propose(ObjectiveKind.Defend, AmbitionKind.Survive, Clean(s.DefendValue), (int2)math.floor(f.Spot), f.Region, f.Lane, detail: "forecast");
+                        c.Propose(ObjectiveKind.Defend, AmbitionKind.Survive, Clean(s.DefendValue), (int2)math.floor(f.Spot), f.Region, detail: $"forecast, lane {f.Lane}");
                 }
 
-            // Hold lane: each lane over HoldThreat lacking its turrets (one already held stays proposed while threatened).
+            // Hold lane: each lane over HoldThreat lacking its turrets or its wall line (one already held stays proposed while threatened).
             if (top > 0f)
             {
                 int turrets = math.max(1, ai.Style.Turrets);
@@ -176,18 +188,20 @@ namespace WAR2D.Ai
                 {
                     ThreatAxes.Axis a = axes[i];
                     float e = Near(ai, a.Spot, scale);
-                    float t = e / math.max(1f, e + own) * (1f + math.saturate(a.Score)) * 0.5f;
+                    float t = LaneThreat(e, own, a.Score, s.ThreatMin);
                     if (t <= s.HoldThreat) continue;
-                    if (state.FinishedNear(BuildingType.GunTurret, a.Spot, spread) >= turrets && !c.Running(ObjectiveKind.HoldLane, a.Region, a.Lane)) continue;
+                    if (state.FinishedNear(BuildingType.GunTurret, a.Spot, spread) >= turrets && !WallUnfinished(ai, a) && !c.Running(ObjectiveKind.HoldLane, a.Region, a.Lane)) continue;
                     c.Propose(ObjectiveKind.HoldLane, AmbitionKind.Survive, Clean(value * t / top), (int2)math.floor(a.Spot), a.Region, a.Lane, detail: "threatened");
                 }
             }
 
-            // Army: what the threat needs (by the forecast's time), when its own is short of it.
+            // Army: what the threat needs when its own is short of it: urgent while a base is attacked (ten reaction times),
+            // else by the forecast's time.
             float need = math.max(topStrength, forecastMax) * s.DefendMargin;
             bool threatened = top > s.HoldThreat || attacked.Count > 0 || forecastMax > 0f;
+            double by = attacked.Count > 0 ? now + ai.Difficulty.ReactionSeconds * 10.0 : math.max(forecastWhen, now);
             if (threatened && need > own)
-                c.Propose(ObjectiveKind.Army, AmbitionKind.Survive, value, (int2)math.floor(state.Home), strength: Clean(need), by: math.max(forecastWhen, now), detail: "defence");
+                c.Propose(ObjectiveKind.Army, AmbitionKind.Survive, value, (int2)math.floor(state.Home), strength: Clean(need), by: by, detail: "defence");
             return value;
         }
 
@@ -196,18 +210,51 @@ namespace WAR2D.Ai
             f.ForOwner == ai.Owner && f.Confidence >= ai.Config.Commander.ForecastConfidence
             && f.When >= ai.Now - ai.Config.Commander.PincerSlack * 3f && f.When - ai.Now <= ai.Difficulty.ForecastSeconds;
 
-        /// <summary>The enemy forces it believes in, each weighed by e^(-distance / <paramref name="scale"/>) from a point.</summary>
-        private static float Near(AiContext ai, float2 at, float scale)
+        /// <summary>
+        /// A lane's threat (0..1): its believed enemy strength <paramref name="e"/> over itself and <paramref name="own"/>,
+        /// 0 until <paramref name="e"/> exceeds <paramref name="min"/>; half again on a lane the axes expect attacks by.
+        /// </summary>
+        private static float LaneThreat(float e, float own, float score, float min) =>
+            e <= min ? 0f : e / math.max(1f, e + own) * (1f + math.saturate(score)) * 0.5f;
+
+        /// <summary>
+        /// The enemy forces it believes in, seen within <c>EventMemorySeconds</c>, each weighed by e^(-distance /
+        /// <paramref name="scale"/>) from a point.
+        /// </summary>
+        private float Near(AiContext ai, float2 at, float scale)
         {
             float sum = 0f;
-            IReadOnlyList<BelievedForce> forces = ai.Beliefs.Forces;
+            double memory = ai.Board.EventMemorySeconds;
             for (int i = 0; i < forces.Count; i++)
             {
                 BelievedForce f = forces[i];
-                if (!ai.View.IsEnemy(f.Owner)) continue;
+                if (!ai.View.IsEnemy(f.Owner) || ai.Now - f.LastSeen > memory) continue;
                 sum += f.Strength * math.exp(-math.distance(f.Centre, at) / scale);
             }
             return sum;
+        }
+
+        /// <summary>
+        /// True when a walling style's layout has a wall line for this lane (one of its top <c>WallLanes</c>) and a tile of
+        /// it isn't a finished wall. The layout's lanes are its own (by direction): the one nearest the axis's direction.
+        /// </summary>
+        private static bool WallUnfinished(AiContext ai, in ThreatAxes.Axis a)
+        {
+            if (!ai.Style.Walls || ai.Style.WallLanes <= 0) return false;
+            BaseLayout layout = a.Region == ai.State.RegionAt(ai.State.Home) ? ai.Layouts.Home : ai.Layouts.Of(a.Region);
+            if (layout == null) return false;
+            int best = -1;
+            float bestDot = 0f;
+            for (int i = 0; i < layout.LaneDirs.Count; i++)
+            {
+                float d = math.dot(layout.LaneDirs[i], a.Dir);
+                if (d > bestDot) { bestDot = d; best = i; }
+            }
+            if (best < 0 || best >= ai.Style.WallLanes || best >= layout.Walls.Count) return false;
+            WallLine line = layout.Walls[best];
+            if (line == null) return false;
+            foreach (int2 t in line.Tiles) if (ai.View.TileAt(t) != TileType.PlayerWall) return true;
+            return false;
         }
 
         // ---- Prosper ----
@@ -219,7 +266,6 @@ namespace WAR2D.Ai
             AiState state = ai.State;
             float want = math.max(1f, p.IncomeWantAt0 + p.IncomeWantPerMinute * (float)(state.PlayingSeconds / 60.0));
             float value = Clean(factor * (p.Base * math.max(0f, want - state.Income) / want + p.BankWeight * math.max(0f, view.Resources) / math.max(1f, p.BankRef)));
-            if (value <= 0f) return value;
 
             // Take region: the best regions to take that are not its bases, not packaged yet, and no ally's; a region it is
             // taking stays proposed (while an enemy hasn't taken it: its score falls to 0).
@@ -234,13 +280,13 @@ namespace WAR2D.Ai
                 if (score > 0f) regions.Add((i, score));
             }
             if (regions.Count == 0) return value;
-            // The best ExpandCandidates by score, and any it is taking whatever its rank.
+            // The best ExpandCandidates by score (none at value 0), and any it is taking whatever its rank or value.
             regions.Sort(ByScore);
             float best = math.max(1e-6f, regions[0].Score);
             for (int i = 0; i < regions.Count; i++)
             {
                 (int r, float score) = regions[i];
-                if (i >= p.ExpandCandidates && !c.Running(ObjectiveKind.TakeRegion, r)) continue;
+                if ((i >= p.ExpandCandidates || value <= 0f) && !c.Running(ObjectiveKind.TakeRegion, r)) continue;
                 AiRegion region = view.Regions[r];
                 c.Propose(ObjectiveKind.TakeRegion, AmbitionKind.Prosper, Clean(value * math.min(1f, score / best)), region.Centre, r, detail: "gems");
             }
@@ -312,16 +358,23 @@ namespace WAR2D.Ai
                 c.Propose(ObjectiveKind.Defend, AmbitionKind.Support, value, (int2)math.floor(bestSpot), state.RegionAt(bestSpot), owner: best, ally: true, detail: "ally attacked");
             if (bestJoin)
             {
-                int2 target = bestPost.PushTarget;
-                c.Propose(ObjectiveKind.DestroyBase, AmbitionKind.Support, value, target, state.RegionAt((float2)target + 0.5f), owner: bestPost.PushOwner, detail: "joint");
+                // The ally's target's HQ, under Eliminate's key for it (joint); with no HQ of theirs believed, find it first.
+                int enemy = bestPost.PushOwner;
+                Read(enemy, out BelievedBuilding hq, out bool hasHq, out int2 _, out bool _);
+                if (hasHq)
+                    c.Propose(ObjectiveKind.DestroyBase, AmbitionKind.Support, value, hq.Anchor, state.RegionAt((float2)hq.Anchor + 0.5f, 8f), owner: enemy, target: hq.Id, joint: true, detail: "joint");
+                else
+                {
+                    int2 target = bestPost.PushTarget;
+                    c.Propose(ObjectiveKind.Know, AmbitionKind.Support, Clean(value * cfg.Eliminate.KnowWorth), target, state.RegionAt((float2)target + 0.5f, 8f), owner: enemy, detail: "the ally's target");
+                }
             }
             return value;
         }
 
         /// <summary>An enemy force it believes in, seen within <paramref name="memory"/> seconds, within <paramref name="radius"/> of a point.</summary>
-        private static bool EnemyNear(AiContext ai, float2 at, float radius, double memory)
+        private bool EnemyNear(AiContext ai, float2 at, float radius, double memory)
         {
-            IReadOnlyList<BelievedForce> forces = ai.Beliefs.Forces;
             for (int i = 0; i < forces.Count; i++)
             {
                 BelievedForce f = forces[i];
@@ -357,29 +410,30 @@ namespace WAR2D.Ai
             TeamView view = ai.View;
             AiState state = ai.State;
             double now = ai.Now;
-            // Its projected strength: its army now and what its spare income buys by the time an army is wanted.
-            float projected = own + math.max(0f, state.Income - state.Upkeep) * e.ArmyLeadSeconds;
             FindAllies(ai);
 
-            // The enemies: players on its attack mask still in, and any owner it believes it saw that it attacks.
+            // The enemies: players on its attack mask still in, and any owner it believes it saw that it attacks (never one
+            // out of the match).
             owners.Clear();
             foreach (AiPlayer p in view.Players)
                 if (p.OwnerId != ai.Owner && !p.Eliminated && view.IsEnemy(p.OwnerId) && !owners.Contains(p.OwnerId)) owners.Add(p.OwnerId);
             foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
-                if (view.IsEnemy(b.OwnerId) && !owners.Contains(b.OwnerId)) owners.Add(b.OwnerId);
+                if (view.IsEnemy(b.OwnerId) && !owners.Contains(b.OwnerId) && !Out(view, b.OwnerId)) owners.Add(b.OwnerId);
             foreach (ArmySighting s in ai.Beliefs.Armies)
-                if (view.IsEnemy(s.OwnerId) && !owners.Contains(s.OwnerId)) owners.Add(s.OwnerId);
+                if (view.IsEnemy(s.OwnerId) && !owners.Contains(s.OwnerId) && !Out(view, s.OwnerId)) owners.Add(s.OwnerId);
 
             enemies.Clear();
             int2 homeTile = (int2)math.floor(state.Home);
             foreach (int owner in owners)
             {
-                Read(ai, owner, out BelievedBuilding _, out bool _, out int2 where, out bool located);
+                Read(owner, out BelievedBuilding _, out bool _, out int2 where, out bool located);
                 if (located && ai.Reach != null && ai.Reach.Query(homeTile, where, view.Tiles, ai.WallCostFn, null, out _, snap: 8) == Reach.Cut) continue;
                 float theirs = Theirs(ai, owner, e, out bool known);
-                // An enemy it knows nothing of yet is taken as its equal.
-                if (!known) theirs = projected;
-                float v = e.Base * projected / math.max(1f, theirs);
+                // Like with like: its strength now over theirs as believed now (an enemy it knows nothing of yet is taken as
+                // its equal), squashed to 2r / (1 + r): 1 at parity, under 2, 0 with no army.
+                if (!known) theirs = own;
+                float r = own / math.max(1f, theirs);
+                float v = e.Base * 2f * r / (1f + r);
                 if (AllyPushes(ai, owner)) v += e.AllyPushBonus;
                 enemies.Add((owner, Clean(v)));
             }
@@ -403,26 +457,29 @@ namespace WAR2D.Ai
             }
             lastEnemy = chosen;
 
-            if (opening || OpeningArmyRunning(c, state)) ProposeOpeningArmy(ai, c, state, value);
-            if (chosen < 0 || value <= 0f) return value;
-            ProposeAgainst(ai, c, e, chosen, value);
+            // Knowing its enemy and the opening's first Army are wanted before it has an army: at least at parity.
+            float parity = Clean(math.max(value, e.Base * factor));
+            if (opening || OpeningArmyRunning(c, state)) ProposeOpeningArmy(ai, c, state, Clean(parity * e.ArmyWorth));
+            if (chosen < 0) return value;
+            ProposeAgainst(ai, c, e, chosen, value, parity, own);
             return value;
         }
 
         /// <summary>
         /// The objectives against the chosen enemy: Destroy base on its HQ with an Army to beat it (and a Breach capability
-        /// when walls are in the way), Know when its base is unknown or old news, Strike on its least-defended expansion.
+        /// when walls are in the way), Know when its base is unknown or old news, Strike on its least-defended expansion. Each
+        /// is worth the ambition's value × its kind's worth (Know at least at parity); with value 0 only Know is proposed.
         /// </summary>
-        private void ProposeAgainst(AiContext ai, CommanderManager c, AiEliminateConfig e, int enemy, float value)
+        private void ProposeAgainst(AiContext ai, CommanderManager c, AiEliminateConfig e, int enemy, float value, float parity, float own)
         {
             TeamView view = ai.View;
             AiState state = ai.State;
             double now = ai.Now;
             int2 homeTile = (int2)math.floor(state.Home);
-            Read(ai, enemy, out BelievedBuilding hq, out bool hasHq, out int2 _, out bool _);
+            Read(enemy, out BelievedBuilding hq, out bool hasHq, out int2 _, out bool _);
             float theirs = Theirs(ai, enemy, e, out bool _);
 
-            if (hasHq)
+            if (hasHq && value > 0f)
             {
                 int region = state.RegionAt((float2)hq.Anchor + 0.5f, 8f);
                 c.Propose(ObjectiveKind.DestroyBase, AmbitionKind.Eliminate, value, hq.Anchor, region, owner: enemy, target: hq.Id);
@@ -431,22 +488,28 @@ namespace WAR2D.Ai
                 for (int i = 0; i < all.Count && parent == null; i++)
                 {
                     Objective o = all[i];
-                    if (o.Running && o.Kind == ObjectiveKind.DestroyBase && o.Owner == enemy && o.Detail != "joint") parent = o;
+                    if (o.Running && o.Kind == ObjectiveKind.DestroyBase && o.Owner == enemy) parent = o;
                 }
+                // The Army that beats them, wanted ArmyLeadSeconds after the Destroy base started; its projected strength
+                // sizes the time: when its spare income can't raise it by then, it is wanted when it can.
+                float need = Clean(math.max(1f, theirs) * ai.Policy.AttackAdvantage);
                 double by = parent != null ? parent.Started + e.ArmyLeadSeconds : now + e.ArmyLeadSeconds;
-                c.Propose(ObjectiveKind.Army, AmbitionKind.Eliminate, value, hq.Anchor, owner: enemy, strength: Clean(math.max(1f, theirs) * ai.Policy.AttackAdvantage),
-                          by: by, parent: parent?.Id ?? 0);
+                float spare = state.Income - state.Upkeep;
+                float projected = own + math.max(0f, spare) * (float)math.max(0.0, by - now);
+                if (need > projected && spare > 0f) by = now + (need - own) / spare;
+                c.Propose(ObjectiveKind.Army, AmbitionKind.Eliminate, Clean(value * e.ArmyWorth), hq.Anchor, owner: enemy, strength: need, by: by, parent: parent?.Id ?? 0);
                 if (ai.Reach != null && ai.Reach.Query(homeTile, hq.Anchor, view.Tiles, ai.WallCostFn, null, out _, snap: 8) == Reach.Walled)
-                    c.Propose(ObjectiveKind.Capability, AmbitionKind.Eliminate, value, hq.Anchor, capability: CapabilityKind.Breach, detail: "walls in the way");
+                    c.Propose(ObjectiveKind.Capability, AmbitionKind.Eliminate, Clean(value * e.BreachWorth), hq.Anchor, capability: CapabilityKind.Breach, detail: "walls in the way");
             }
 
             if (!hasHq || now - hq.LastSeen > e.KnowFreshSeconds)
             {
-                if (hasHq) c.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, value, hq.Anchor, state.RegionAt((float2)hq.Anchor + 0.5f, 8f), owner: enemy, target: hq.Id, detail: "their base, old news");
-                else if (GuessBase(ai, enemy, out int2 site)) c.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, value, site, state.RegionAt(site, 8f), owner: enemy, detail: "their base");
+                float know = Clean(parity * e.KnowWorth);
+                if (hasHq) c.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, know, hq.Anchor, state.RegionAt((float2)hq.Anchor + 0.5f, 8f), owner: enemy, target: hq.Id, detail: "their base, old news");
+                else if (GuessBase(ai, enemy, out int2 site)) c.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, know, site, state.RegionAt(site, 8f), owner: enemy, detail: "their base");
             }
 
-            if (hasHq) ProposeStrike(ai, c, enemy, hq, value);
+            if (hasHq && value > 0f) ProposeStrike(ai, c, enemy, hq, Clean(value * e.StrikeWorth));
         }
 
         /// <summary>Strike on the enemy's least-defended expansion (a Miner away from its HQ) when its raiders beat that defence by the attack advantage.</summary>
@@ -494,12 +557,11 @@ namespace WAR2D.Ai
         /// What it believes of an enemy: its HQ (a Base building it believes in), and where it is (the HQ, else any building
         /// of theirs it believes in).
         /// </summary>
-        private static void Read(AiContext ai, int owner, out BelievedBuilding hq, out bool hasHq, out int2 where, out bool located)
+        private void Read(int owner, out BelievedBuilding hq, out bool hasHq, out int2 where, out bool located)
         {
             hq = default;
             hasHq = located = false;
             where = default;
-            IReadOnlyList<BelievedBuilding> believed = ai.Beliefs.Buildings;
             for (int i = 0; i < believed.Count; i++)
             {
                 BelievedBuilding b = believed[i];
@@ -536,6 +598,13 @@ namespace WAR2D.Ai
             return Clean(army + e.DefenceWeight * defence);
         }
 
+        /// <summary>True when <paramref name="owner"/> is a player out of the match.</summary>
+        private static bool Out(TeamView view, int owner)
+        {
+            foreach (AiPlayer p in view.Players) if (p.OwnerId == owner) return p.Eliminated;
+            return false;
+        }
+
         /// <summary>True when an allied AI pushes <paramref name="enemy"/> now (its post on the board).</summary>
         private bool AllyPushes(AiContext ai, int enemy)
         {
@@ -559,7 +628,6 @@ namespace WAR2D.Ai
             float r2 = ai.Config.Play.BaseRadius * ai.Config.Play.BaseRadius;
             float best = float.MaxValue;
             bool found = false;
-            IReadOnlyList<BelievedBuilding> believed = ai.Beliefs.Buildings;
             foreach (int2 s in view.HqSites)
             {
                 float2 at = (float2)s;
