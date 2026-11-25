@@ -218,6 +218,44 @@ namespace Config
     /// The policy (&lt;Ai&gt;&lt;Policy&gt;, AI overhaul §2 to §6): the best play the managers know. Hard plays it as is; the
     /// other difficulties play it through their handicaps (<see cref="AiPolicy.Resolve"/>).
     /// </summary>
+    /// <summary>v0.21.3 §3.2: the kinds of mistake an AI makes. Hallucinations bend beliefs; judgment and attention bend choices and checks. No misinputs.</summary>
+    public enum AiMistake : byte
+    {
+        /// <summary>Hallucination: an enemy's strength estimated high or low.</summary>
+        Misjudge,
+        /// <summary>Hallucination: an enemy army's makeup read with one seen type's share moved to another seen type.</summary>
+        Misread,
+        /// <summary>Hallucination: something seen destroyed or gone is still believed there for a while.</summary>
+        Stale,
+        /// <summary>Hallucination: a sighting dropped from memory early.</summary>
+        Forget,
+        /// <summary>Judgment: a method or target picked by weighted chance among the top three.</summary>
+        Choice,
+        /// <summary>Judgment: an attack starts without its advantage, or a retreat check is missed.</summary>
+        Timing,
+        /// <summary>Judgment: a broken assumption tolerated for a while before repair.</summary>
+        Commit,
+        /// <summary>Judgment: one purchase skips the upkeep check.</summary>
+        Upkeep,
+        /// <summary>Attention: a plan, force or base left out of this think's checks.</summary>
+        Skip,
+        /// <summary>Attention: an alarm noticed late.</summary>
+        Late,
+        /// <summary>Attention: an idle Builder or producer not noticed for a while.</summary>
+        Idle,
+    }
+
+    /// <summary>One mistake kind's numbers (<c>&lt;Policy&gt;&lt;Mistakes&gt;</c>): it fires with chance <c>1 − e^(−Rate × Mistakes)</c>.</summary>
+    public class AiMistakeConfig
+    {
+        /// <summary>The kind's rate: the chance is 1 − e^(−Rate × Mistakes), so roughly Rate × Mistakes while small and never above 1.</summary>
+        public float Rate;
+        /// <summary>How far off an estimate may be at chance 1 (a share; Misjudge, Misread).</summary>
+        public float MaxSpread;
+        /// <summary>How long a lasting mistake may last at chance 1, in seconds (Stale, Commit, Late, Idle).</summary>
+        public float Seconds;
+    }
+
     public class AiPolicyConfig
     {
         // ---- economy ----
@@ -263,8 +301,8 @@ namespace Config
         public float RetreatAdvantage;
         /// <summary>Home's advantage over a threat above which the rest of the army counter-attacks.</summary>
         public float CounterAttackAdvantage;
-        /// <summary>Estimate noise at Mistakes 1: an estimate is multiplied by a factor in 1 ± mistakes × this.</summary>
-        public float EstimateNoise;
+        /// <summary>v0.21.3 §3.2: the mistake kinds, one entry per <see cref="AiMistake"/> (replaces EstimateNoise, which is <see cref="AiMistake.Misjudge"/>).</summary>
+        public Dictionary<AiMistake, AiMistakeConfig> Mistakes = new Dictionary<AiMistake, AiMistakeConfig>();
         /// <summary>Extra targets a splash hit is counted against.</summary>
         public float SplashTargets;
         /// <summary>v0.20: the share of an Artillery's shells that land on a target that keeps moving (the rest it dodges).</summary>

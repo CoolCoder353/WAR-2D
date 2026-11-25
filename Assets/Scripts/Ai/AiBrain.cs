@@ -20,7 +20,7 @@ namespace WAR2D.Ai
             game ??= ConfigLoader.LoadConfig();
             Owner = owner;
             Difficulty = config.GetDifficulty(difficulty);
-            Dice = new AiDice(seed, Difficulty.Mistakes, config.Policy.SlipSeconds);
+            Dice = new AiDice(seed, Difficulty.Mistakes, config.Policy.SlipSeconds, config.Policy.Mistakes);
             Variation = new AiVariation(Dice, config.Policy);
             foreach (AiStyle s in PlayedStyles) styles[s] = Variation.Apply(config.GetStyle(s));
             AiStyle start = style == AiStyle.Random ? AiStyle.Balanced : style;
@@ -149,7 +149,7 @@ namespace WAR2D.Ai
                 ["raids"] = Manager<RaidManager>()?.Raids ?? 0,
                 ["raiding"] = Manager<RaidManager>()?.Active ?? false,
                 ["banked"] = s.Banked,
-                ["slips"] = Dice.Slips,
+                ["slips"] = Dice.Total,
                 ["killed"] = Board.EnemyLost,
                 ["lost"] = Board.OwnLost,
                 ["enemyGuess"] = Guesses(),
@@ -336,7 +336,7 @@ namespace WAR2D.Ai
             Thinks++;
             Context.View = view;
             Budget.Refill(view.Time);
-            Context.Attentive = Dice.Next() >= Difficulty.Mistakes; // a mistake: this think skips its army micro
+            Context.Attentive = !Context.Mistake(AiMistake.Skip, "army micro", windowed: false); // a mistake: this think skips its army micro
             long b0 = System.Diagnostics.Stopwatch.GetTimestamp();
             Board.Observe(view);
             if (view.State == GameState.Playing && !double.IsNaN(lastViewTime)) Earned += view.Income * (view.Time - lastViewTime);

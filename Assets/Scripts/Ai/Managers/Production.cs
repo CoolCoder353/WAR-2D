@@ -46,13 +46,13 @@ namespace WAR2D.Ai
                 // Money piling up: army producers keep a whole batch queued (production capacity it already has).
                 int ahead = state.Banked && p.Type != BuildingType.Base ? ai.Config.Play.QueueBatch : ai.Config.Play.QueueAhead;
                 if (p.Queued >= ahead) continue;
-                if (!slipped && ai.Slip(AiSlip.Production)) { slipped = true; continue; }
+                if (!slipped && ai.Mistake(AiMistake.Idle, "producer not refilled")) { slipped = true; continue; }
                 UnitType want = Requested(state, p.Type);
                 bool forArmy = false, modelPick = false;
                 if (want == UnitType.None && state.OpeningDone && p.Type != BuildingType.Base)
                 {
                     // v0.21 part 3 §8: the fight model's pick, else (a mistake, or nothing expected) the style's mix.
-                    want = hasExpected && ai.Dice.Next() >= ai.Difficulty.Mistakes ? FightChoice(ai, state, p.Type) : UnitType.None;
+                    want = hasExpected && !ai.Mistake(AiMistake.Choice, "style mix instead of the model pick", windowed: false) ? FightChoice(ai, state, p.Type) : UnitType.None;
                     if (want == UnitType.None) want = ArmyChoice(state, p.Type, army);
                     else modelPick = true;
                     forArmy = true;

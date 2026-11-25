@@ -65,11 +65,16 @@ namespace WAR2D.Ai
         /// <summary>False on a think whose army micro slipped (a <c>Mistakes</c> roll; Hard never slips).</summary>
         public bool Attentive { get; internal set; } = true;
 
-        /// <summary>True when this kind of decision slips now (<see cref="AiDice.Slip"/>).</summary>
-        public bool Slip(AiSlip kind) => Dice.Slip(kind, Now);
+        /// <summary>v0.21.3 §3.2: true when this kind of mistake happens now; logged when it does.</summary>
+        public bool Mistake(AiMistake kind, string what = null, bool windowed = true)
+        {
+            if (!Dice.Roll(kind, Now, windowed)) return false;
+            Log.Add(Now, AiLogKind.Mistake, Manager, (int)kind, int2.zero, () => what == null ? kind.ToString() : $"{kind}: {what}");
+            return true;
+        }
 
-        /// <summary>A factor to multiply a fight estimate by: 1 with no mistakes (Hard), off by up to <c>Mistakes</c> × <c>EstimateNoise</c>.</summary>
-        public float Noise() => Dice.Noise(Difficulty.Mistakes, Config.Policy.EstimateNoise);
+        /// <summary>A factor to multiply an estimate by: 1 with no mistakes, off by up to this kind's spread.</summary>
+        public float Noise(AiMistake kind = AiMistake.Misjudge) => Dice.Noise(kind);
 
         /// <summary>Every AI number (<c>GameConfig.xml</c> &lt;Ai&gt;).</summary>
         public AiConfig Config { get; }

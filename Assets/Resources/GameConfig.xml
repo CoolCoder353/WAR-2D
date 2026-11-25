@@ -564,7 +564,19 @@
       <AttackAdvantage>1.3</AttackAdvantage>         <!-- fight-model advantage (Lanchester: strength ratio) to attack; the style scales it -->
       <RetreatAdvantage>0.4</RetreatAdvantage>       <!-- local advantage below which it retreats -->
       <CounterAttackAdvantage>4</CounterAttackAdvantage> <!-- defending with this advantage, the rest of the army counter-attacks -->
-      <EstimateNoise>0.4</EstimateNoise>             <!-- at Mistakes 1 an estimate is off by up to this share (Hard: none) -->
+      <Mistakes>  <!-- v0.21.3 §3.2: a kind fires with chance 1 − e^(−Rate × Mistakes); MaxSpread: how far off at most; Seconds: how long at most -->
+        <Misjudge><Rate>1.15</Rate><MaxSpread>0.4</MaxSpread></Misjudge>
+        <Misread><Rate>1.15</Rate><MaxSpread>0.5</MaxSpread></Misread>
+        <Stale><Rate>1.15</Rate><Seconds>60</Seconds></Stale>
+        <Forget><Rate>0.6</Rate></Forget>
+        <Choice><Rate>1.15</Rate></Choice>
+        <Timing><Rate>1.15</Rate></Timing>
+        <Commit><Rate>1.15</Rate><Seconds>15</Seconds></Commit>
+        <Upkeep><Rate>1.15</Rate></Upkeep>
+        <Skip><Rate>0.6</Rate></Skip>
+        <Late><Rate>1.15</Rate><Seconds>3</Seconds></Late>
+        <Idle><Rate>1.15</Rate><Seconds>5</Seconds></Idle>
+      </Mistakes>
       <SplashTargets>1.5</SplashTargets>             <!-- extra targets a splash hit counts against -->
       <ShellHitShare>0.7</ShellHitShare>             <!-- v0.20: share of Artillery shells that land on a moving target (the rest are dodged) -->
       <RangeWeight>0.3</RangeWeight>                 <!-- damage bonus for a full range's lead -->

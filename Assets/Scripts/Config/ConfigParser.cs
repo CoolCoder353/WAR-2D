@@ -840,7 +840,8 @@ namespace Config
             p.AttackAdvantage = Float(node, "AttackAdvantage", c, errors, min: 0.1f, max: 100);
             p.RetreatAdvantage = Float(node, "RetreatAdvantage", c, errors, min: 0, max: 10);
             p.CounterAttackAdvantage = Float(node, "CounterAttackAdvantage", c, errors, min: 1, max: 1000);
-            p.EstimateNoise = Float(node, "EstimateNoise", c, errors, min: 0, max: 0.95f);
+            if (node.SelectSingleNode("EstimateNoise") != null) errors.Add($"{c}: <EstimateNoise> moved to <Mistakes><Misjudge><MaxSpread> (v0.21.3).");
+            Mistakes(node, p, errors);
             p.SplashTargets = Float(node, "SplashTargets", c, errors, min: 0, max: 20);
             p.ShellHitShare = Float(node, "ShellHitShare", c, errors, min: 0, max: 1);
             p.RangeWeight = Float(node, "RangeWeight", c, errors, min: 0, max: 10);
@@ -884,6 +885,29 @@ namespace Config
             p.EconomyShare = Float(node, "EconomyShare", c, errors, min: 0.05f, max: 0.95f);
             p.Variation = Float(node, "Variation", c, errors, min: 0, max: 0.9f);
             p.GatherAngle = Float(node, "GatherAngle", c, errors, min: 0, max: 90);
+        }
+
+        /// <summary>&lt;Policy&gt;&lt;Mistakes&gt; (v0.21.3 §3.2): one child per <see cref="AiMistake"/>, each with Rate and optional MaxSpread and Seconds.</summary>
+        private static void Mistakes(XmlNode policy, AiPolicyConfig p, List<string> errors)
+        {
+            const string c = "Ai mistakes";
+            XmlNode node = Require(policy, "Mistakes", errors);
+            if (node == null) return;
+            foreach (XmlNode child in node.ChildNodes)
+                if (child.NodeType == XmlNodeType.Element && !Enum.TryParse(child.Name, false, out AiMistake _))
+                    errors.Add($"{c}: unknown kind <{child.Name}>.");
+            foreach (AiMistake kind in Enum.GetValues(typeof(AiMistake)))
+            {
+                XmlNode k = node.SelectSingleNode(kind.ToString());
+                if (k == null) { errors.Add($"{c}: <{kind}> is missing."); continue; }
+                string ctx = $"{c} {kind}";
+                p.Mistakes[kind] = new AiMistakeConfig
+                {
+                    Rate = Float(k, "Rate", ctx, errors, min: 0, max: 100),
+                    MaxSpread = OptionalFloat(k, "MaxSpread", ctx, errors, 0, 1),
+                    Seconds = OptionalFloat(k, "Seconds", ctx, errors, 0, 600),
+                };
+            }
         }
 
         /// <summary>

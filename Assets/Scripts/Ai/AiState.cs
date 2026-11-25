@@ -424,7 +424,7 @@ namespace WAR2D.Ai
         public bool MayAddUpkeep(float upkeep)
         {
             if (!ai.Difficulty.KeepsUpkeepPaid || upkeep <= 0f) return true;
-            if (ai.Slip(AiSlip.Upkeep)) return true; // a slip: this purchase skips the check
+            if (ai.Mistake(AiMistake.Upkeep)) return true; // a slip: this purchase skips the check
             if (UpkeepTight) return false;
             float after = Upkeep + UpkeepAdded + upkeep;
             float shortfall = after - Income * Play.UpkeepIncomeShare;

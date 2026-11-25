@@ -3,7 +3,18 @@ using System.Collections.Generic;
 using Unity.Mathematics;
 
 /// <summary>What a line of an AI's decision log is about (v0.21 part 2 §3.1).</summary>
-public enum AiLogKind : byte { Strategy, Plan, Place, Cancel, Dropped, Order, Alarm, Goal, Force, Forecast, Lesson, Ally }
+public enum AiLogKind : byte
+{
+    Strategy, Plan, Place, Cancel, Dropped, Order, Alarm, Goal, Force, Forecast, Lesson, Ally,
+    /// <summary>v0.21.3: a broken assumption repaired.</summary>
+    Repair,
+    /// <summary>v0.21.3: a goal's method chosen.</summary>
+    Method,
+    /// <summary>v0.21.3: an objective ended without being done (distinct from <see cref="Dropped"/>, an action the budget dropped).</summary>
+    Drop,
+    /// <summary>v0.21.3: a mistake the AI made (<c>AiMistake</c> in the key).</summary>
+    Mistake,
+}
 
 /// <summary>Why an AI cancelled one of its blueprints or buildings (v0.21 part 2 §4).</summary>
 public enum AiCancelReason : byte

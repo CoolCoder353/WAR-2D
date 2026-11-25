@@ -89,36 +89,40 @@ public class AiOverhaulTests
     [Test]
     public void MistakesZeroNeverSlips()
     {
-        var dice = new AiDice(7, 0f, 10f);
-        for (int i = 0; i < 1000; i++) Assert.That(dice.Slip(AiSlip.Production, i * 11.0), Is.False);
+        var dice = new AiDice(7, 0f, 10f, Game().Ai.Policy.Mistakes);
+        for (int i = 0; i < 1000; i++) Assert.That(dice.Roll(AiMistake.Idle, i * 11.0), Is.False);
     }
 
     [Test]
     public void ASlipIsRolledAtMostOncePerWindowAtTheMistakeRate()
     {
-        var once = new AiDice(3, 1f, 10f);
-        Assert.That(once.Slip(AiSlip.Retreat, 0), Is.True, "the first ask in a window rolls");
-        Assert.That(once.Slip(AiSlip.Retreat, 5), Is.False, "later asks in it don't");
-        Assert.That(once.Slip(AiSlip.Target, 5), Is.True, "each kind has its own window");
-        var dice = new AiDice(11, 0.25f, 10f);
+        // A huge Mistakes makes every roll fire, so the window is what is tested.
+        var once = new AiDice(3, 1000f, 10f, Game().Ai.Policy.Mistakes);
+        Assert.That(once.Roll(AiMistake.Timing, 0), Is.True, "the first ask in a window rolls");
+        Assert.That(once.Roll(AiMistake.Timing, 5), Is.False, "later asks in it don't");
+        Assert.That(once.Roll(AiMistake.Choice, 5), Is.True, "each kind has its own window");
+        var dice = new AiDice(11, 0.25f, 10f, Game().Ai.Policy.Mistakes);
         int slips = 0;
-        for (int i = 0; i < 10000; i++) if (dice.Slip(AiSlip.Upkeep, i * 10.0)) slips++;
-        Assert.That(slips / 10000f, Is.EqualTo(0.25f).Within(0.03f));
+        for (int i = 0; i < 10000; i++) if (dice.Roll(AiMistake.Upkeep, i * 10.0)) slips++;
+        Assert.That(slips / 10000f, Is.EqualTo(dice.Chance(AiMistake.Upkeep)).Within(0.03f));
     }
 
     [Test]
     public void NoiseIsOneWithNoMistakesAndBoundedWithThem()
     {
-        var dice = new AiDice(5, 0f, 10f);
-        Assert.That(dice.Noise(0f, 0.4f), Is.EqualTo(1f));
-        for (int i = 0; i < 1000; i++) Assert.That(dice.Noise(0.5f, 0.4f), Is.InRange(0.8f, 1.2f));
+        var none = new AiDice(5, 0f, 10f, Game().Ai.Policy.Mistakes);
+        Assert.That(none.Noise(AiMistake.Misjudge), Is.EqualTo(1f));
+        var dice = new AiDice(5, 0.5f, 10f, Game().Ai.Policy.Mistakes);
+        float spread = dice.Spread(AiMistake.Misjudge);
+        Assert.That(spread, Is.GreaterThan(0f).And.LessThanOrEqualTo(0.4f));
+        for (int i = 0; i < 1000; i++) Assert.That(dice.Noise(AiMistake.Misjudge), Is.InRange(1f - spread, 1f + spread));
     }
 
     [Test]
     public void SeedZeroDoesNotVary()
     {
         AiConfig ai = Game().Ai;
-        var variation = new AiVariation(new AiDice(0, 0f, 10f), ai.Policy);
+        var variation = new AiVariation(new AiDice(0, 0f, 10f, ai.Policy.Mistakes), ai.Policy);
         AiStyleConfig style = ai.GetStyle(AiStyle.Balanced), varied = variation.Apply(style);
         Assert.That(variation.Varies, Is.False);
         Assert.AreEqual((style.FirstAttackSeconds, style.AttackArmySize, style.AttackIntervalSeconds), (varied.FirstAttackSeconds, varied.AttackArmySize, varied.AttackIntervalSeconds));
@@ -135,13 +139,13 @@ public class AiOverhaulTests
         float v = ai.Policy.Variation;
         for (uint seed = 1; seed <= 200; seed++)
         {
-            AiStyleConfig s = new AiVariation(new AiDice(seed, 0f, 10f), ai.Policy).Apply(style);
+            AiStyleConfig s = new AiVariation(new AiDice(seed, 0f, 10f, ai.Policy.Mistakes), ai.Policy).Apply(style);
             Assert.That(s.FirstAttackSeconds, Is.InRange(style.FirstAttackSeconds * (1f - v) - 1e-3f, style.FirstAttackSeconds * (1f + v) + 1e-3f));
             Assert.That(s.AttackArmySize, Is.InRange((int)math.floor(style.AttackArmySize * (1f - v)), (int)math.ceil(style.AttackArmySize * (1f + v))));
             foreach (KeyValuePair<UnitType, float> w in style.ArmyMix) Assert.That(s.ArmyMix[w.Key], Is.InRange(w.Value * (1f - v) - 1e-4f, w.Value * (1f + v) + 1e-4f));
             for (int k = 0; k < s.Lean.Length; k++) Assert.That(s.Lean[k], Is.InRange(style.Lean[k] * (1f - v) - 1e-4f, style.Lean[k] * (1f + v) + 1e-4f), "v0.21 part 2: leanings vary like the rest");
         }
-        AiStyleConfig a = new AiVariation(new AiDice(42, 0f, 10f), ai.Policy).Apply(style), b = new AiVariation(new AiDice(42, 0f, 10f), ai.Policy).Apply(style);
+        AiStyleConfig a = new AiVariation(new AiDice(42, 0f, 10f, ai.Policy.Mistakes), ai.Policy).Apply(style), b = new AiVariation(new AiDice(42, 0f, 10f, ai.Policy.Mistakes), ai.Policy).Apply(style);
         Assert.AreEqual((a.FirstAttackSeconds, a.AttackArmySize), (b.FirstAttackSeconds, b.AttackArmySize), "same seed, same AI");
         Assert.That(style.ArmyMix, Is.Not.SameAs(a.ArmyMix), "the config's style is never changed");
     }

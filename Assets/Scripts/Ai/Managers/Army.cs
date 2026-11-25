@@ -407,7 +407,7 @@ namespace WAR2D.Ai
             // v0.21 part 3 §10: an attack forecast soon that its home couldn't hold without the army: the push waits.
             if (!maxed && !counter && state.ForecastUntil > ai.Now && state.ForecastStrength > AiForces.Own(ai).Value * 0.5f) return false;
             // An attack-timing slip (AI overhaul §2.3): it goes without the advantage it wants.
-            bool slip = !maxed && ai.Slip(AiSlip.AttackTiming);
+            bool slip = !maxed && ai.Mistake(AiMistake.Timing, "attack without its advantage");
             float need = maxed || slip ? 0f : Need(ai);
             if (!ChooseTarget(ai, state.Home, state.AllyTargetOwner, need, out int id, out int owner, out int2 target)) return false;
             Force ours = AiForces.Own(ai);
@@ -659,7 +659,7 @@ namespace WAR2D.Ai
             foreach (ArmySighting army in ai.Board.Armies.Values)
                 Consider(0, army.OwnerId, (int2)math.floor(army.Centre), StrengthEstimate.Of(ai.Game, army));
             if (best <= 0f) return false;
-            bool slip = second > 0f && ai.Slip(AiSlip.Target);
+            bool slip = second > 0f && ai.Mistake(AiMistake.Choice, "second-best target");
             id = slip ? secondId : bestId;
             owner = slip ? secondOwner : bestOwner;
             target = slip ? secondAt : bestAt;
@@ -804,7 +804,7 @@ namespace WAR2D.Ai
                 // that) pulls back before it is spent, whatever the fight model says.
                 float lostSoFar = ai.Board.OwnLost - recordOwnLost, killedSoFar = ai.Board.EnemyLost - recordEnemyLost;
                 bool bleeding = recording && engaged && lostSoFar >= play.RetreatLossShare * recordValue && killedSoFar < ai.Policy.BadTrade * lostSoFar;
-                if (!maxed && ((!wholeWins && !theirs.Empty && localAdvantage < retreatAt) || bleeding) && !ai.Slip(AiSlip.Retreat))
+                if (!maxed && ((!wholeWins && !theirs.Empty && localAdvantage < retreatAt) || bleeding) && !ai.Mistake(AiMistake.Timing, "retreat check missed"))
                 {
                     if (bleeding) BleedRetreats++;
                     Note(ai, $"retreat group {group.Count} advantage {Shown(localAdvantage)}{(bleeding ? $", bleeding (lost {lostSoFar:F0}, killed {killedSoFar:F0})" : "")}");
