@@ -24,6 +24,8 @@ namespace WAR2D.Ai
         private readonly List<Objective> fitScratch = new List<Objective>(16);
         /// <summary>True once this think's projection holds the running plans (for trying methods).</summary>
         private bool prepared;
+        /// <summary>True when a plan was dropped, switched or left waiting since the projection was last rebuilt (step 5 rebuilds it).</summary>
+        private bool dirty;
 
         // ---- deadlines (step 4) ----
 
@@ -62,60 +64,89 @@ namespace WAR2D.Ai
             projection.Reset(ai.Now, view.Resources, s.Income, s.Upkeep, s.UpkeepReserve, s.Builders.Count, producerCounts, strength);
         }
 
-        /// <summary>Before methods are tried this think: the projection with every running plan reserved (once a think).</summary>
+        /// <summary>Before methods are tried this think: the projection with every running plan fitted (once a think).</summary>
         private void PrepareProjection(AiContext ai)
         {
             if (prepared) return;
             prepared = true;
-            Fit(ai, apply: false);
+            Fit(ai, forSearch: true);
         }
 
         /// <summary>
         /// True when a new plan for <paramref name="o"/> fits the projection beside the running plans and finishes before
-        /// the objective's deadline. A plan that fits keeps its reservation (later searches this think see it).
+        /// the objective's deadline. A plan that fits keeps its reservation and its steps' estimates (later searches this
+        /// think see it, and step 5 need not rebuild the projection for it); a newly fitted objective gets its deadline.
         /// </summary>
         private bool FitsNew(AiContext ai, Objective o, Plan p)
         {
             PrepareProjection(ai);
             projection.Snapshot();
-            double last = Reserve(ai, p, apply: false);
-            if (!double.IsNaN(last) && last <= o.Deadline) return true;
+            double last = Reserve(ai, p, apply: true);
+            if (!double.IsNaN(last) && last <= o.Deadline)
+            {
+                SetDeadline(ai, o, last);
+                return true;
+            }
             projection.Restore();
+            ClearStarts(p);
             return false;
         }
 
-        /// <summary>
-        /// Rebuilds the projection and fits every running plan, Defend first, then by value. A plan that doesn't fit holds
-        /// nothing this think (it keeps its place; its steps get no start). With <paramref name="apply"/> the steps get their
-        /// estimated start and finish, and a newly fitted objective its deadline.
-        /// </summary>
-        private void Fit(AiContext ai, bool apply)
+        /// <summary>Step 5: rebuilds the projection unless the one made for this think's method search still holds.</summary>
+        private void FitStep(AiContext ai)
         {
-            ResetProjection(ai);
+            if (prepared && !dirty) return;
+            Fit(ai, forSearch: false);
+        }
+
+        /// <summary>
+        /// Rebuilds the projection and fits every running plan, Defend first, then by value: the steps get their estimated
+        /// start and finish, and a newly fitted objective its deadline. A plan that doesn't fit holds nothing this think (it
+        /// keeps its place; its steps get no start). With nothing running, nothing is rebuilt unless a method search needs it.
+        /// </summary>
+        private void Fit(AiContext ai, bool forSearch)
+        {
             double now = ai.Now;
             fitScratch.Clear();
             foreach (Objective o in objectives) if (o.Running && o.Plan != null) fitScratch.Add(o);
+            if (fitScratch.Count == 0 && !forSearch) return;
+            ResetProjection(ai);
+            dirty = false;
             fitScratch.Sort(FitOrder);
             foreach (Objective o in fitScratch)
             {
                 projection.Snapshot();
-                double last = Reserve(ai, o.Plan, apply);
+                double last = Reserve(ai, o.Plan, apply: true);
                 if (double.IsNaN(last))
                 {
                     projection.Restore(keepFailures: true);
-                    if (!apply) continue;
-                    foreach (Step s in o.Plan.Steps)
-                        if (!s.Done && s.State != StepState.Running) { s.Start = double.NaN; s.Finish = double.NaN; }
+                    ClearStarts(o.Plan);
                     if (now - o.UnfitLogged >= UnfitLogSeconds)
                     {
                         o.UnfitLogged = now;
-                        Objective obj = o;
-                        ai.Log.Add(now, AiLogKind.Plan, Name, o.Id, o.At, () => $"{obj}: {obj.Plan.Method.Name} doesn't fit the next {ai.Config.Commander.GoalHorizonSeconds:0} s; waits");
+                        Objective obj = o; // locals only in the closure: capturing a parameter would allocate on every call
+                        float horizon = ai.Config.Commander.GoalHorizonSeconds;
+                        ai.Log.Add(now, AiLogKind.Plan, Name, o.Id, o.At, () => $"{obj}: {obj.Plan.Method.Name} doesn't fit the next {horizon:0} s; waits");
                     }
                     continue;
                 }
-                if (apply && double.IsPositiveInfinity(o.Deadline))
-                    o.Deadline = now + (last - now) * ai.Config.Commander.DeadlineSlack;
+                SetDeadline(ai, o, last);
+            }
+        }
+
+        /// <summary>A newly fitted objective's deadline: its plan's estimated time times <c>DeadlineSlack</c>.</summary>
+        private static void SetDeadline(AiContext ai, Objective o, double last)
+        {
+            if (double.IsPositiveInfinity(o.Deadline)) o.Deadline = ai.Now + (last - ai.Now) * ai.Config.Commander.DeadlineSlack;
+        }
+
+        /// <summary>Clears the estimates of the steps not yet under way (a plan that doesn't fit starts nothing).</summary>
+        private static void ClearStarts(Plan plan)
+        {
+            for (int i = 0; i < plan.Steps.Count; i++)
+            {
+                Step s = plan.Steps[i];
+                if (!s.Done && s.State != StepState.Running) { s.Start = double.NaN; s.Finish = double.NaN; }
             }
         }
 

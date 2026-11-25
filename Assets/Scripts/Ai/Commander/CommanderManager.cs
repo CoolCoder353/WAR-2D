@@ -119,6 +119,7 @@ namespace WAR2D.Ai
             projection ??= new Projection(cfg.GoalHorizonSeconds, cfg.BucketSeconds);
             double now = ai.Now;
             prepared = false;
+            dirty = false;
 
             if (now >= nextAmbitions)
             {
@@ -130,7 +131,7 @@ namespace WAR2D.Ai
             }
             SpendPlanSteps(ai);
             Deadlines(ai);
-            Fit(ai, apply: true);
+            FitStep(ai);
             Dispatch(ai);
         }
 
@@ -175,7 +176,8 @@ namespace WAR2D.Ai
             {
                 long key = p.Key;
                 if (doneKeys.Contains(key)) continue;
-                if (resting.TryGetValue(key, out double until) && now < until) continue;
+                // Defend always runs (§4.2): its key never rests.
+                if (p.Kind != ObjectiveKind.Defend && resting.TryGetValue(key, out double until) && now < until) continue;
                 scratch.Add(p);
             }
             scratch.Sort(ByValue);
@@ -188,7 +190,7 @@ namespace WAR2D.Ai
             {
                 int free = cfg.MaxObjectives - RunningCount();
                 int pick = 0;
-                if (scratch.Count > 1 && free < scratch.Count && Slip(ai, AiMistake.Choice, "objective")) pick = PickTop(ai, scratch.Count, i => scratch[i].Value);
+                if (scratch.Count > 1 && free < scratch.Count && CanSlip(ai, AiMistake.Choice) && ai.Mistake(AiMistake.Choice, "objective")) pick = PickTop(ai, scratch.Count, i => scratch[i].Value);
                 Objective p = scratch[pick];
                 scratch.RemoveAt(pick);
                 if (free > 0) { Start(ai, p); continue; }
@@ -240,12 +242,13 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Ends an objective for any reason: lets go of its running steps, logs and counts the reason, and rests its key
-        /// for <c>RestSeconds</c> unless it is done.
+        /// for <c>RestSeconds</c> unless it is done or a Defend (Defend always runs, §4.2).
         /// </summary>
         private void End(AiContext ai, Objective o, ObjectiveEnd why)
         {
             if (!o.Running) return;
             ReleaseRunning(ai, o, o.Plan);
+            dirty = true;
             o.Replaced = null;
             o.Waiting = null;
             o.Tried.Clear();
@@ -264,7 +267,7 @@ namespace WAR2D.Ai
             else
             {
                 Dropped++;
-                resting[o.Key] = ai.Now + ai.Config.Commander.RestSeconds;
+                if (o.Kind != ObjectiveKind.Defend) resting[o.Key] = ai.Now + ai.Config.Commander.RestSeconds;
                 ai.Log.Add(ai.Now, AiLogKind.Drop, Name, o.Id, o.At, () => $"drop {o}: {why}");
             }
         }
@@ -283,7 +286,8 @@ namespace WAR2D.Ai
         /// <summary>Removes objectives that ended over a minute ago and rests that are over.</summary>
         private void Prune(double now)
         {
-            objectives.RemoveAll(o => !o.Running && now - o.Ended > KeepEndedSeconds);
+            for (int i = objectives.Count - 1; i >= 0; i--)
+                if (!objectives[i].Running && now - objectives[i].Ended > KeepEndedSeconds) objectives.RemoveAt(i);
             keyScratch.Clear();
             foreach (KeyValuePair<long, double> r in resting) if (now >= r.Value) keyScratch.Add(r.Key);
             foreach (long k in keyScratch) resting.Remove(k);
@@ -291,9 +295,11 @@ namespace WAR2D.Ai
 
         // ---- mistakes ----
 
-        /// <summary>A mistake of this kind now (the text is built only when mistakes can happen at all).</summary>
-        private static bool Slip(AiContext ai, AiMistake kind, string what, bool windowed = true) =>
-            ai.Dice.Chance(kind) > 0f && ai.Mistake(kind, what, windowed);
+        /// <summary>
+        /// True when a mistake of this kind can happen at all. Callers write <c>CanSlip(ai, k) &amp;&amp; ai.Mistake(k, text)</c>
+        /// so the text is only built when it can (never at Mistakes 0).
+        /// </summary>
+        private static bool CanSlip(AiContext ai, AiMistake kind) => ai.Dice.Chance(kind) > 0f;
 
         /// <summary>A Choice slip: one of the top three (of a list sorted best first) by weighted chance on their shares.</summary>
         private static int PickTop(AiContext ai, int count, System.Func<int, float> weight)

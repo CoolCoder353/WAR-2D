@@ -29,7 +29,8 @@ public class CommanderLoopTests
         public int Steps = 2;
         public float Money = 0f;
         public readonly Flag Flag = new Flag();
-        public ObjectiveKind For => ObjectiveKind.Know;
+        public ObjectiveKind Kind = ObjectiveKind.Know;
+        public ObjectiveKind For => Kind;
         public bool Applies(AiContext ai, Objective o) => true;
         public float Weight(AiContext ai, Objective o) => W;
         public Plan Build(AiContext ai, Objective o)
@@ -125,8 +126,32 @@ public class CommanderLoopTests
         {
             Do = (ai, cm) => { for (int i = 0; i < 6; i++) cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f + i, new int2(10 + i, 10), target: i + 1); },
         };
-        world.Run(2.0);
+        world.Run(2.0); // one think (a think every 10 s at this speed)
+        Assert.AreEqual(6, c.Started, "the think happened and started all six");
+        int planned = 0;
+        foreach (Objective o in c.All) if (o.Plan != null) planned++;
+        Assert.AreEqual(1, planned, "one plan step: one method tried, for one objective");
         Assert.LessOrEqual(c.StepsSpentLastThink, 1);
+    }
+
+    [Test]
+    public void ADefendProposedAgainStartsAtOnceAfterEnding()
+    {
+        var (world, c, exec, _, _) = Setup();
+        exec.Result = StepState.Running; // its plan never completes: not proposed, it ends NoLongerNeeded
+        c.Methods.Add(new FakeMethod { Name = "D", Kind = ObjectiveKind.Defend });
+        bool attacked = true;
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => { if (attacked) cm.Propose(ObjectiveKind.Defend, AmbitionKind.Survive, 1f, new int2(10, 10)); } };
+        world.Run(1.0); // round at 0.05: Defend starts
+        Assert.True(c.Running(ObjectiveKind.Defend));
+        attacked = false;
+        world.Run(3.0); // round at 3.05: not proposed, ends
+        Assert.False(c.Running(ObjectiveKind.Defend));
+        Assert.AreEqual(1, c.Ends.GetValueOrDefault(ObjectiveEnd.NoLongerNeeded));
+        attacked = true;
+        world.Run(3.0); // round at 6.05: proposed again, well inside RestSeconds
+        Assert.True(c.Running(ObjectiveKind.Defend), "Defend always runs: its key never rests");
+        Assert.AreEqual(2, c.StartedByKind[ObjectiveKind.Defend]);
     }
 
     [Test]

@@ -62,8 +62,10 @@ namespace WAR2D.Ai
         {
             candidates.Clear();
             weights.Clear();
-            foreach (IMethod m in Methods.For(o.Kind))
+            IReadOnlyList<IMethod> methods = Methods.For(o.Kind);
+            for (int k = 0; k < methods.Count; k++)
             {
+                IMethod m = methods[k];
                 if (o.Failed.Contains(m.Name) || o.Tried.Contains(m.Name) || !m.Applies(ai, o)) continue;
                 float w = m.Weight(ai, o);
                 int at = 0;
@@ -76,7 +78,7 @@ namespace WAR2D.Ai
             while (candidates.Count > 0 && used < allowance)
             {
                 int pick = 0;
-                if (candidates.Count > 1 && Slip(ai, AiMistake.Choice, $"method for {o}")) pick = PickTop(ai, candidates.Count, i => weights[i]);
+                if (candidates.Count > 1 && CanSlip(ai, AiMistake.Choice) && ai.Mistake(AiMistake.Choice, $"method for {o}")) pick = PickTop(ai, candidates.Count, i => weights[i]);
                 IMethod m = candidates[pick];
                 candidates.RemoveAt(pick);
                 weights.RemoveAt(pick);
@@ -94,7 +96,11 @@ namespace WAR2D.Ai
             }
             if (candidates.Count > 0) return used; // out of plan steps: the search goes on next think
 
-            if (o.Waiting != null) Adopt(ai, o, o.Waiting, fits: false);
+            if (o.Waiting != null)
+            {
+                Adopt(ai, o, o.Waiting, fits: false);
+                dirty = true; // step 5 tries it in the projection and counts the failure
+            }
             else End(ai, o, ObjectiveEnd.NoMethod);
             return used;
         }
@@ -117,17 +123,18 @@ namespace WAR2D.Ai
         /// </summary>
         private void Check(AiContext ai, Objective o)
         {
-            if (Slip(ai, AiMistake.Skip, o.ToString(), windowed: false)) return;
+            if (CanSlip(ai, AiMistake.Skip) && ai.Mistake(AiMistake.Skip, o.ToString(), windowed: false)) return;
             double now = ai.Now;
             o.Checked = now;
             Plan plan = o.Plan;
             string broken = null;
             IReadOnlyList<IAssumption> assumptions = plan.Method.Assumptions;
             if (assumptions != null)
-                foreach (IAssumption a in assumptions)
+                for (int k = 0; k < assumptions.Count; k++)
                 {
+                    IAssumption a = assumptions[k];
                     if (a.Holds(ai, o) || now < o.GraceUntil) continue;
-                    if (Slip(ai, AiMistake.Commit, $"{o} keeps {plan.Method.Name} past {a.Name}"))
+                    if (CanSlip(ai, AiMistake.Commit) && ai.Mistake(AiMistake.Commit, $"{o} keeps {plan.Method.Name} past {a.Name}"))
                     {
                         o.GraceUntil = now + ai.Dice.Seconds(AiMistake.Commit);
                         continue;
@@ -144,7 +151,8 @@ namespace WAR2D.Ai
                         s.State = StepState.Due;
                         Repairs++;
                         Step step = s;
-                        ai.Log.Add(now, AiLogKind.Repair, Name, o.Id, o.At, () => $"{o}: redo {step.Kind} {step.Text} (failed {step.Fails})");
+                        Objective obj = o; // locals only in the closure: capturing the parameter would allocate on every check
+                        ai.Log.Add(now, AiLogKind.Repair, Name, o.Id, o.At, () => $"{obj}: redo {step.Kind} {step.Text} (failed {step.Fails})");
                         continue;
                     }
                     broken = $"{s.Kind} {s.Text} failed {s.Fails} times";
@@ -161,6 +169,7 @@ namespace WAR2D.Ai
         {
             Plan plan = o.Plan;
             ReleaseRunning(ai, o, plan);
+            dirty = true;
             o.Failed.Add(plan.Method.Name);
             o.Replaced = plan;
             o.Plan = null;
