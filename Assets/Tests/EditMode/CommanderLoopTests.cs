@@ -206,7 +206,7 @@ public class CommanderLoopTests
             "one Scout is under ThreatMin: no lane threat");
     }
 
-    [Test, Ignore("needs phase 4")]
+    [Test]
     public void ThreatOnALaneRaisesSurviveAndProposesHoldLane()
     {
         var world = new AiSandbox(256, 5);
@@ -223,7 +223,7 @@ public class CommanderLoopTests
         Assert.True(world.Brain.Context.Commander.Running(ObjectiveKind.Defend) || world.Brain.Context.Commander.Running(ObjectiveKind.HoldLane));
     }
 
-    [Test, Ignore("needs phase 4")]
+    [Test]
     public void LowIncomeEarlyRaisesProsperAndProposesTakeRegion()
     {
         var world = new AiSandbox(256, 5);
@@ -235,7 +235,7 @@ public class CommanderLoopTests
         Assert.Greater(world.Brain.Context.Commander.StartedByKind.GetValueOrDefault(ObjectiveKind.TakeRegion), 0);
     }
 
-    [Test, Ignore("needs phase 4")]
+    [Test]
     public void AStyleLeansOnItsAmbitions()
     {
         float Eliminate(AiStyle style)

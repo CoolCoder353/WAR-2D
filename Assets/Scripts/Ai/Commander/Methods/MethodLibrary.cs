@@ -22,7 +22,23 @@ namespace WAR2D.Ai
         /// <param name="k">The objective kind.</param>
         public IReadOnlyList<IMethod> For(ObjectiveKind k) => byKind.TryGetValue(k, out List<IMethod> list) ? list : None;
 
-        /// <summary>Every brain's library: the hand-written methods of §4.3, by the objective kind they are for.</summary>
+        /// <summary>
+        /// The name of every method <see cref="Standard"/> registers, which &lt;Commander&gt;&lt;Methods&gt; must list exactly
+        /// (the array lives in <see cref="Config.AiCommanderConfig.MethodNames"/> so the config parser can check it).
+        /// </summary>
+        public static string[] Names => Config.AiCommanderConfig.MethodNames;
+
+        /// <summary>Every method of every objective kind, in kind order then the order added.</summary>
+        public IEnumerable<IMethod> All
+        {
+            get
+            {
+                foreach (ObjectiveKind k in System.Enum.GetValues(typeof(ObjectiveKind)))
+                    foreach (IMethod m in For(k)) yield return m;
+            }
+        }
+
+        /// <summary>Every brain's library: the hand-written methods of §4.3, by the objective kind they are for (21).</summary>
         public static MethodLibrary Standard()
         {
             var lib = new MethodLibrary();
@@ -40,6 +56,13 @@ namespace WAR2D.Ai
             lib.Add(new KnowProbe());
             lib.Add(new StrikeRaid());
             lib.Add(new StrikePost());
+            lib.Add(new DestroyBaseTiming());
+            lib.Add(new DestroyBaseSiege());
+            lib.Add(new DestroyBaseStarve());
+            lib.Add(new DestroyBaseJoint());
+            lib.Add(new DefendHold());
+            lib.Add(new DefendRespond());
+            lib.Add(new DefendRecall());
             return lib;
         }
     }
@@ -55,5 +78,9 @@ namespace WAR2D.Ai
         public static long Produce(UnitType u, int objective) => 3L << 60 | (long)u << 32 | (uint)objective;
         /// <summary>Forming a force for an objective.</summary>
         public static long Force(int objective) => 4L << 60 | (uint)objective;
+        /// <summary>Forming a force to strike one target (a Starve method's expansion).</summary>
+        public static long ForceFor(int target) => 5L << 60 | (uint)target;
+        /// <summary>Attacking one target (a Starve method's expansion).</summary>
+        public static long Hit(int target) => 6L << 60 | (uint)target;
     }
 }

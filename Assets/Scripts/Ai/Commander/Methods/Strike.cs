@@ -36,13 +36,15 @@ namespace WAR2D.Ai
         }
 
         /// <summary>The target's believed defence: its known turrets and the army seen near it (its fight-model worth).</summary>
-        public static float DefenceOf(AiContext ai, Objective o)
+        public static float DefenceOf(AiContext ai, Objective o) => DefenceOf(ai, o.At, o.Owner, o.Target);
+
+        /// <summary>A target's believed defence (its known turrets and the army seen near it), by its tile, owner (0: the target's) and id.</summary>
+        public static float DefenceOf(AiContext ai, int2 target, int owner, int targetId)
         {
             AiPlayConfig play = ai.Config.Play;
-            float2 at = (float2)o.At + 0.5f;
+            float2 at = (float2)target + 0.5f;
             Force defence = AiForces.KnownTurrets(ai, at, play.ArmyRadius);
-            int owner = o.Owner;
-            if (owner == 0 && ai.Beliefs.TryGetBuilding(o.Target, out AiBuilding b)) owner = b.OwnerId;
+            if (owner == 0 && ai.Beliefs.TryGetBuilding(targetId, out AiBuilding b)) owner = b.OwnerId;
             if (owner != 0 && ai.Beliefs.TryGetArmy(owner, out ArmySighting seen) && math.distancesq(seen.Centre, at) <= 4f * play.ArmyRadius * play.ArmyRadius)
                 defence.Add(AiForces.EnemyArmy(ai, owner));
             return defence.Value;

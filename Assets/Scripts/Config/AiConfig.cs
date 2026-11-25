@@ -775,6 +775,8 @@ namespace Config
         public int CapabilityFirstUnits;
         /// <summary>v0.21.3 §4.3: the strength of a Know probe's force (about two Tanks).</summary>
         public float ProbeStrength;
+        /// <summary>v0.21.3 §4.3: a Defend's attack is beaten once no enemy force it believes in is within the base for this long.</summary>
+        public float DefendClearSeconds;
         // ---- unit control (§9) ----
         public float PullBackHealth, KiteMargin, KiteSeconds, CutOffSeconds;
         // ---- forecasts (§10) ----
@@ -795,6 +797,23 @@ namespace Config
         public float BucketSeconds;
         /// <summary>Seconds a dropped objective's key rests before it may start again.</summary>
         public float RestSeconds;
+        /// <summary>
+        /// v0.21.3 §4.3: the name of every method the commander has (<c>MethodLibrary.Standard</c> registers exactly these;
+        /// <c>MethodLibrary.Names</c> is this array). &lt;Methods&gt; must list each of them once and nothing else. Kept here so
+        /// the parser, which can't see the AI assembly, checks the config against it.
+        /// </summary>
+        public static readonly string[] MethodNames =
+        {
+            "TakeRegion.Full", "TakeRegion.Quick", "TakeRegion.Forward",
+            "HoldLane.Turrets", "HoldLane.Wall", "HoldLane.Guard",
+            "Army.Produce", "Army.ExpandProduction",
+            "Capability.Tech",
+            "Know.Scout", "Know.Radar", "Know.Probe",
+            "Strike.Raid", "Strike.Post",
+            "DestroyBase.Timing", "DestroyBase.Siege", "DestroyBase.Starve", "DestroyBase.Joint",
+            "Defend.Hold", "Defend.Respond", "Defend.Recall",
+        };
+
         /// <summary>Method weights by name (&lt;Methods&gt;&lt;Method name="..."&gt;weight&lt;/Method&gt;).</summary>
         public System.Collections.Generic.Dictionary<string, float> Methods = new System.Collections.Generic.Dictionary<string, float>();
         /// <summary>v0.21.3 §4.1: the ambitions' weights (&lt;Ambitions&gt;).</summary>

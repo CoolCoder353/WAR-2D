@@ -1,0 +1,446 @@
+using System.Collections.Generic;
+using Config;
+using Unity.Mathematics;
+using WAR2D.AiView;
+
+namespace WAR2D.Ai
+{
+    /// <summary>
+    /// v0.21.3 §4.3: what the Destroy base methods share. A Destroy base objective is about an enemy's base: <c>o.Owner</c>,
+    /// its HQ <c>o.Target</c> at <c>o.At</c>. The army it needs is the enemy's believed strength at home (as the Eliminate
+    /// ambition reads it: army + <c>DefenceWeight</c> × defence) × <c>AttackAdvantage</c>; building a plan proposes the child
+    /// <c>Army</c> of that strength (parent <c>o.Id</c>; proposing again only refreshes it, and the army wait refreshes it each
+    /// time it is checked, so the Army runs while its parent waits for it). Timing's steps: <c>WaitUntil</c> its army has the
+    /// strength → <c>FormForce</c> (share key <c>Force(o.Id)</c>) → <c>Move</c> to the gathering point (the staging point
+    /// <c>StageDistance</c> short of the HQ on its side, another side when the attack memory says it failed from this one;
+    /// the attack execution keeps the staging rules: <c>StageMinShare</c>, <c>MarchSlack</c>, stragglers) → <c>Attack</c>
+    /// the HQ → <c>Attack</c> the rest of the base. The force holds its strength while it marches and attacks. Its plans
+    /// depend on the target being believed, the way not having failed before, and the planned force beating what is
+    /// believed there (projected). A way that doesn't breach weighs 0 while walls block the way and no breach is ready.
+    /// </summary>
+    public abstract class DestroyBaseMethod : MethodBase
+    {
+        private static readonly IAssumption[] Holds =
+        {
+            WAR2D.Ai.Assumptions.TargetBelieved, WAR2D.Ai.Assumptions.NotFailedBefore, WAR2D.Ai.Assumptions.StrongerProjected,
+        };
+
+        /// <summary>Breach tile scratch (a method object belongs to one brain's library).</summary>
+        protected readonly List<int2> Breach = new List<int2>(8);
+
+        /// <inheritdoc/>
+        public override ObjectiveKind For => ObjectiveKind.DestroyBase;
+
+        /// <inheritdoc/>
+        public override IReadOnlyList<IAssumption> Assumptions => Holds;
+
+        /// <summary>1, or 0 while walls block the way and no breach is ready (only Siege gets through them).</summary>
+        protected override float Situation(AiContext ai, Objective o) => Walled(ai, o, null) && !BreachReady(ai) ? 0f : 1f;
+
+        // ---- the army ----
+
+        /// <summary>
+        /// The strength the attack needs: the enemy's believed strength at home (Eliminate's reading) × <c>AttackAdvantage</c>,
+        /// at least 1 (and at least <c>o.Strength</c> when the objective names one).
+        /// </summary>
+        public static float Needed(AiContext ai, Objective o)
+        {
+            float theirs = Ambitions.Theirs(ai, o.Owner, ai.Config.Commander.Ambitions.Eliminate, out bool _);
+            float need = math.max(1f, theirs) * math.max(1f, ai.Policy.AttackAdvantage);
+            need = math.max(need, o.Strength);
+            return math.isfinite(need) ? need : 1f;
+        }
+
+        /// <summary>
+        /// When the army is wanted: <c>o.By</c> when the objective has one, else <c>ArmyLeadSeconds</c> after it started (as the
+        /// Eliminate ambition asks); when its spare income can't raise <paramref name="needed"/> by then, when it can.
+        /// </summary>
+        public static double ArmyBy(AiContext ai, Objective o, float needed)
+        {
+            double now = ai.Now;
+            if (!double.IsInfinity(o.By) && !double.IsNaN(o.By)) return o.By;
+            double by = (double.IsNaN(o.Started) ? now : o.Started) + ai.Config.Commander.Ambitions.Eliminate.ArmyLeadSeconds;
+            float own = StrengthEstimate.Own(ai.Game, ai.View, float2.zero, 0f);
+            float spare = ai.State.Income - ai.State.Upkeep;
+            float projected = own + math.max(0f, spare) * (float)math.max(0.0, by - now);
+            if (needed > projected && spare > 0f) by = now + (needed - own) / spare;
+            return by;
+        }
+
+        /// <summary>Proposes (or refreshes) the child Army of the objective: <paramref name="needed"/> by <paramref name="by"/>, parent <c>o.Id</c>.</summary>
+        public static void ProposeArmy(AiContext ai, Objective o, float needed, double by) =>
+            ai.Commander?.Propose(ObjectiveKind.Army, o.Ambition, o.Value, o.At, owner: o.Owner, strength: needed, by: by, parent: o.Id, detail: "for destroy base");
+
+        /// <summary>
+        /// The army wait: done once its own army's strength is at least <paramref name="needed"/>; while not, it refreshes the
+        /// child Army's proposal. It takes no time of its own: the FormForce after it is fitted where the projection has the
+        /// strength (the child Army's production is fitted first).
+        /// </summary>
+        protected static Step ArmyWait(AiContext ai, Objective o, float needed, double by) => new Step
+        {
+            Kind = StepKind.WaitUntil, At = (int2)math.floor(ai.State.Home),
+            Until = ctx =>
+            {
+                if (StrengthEstimate.Own(ctx.Game, ctx.View, float2.zero, 0f) >= needed) return true;
+                ProposeArmy(ctx, o, needed, by);
+                return false;
+            },
+            Text = $"army of {needed:0}",
+        };
+
+        // ---- breach ----
+
+        /// <summary>True when walls block the way from home to <c>o.At</c> (the reach map); fills <paramref name="breach"/> (when given) with the wall tiles, home side first.</summary>
+        public static bool Walled(AiContext ai, Objective o, List<int2> breach)
+        {
+            breach?.Clear();
+            if (ai.Reach == null || ai.View == null) return false;
+            return ai.Reach.Query((int2)math.floor(ai.State.Home), o.At, ai.View.Tiles, ai.WallCostFn, breach, out _, snap: 8) == Reach.Walled;
+        }
+
+        /// <summary>
+        /// True once a Breach capability is done: a Breach objective ended Done lately, or the breaching unit's producer stands
+        /// and one of its units is out.
+        /// </summary>
+        public static bool BreachReady(AiContext ai)
+        {
+            IReadOnlyList<Objective> all = ai.Commander?.All;
+            if (all != null)
+                for (int i = 0; i < all.Count; i++)
+                    if (all[i].Kind == ObjectiveKind.Capability && all[i].Capability == CapabilityKind.Breach && all[i].State == ObjectiveState.Done) return true;
+            UnitType unit = CapabilityTech.Breacher(ai);
+            if (unit == UnitType.None) return false;
+            BuildingType producer = ArmyMakeup.ProducerOf(unit);
+            if (producer == BuildingType.None || ai.State.CompleteCount[(int)producer] <= 0) return false;
+            foreach (AiUnit u in ai.View.OwnUnits) if (u.Type == unit) return true;
+            return false;
+        }
+
+        // ---- where ----
+
+        /// <summary>
+        /// A point <paramref name="distance"/> short of <paramref name="target"/> on the side of <paramref name="from"/> (ground near
+        /// it), or on <paramref name="side"/> (an attack-memory sector, -1: the side of <paramref name="from"/>); the target
+        /// itself when it is within one and a half of that.
+        /// </summary>
+        public static int2 StageShort(AiContext ai, float2 from, int2 target, float distance, int side = -1)
+        {
+            float2 to = (float2)target + 0.5f;
+            float d = math.distance(from, to);
+            if (distance <= 0f || d <= distance * 1.5f) return target;
+            float2 approach = side >= 0 ? AttackMemory.Direction(side) : (from - to) / d;
+            return ai.State.GroundNear(to + approach * distance, (int)math.max(distance, 2f));
+        }
+
+        /// <summary>
+        /// The gathering point of an attack on <c>o.At</c> from home: <c>StageDistance</c> short of it, on another side when its
+        /// attack memory failed from this one (as the attack execution stages).
+        /// </summary>
+        public static int2 GatherPoint(AiContext ai, Objective o)
+        {
+            float2 from = ai.State.Home, to = (float2)o.At + 0.5f;
+            int side = -1;
+            AttackMemory memory = ai.Difficulty.AttackMemory ? ai.Brain?.Manager<ArmyManager>()?.Memory : null;
+            if (memory != null)
+            {
+                int region = ai.State.RegionAt(to);
+                if (region >= 0) side = memory.PreferredSector(region, AttackMemory.Sector(from, to));
+            }
+            return StageShort(ai, from, o.At, ai.Config.Play.StageDistance, side);
+        }
+
+        // ---- steps ----
+
+        /// <summary>The FormForce of the attack at home: <paramref name="needed"/> strength, share key <c>Force(o.Id)</c>.</summary>
+        protected static Step Form(AiContext ai, Objective o, float needed) => new Step
+        {
+            Kind = StepKind.FormForce, At = (int2)math.floor(ai.State.Home), Needs = new Needs { Strength = needed },
+            ShareKey = ShareKeys.Force(o.Id), Text = $"main force of {needed:0}",
+        };
+
+        /// <summary>Seconds the army takes between two points at its mean speed, with <c>MarchSlack</c> for its slowest.</summary>
+        protected static float March(AiContext ai, float2 from, float2 to) =>
+            math.distance(from, to) / ArmySpeed(ai) * math.max(1f, ai.Config.Play.MarchSlack);
+
+        /// <summary>
+        /// Appends Timing's steps after <paramref name="after"/>: the army wait, the FormForce, the Move to
+        /// <paramref name="gather"/>, an Attack on the wall tiles in the way when <paramref name="wallTiles"/> &gt; 0 (At
+        /// <paramref name="wallAt"/>, the first of them), the Attack on the HQ and the Attack on the rest of the base. Returns
+        /// the last step's index.
+        /// </summary>
+        protected static int AppendTiming(AiContext ai, Objective o, Plan p, int after, float needed, double by, int2 gather, int2 wallAt = default, int wallTiles = 0)
+        {
+            float2 home = ai.State.Home;
+            after = Then(p, ArmyWait(ai, o, needed, by), after);
+            after = Then(p, Form(ai, o, needed), after);
+            after = Then(p, new Step
+            {
+                Kind = StepKind.Move, At = gather, Needs = new Needs { Strength = needed, Seconds = March(ai, home, (float2)gather + 0.5f) },
+                Text = $"gather at {gather.x},{gather.y}",
+            }, after);
+            float2 from = (float2)gather + 0.5f;
+            if (wallTiles > 0)
+            {
+                after = Then(p, new Step
+                {
+                    Kind = StepKind.Attack, At = wallAt, Count = wallTiles,
+                    Needs = new Needs { Strength = needed, Seconds = math.distance(from, (float2)wallAt + 0.5f) / ArmySpeed(ai) + ai.Config.Reach.BreachSeconds },
+                    Text = $"breach {wallTiles} wall tiles at {wallAt.x},{wallAt.y}",
+                }, after);
+                from = (float2)wallAt + 0.5f;
+            }
+            after = Then(p, new Step
+            {
+                Kind = StepKind.Attack, At = o.At, Target = o.Target,
+                Needs = new Needs { Strength = needed, Seconds = math.distance(from, (float2)o.At + 0.5f) / ArmySpeed(ai) },
+                Text = $"attack the HQ at {o.At.x},{o.At.y}",
+            }, after);
+            after = Then(p, new Step
+            {
+                Kind = StepKind.Attack, At = o.At, Needs = new Needs { Strength = needed, Seconds = ai.Config.Play.BaseRadius / ArmySpeed(ai) },
+                Text = "attack the rest of the base",
+            }, after);
+            return after;
+        }
+    }
+
+    /// <summary>Destroy base, Timing: the army to strength, form, gather, attack the HQ, then the rest of the base.</summary>
+    public sealed class DestroyBaseTiming : DestroyBaseMethod
+    {
+        /// <inheritdoc/>
+        public override string Name => "DestroyBase.Timing";
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            float needed = Needed(ai, o);
+            double by = ArmyBy(ai, o, needed);
+            ProposeArmy(ai, o, needed, by);
+            AppendTiming(ai, o, p, -1, needed, by, GatherPoint(ai, o));
+            return p;
+        }
+    }
+
+    /// <summary>
+    /// Destroy base, Siege: <c>WaitUntil</c> a Breach capability is done (building the plan proposes the Breach objective,
+    /// parent <c>o.Id</c>, and the wait refreshes it while not done) → Timing's steps, the gathering point
+    /// <c>BreachStage</c> short of the first wall in the way and an <c>Attack</c> on the wall tiles (At the first, Count
+    /// their number, from the reach map) before the HQ. Applies only while walls block the way; there it is the only way
+    /// through, so it weighs 1 where the others weigh 0.
+    /// </summary>
+    public sealed class DestroyBaseSiege : DestroyBaseMethod
+    {
+        /// <inheritdoc/>
+        public override string Name => "DestroyBase.Siege";
+
+        /// <inheritdoc/>
+        public override bool Applies(AiContext ai, Objective o) => Walled(ai, o, null);
+
+        /// <inheritdoc/>
+        protected override float Situation(AiContext ai, Objective o) => 1f;
+
+        /// <summary>Proposes (or refreshes) the Breach capability the siege waits for (parent <c>o.Id</c>).</summary>
+        public static void ProposeBreach(AiContext ai, Objective o) =>
+            ai.Commander?.Propose(ObjectiveKind.Capability, o.Ambition, o.Value, o.At, capability: CapabilityKind.Breach, parent: o.Id, detail: "for a siege");
+
+        /// <summary>
+        /// Seconds a Breach capability takes from now: its producer's build (none when one stands) and walk, then its first
+        /// units' build seconds (0 once one is ready).
+        /// </summary>
+        public static float BreachSeconds(AiContext ai)
+        {
+            if (BreachReady(ai)) return 0f;
+            UnitType unit = CapabilityTech.Breacher(ai);
+            if (unit == UnitType.None) return 0f;
+            BuildingType producer = ArmyMakeup.ProducerOf(unit);
+            float seconds = 0f;
+            if (producer != BuildingType.None && ai.State.CompleteCount[(int)producer] <= 0)
+            {
+                int2 home = (int2)math.floor(ai.State.Home);
+                seconds += BuildSeconds(ai, producer) + TravelSeconds(ai, FreePlot(ai, ai.Layouts.Home, PlotKind.Production, home));
+            }
+            UnitConfig c = ai.State.UnitOf(unit);
+            return seconds + (c != null ? c.BuildSeconds : 0f) * math.max(1, ai.Config.Commander.CapabilityFirstUnits);
+        }
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            float needed = Needed(ai, o);
+            double by = ArmyBy(ai, o, needed);
+            ProposeArmy(ai, o, needed, by);
+            if (!BreachReady(ai)) ProposeBreach(ai, o);
+            int2 wallAt = o.At;
+            int tiles = 0;
+            if (Walled(ai, o, Breach) && Breach.Count > 0) { wallAt = Breach[0]; tiles = Breach.Count; }
+            var wait = new Step
+            {
+                Kind = StepKind.WaitUntil, At = (int2)math.floor(ai.State.Home), Needs = new Needs { Seconds = BreachSeconds(ai) },
+                Until = ctx =>
+                {
+                    if (BreachReady(ctx)) return true;
+                    ProposeBreach(ctx, o);
+                    return false;
+                },
+                Text = "a breach capability",
+            };
+            int after = Then(p, wait, -1);
+            int2 gather = StageShort(ai, ai.State.Home, wallAt, ai.Config.Reach.BreachStage);
+            AppendTiming(ai, o, p, after, needed, by, gather, wallAt, tiles);
+            return p;
+        }
+    }
+
+    /// <summary>
+    /// Destroy base, Starve: each known expansion of the enemy (a Miner of theirs it believes in further than
+    /// <c>BaseRadius</c> from the HQ), nearest home first, gets a <c>FormForce</c> (its defence × <c>AttackAdvantage</c>,
+    /// share key <c>ForceFor(target)</c>) and an <c>Attack</c> (share key <c>Hit(target)</c>), then Timing. Applies while it
+    /// knows an expansion; it weighs 2 × the share of their Miners it believes in that stand outside their base (1 at half).
+    /// </summary>
+    public sealed class DestroyBaseStarve : DestroyBaseMethod
+    {
+        private readonly List<(int id, int2 at, float d)> targets = new List<(int, int2, float)>(4);
+        private static readonly System.Comparison<(int id, int2 at, float d)> Nearest = (a, b) =>
+        {
+            int c = a.d.CompareTo(b.d);
+            return c != 0 ? c : a.id.CompareTo(b.id);
+        };
+
+        /// <inheritdoc/>
+        public override string Name => "DestroyBase.Starve";
+
+        /// <inheritdoc/>
+        public override bool Applies(AiContext ai, Objective o) => Expansions(ai, o, out _) > 0;
+
+        /// <inheritdoc/>
+        protected override float Situation(AiContext ai, Objective o)
+        {
+            int outside = Expansions(ai, o, out int miners);
+            return base.Situation(ai, o) * (miners > 0 ? 2f * outside / miners : 0f);
+        }
+
+        /// <summary>Fills the targets with their expansions' Miners (nearest home first) and returns how many; <paramref name="miners"/> counts all their Miners it believes in.</summary>
+        private int Expansions(AiContext ai, Objective o, out int miners)
+        {
+            targets.Clear();
+            miners = 0;
+            float r2 = ai.Config.Play.BaseRadius * ai.Config.Play.BaseRadius;
+            foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
+            {
+                if (b.OwnerId != o.Owner || b.Type != BuildingType.Miner) continue;
+                miners++;
+                if (math.distancesq((float2)b.Anchor, (float2)o.At) <= r2) continue;
+                targets.Add((b.Id, b.Anchor, math.distance((float2)b.Anchor + 0.5f, ai.State.Home)));
+            }
+            targets.Sort(Nearest);
+            return targets.Count;
+        }
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            float needed = Needed(ai, o);
+            double by = ArmyBy(ai, o, needed);
+            ProposeArmy(ai, o, needed, by);
+            Expansions(ai, o, out _);
+            float2 home = ai.State.Home;
+            float advantage = math.max(1f, ai.Policy.AttackAdvantage);
+            int after = -1;
+            foreach ((int id, int2 at, float _) in targets)
+            {
+                float strength = math.max(1f, StrikeMethod.DefenceOf(ai, at, o.Owner, id) * advantage);
+                after = Then(p, new Step
+                {
+                    Kind = StepKind.FormForce, At = (int2)math.floor(home), Needs = new Needs { Strength = strength },
+                    ShareKey = ShareKeys.ForceFor(id), Text = $"force of {strength:0} for the expansion at {at.x},{at.y}",
+                }, after);
+                after = Then(p, new Step
+                {
+                    Kind = StepKind.Attack, At = at, Target = id, Needs = new Needs { Strength = strength, Seconds = March(ai, home, (float2)at + 0.5f) },
+                    ShareKey = ShareKeys.Hit(id), Text = $"strike the expansion at {at.x},{at.y}",
+                }, after);
+            }
+            AppendTiming(ai, o, p, after, needed, by, GatherPoint(ai, o));
+            return p;
+        }
+    }
+
+    /// <summary>
+    /// Destroy base, Joint (an objective with <see cref="Objective.Joint"/> set, while an allied AI's post says it pushes
+    /// <c>o.Owner</c> and when it arrives): <c>WaitUntil</c> it is time to leave to arrive with the ally (its arrival less
+    /// the march to the gathering point less <c>PincerSlack</c>; the post is read again each check) → Timing with the
+    /// shared gathering point: <c>StageDistance</c> short of the ally's push target on the ally's side. It also depends on
+    /// the ally still pushing, and weighs 1 + <c>AllyPushBonus</c>.
+    /// </summary>
+    public sealed class DestroyBaseJoint : DestroyBaseMethod
+    {
+        private static readonly IAssumption[] JointHolds =
+        {
+            WAR2D.Ai.Assumptions.TargetBelieved, WAR2D.Ai.Assumptions.NotFailedBefore, WAR2D.Ai.Assumptions.StrongerProjected,
+            WAR2D.Ai.Assumptions.AllyStillPushing,
+        };
+
+        /// <inheritdoc/>
+        public override string Name => "DestroyBase.Joint";
+
+        /// <inheritdoc/>
+        public override IReadOnlyList<IAssumption> Assumptions => JointHolds;
+
+        /// <inheritdoc/>
+        public override bool Applies(AiContext ai, Objective o) => o.Joint && AllyPush(ai, o.Owner) != null;
+
+        /// <inheritdoc/>
+        protected override float Situation(AiContext ai, Objective o) =>
+            base.Situation(ai, o) * (1f + ai.Config.Commander.Ambitions.Eliminate.AllyPushBonus);
+
+        /// <summary>A live post of an allied AI pushing <paramref name="owner"/> with an arrival time, or null.</summary>
+        public static TeamPost AllyPush(AiContext ai, int owner)
+        {
+            TeamView view = ai.View;
+            if (view == null || owner == 0) return null;
+            foreach (AiPlayer pl in view.Players)
+            {
+                if (pl.OwnerId == ai.Owner || pl.Eliminated || view.IsEnemy(pl.OwnerId)) continue;
+                TeamPost post = TeamBoard.Read(pl.OwnerId, ai.Now);
+                if (post != null && post.Pushing && post.PushOwner == owner && !double.IsNaN(post.PushArrival) && !double.IsInfinity(post.PushArrival) && post.PushArrival > 0) return post;
+            }
+            return null;
+        }
+
+        /// <summary>The shared gathering point: <c>StageDistance</c> short of the ally's push target on the ally's side.</summary>
+        public static int2 SharedGather(AiContext ai, TeamPost post) =>
+            StageShort(ai, post.Home, post.PushTarget, ai.Config.Play.StageDistance);
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            TeamPost post = AllyPush(ai, o.Owner);
+            if (post == null) return p;
+            float needed = Needed(ai, o);
+            double by = ArmyBy(ai, o, needed);
+            ProposeArmy(ai, o, needed, by);
+            int2 gather = SharedGather(ai, post);
+            int owner = o.Owner;
+            float march = March(ai, ai.State.Home, (float2)gather + 0.5f);
+            float slack = ai.Config.Commander.PincerSlack;
+            var wait = new Step
+            {
+                Kind = StepKind.WaitUntil, At = gather,
+                Needs = new Needs { Seconds = (float)math.max(0.0, post.PushArrival - march - slack - ai.Now) },
+                Until = ctx =>
+                {
+                    TeamPost q = AllyPush(ctx, owner);
+                    return q != null && ctx.Now >= q.PushArrival - march - slack;
+                },
+                Text = $"the ally's push (arrives {post.PushArrival:0}s)",
+            };
+            int after = Then(p, wait, -1);
+            AppendTiming(ai, o, p, after, needed, by, gather);
+            return p;
+        }
+    }
+}

@@ -698,6 +698,7 @@ namespace Config
                 m.TechGain = Float(commander, "TechGain", c, errors, min: 1, max: 100);
                 m.CapabilityFirstUnits = Int(commander, "CapabilityFirstUnits", c, errors, min: 1, max: 100);
                 m.ProbeStrength = Float(commander, "ProbeStrength", c, errors, min: 1, max: 100000);
+                m.DefendClearSeconds = Float(commander, "DefendClearSeconds", c, errors, min: 0, max: 3600);
                 m.PullBackHealth = Float(commander, "PullBackHealth", c, errors, min: 0, max: 1);
                 m.KiteMargin = Float(commander, "KiteMargin", c, errors, min: 0, max: 32);
                 m.KiteSeconds = Float(commander, "KiteSeconds", c, errors, min: 0.25f, max: 60);
@@ -716,11 +717,10 @@ namespace Config
                 m.RestSeconds = Float(commander, "RestSeconds", c, errors, min: 0, max: 3600);
                 MethodWeights(commander, m, errors);
                 AmbitionWeights(commander, m.Ambitions, errors);
-                // v0.21.3 §4.3: a style may lean only on a method <Methods> lists (checked once phase 4 lists them).
-                if (m.Methods.Count > 0)
-                    foreach (KeyValuePair<AiStyle, AiStyleConfig> st in config.Styles)
-                        foreach (string name in st.Value.MethodLean.Keys)
-                            if (!m.Methods.ContainsKey(name)) errors.Add($"Ai style {st.Key}: <Lean><Methods> names \"{name}\", which <Commander><Methods> doesn't list.");
+                // v0.21.3 §4.3: a style may lean only on a method <Methods> lists (which is every method, checked above).
+                foreach (KeyValuePair<AiStyle, AiStyleConfig> st in config.Styles)
+                    foreach (string name in st.Value.MethodLean.Keys)
+                        if (!m.Methods.ContainsKey(name)) errors.Add($"Ai style {st.Key}: <Lean><Methods> names \"{name}\", which <Commander><Methods> doesn't list.");
             }
 
             XmlNode layout = Require(ai, "Layout", errors);
@@ -905,7 +905,8 @@ namespace Config
 
         /// <summary>
         /// &lt;Commander&gt;&lt;Methods&gt; (v0.21.3 §4.3): one &lt;Method name="..."&gt;weight&lt;/Method&gt; per method, each name
-        /// once, weights in [0, 100]. Empty is allowed until the methods exist (phase 4 checks the names).
+        /// once, weights in [0, 100]. The names are exactly <see cref="AiCommanderConfig.MethodNames"/>: an unknown name, or a
+        /// method missing, is an error.
         /// </summary>
         private static void MethodWeights(XmlNode commander, AiCommanderConfig m, List<string> errors)
         {
@@ -920,6 +921,7 @@ namespace Config
                 string name = child.Attributes?["name"]?.Value?.Trim();
                 if (string.IsNullOrEmpty(name)) { errors.Add($"{c}: a <Method> needs a name=\"...\"."); continue; }
                 if (m.Methods.ContainsKey(name)) { errors.Add($"{c}: <Method name=\"{name}\"> is listed twice."); continue; }
+                if (System.Array.IndexOf(AiCommanderConfig.MethodNames, name) < 0) { errors.Add($"{c}: <Method name=\"{name}\"> is not a method (known: {string.Join(", ", AiCommanderConfig.MethodNames)})."); continue; }
                 string text = child.InnerText?.Trim();
                 if (!float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float w) || float.IsNaN(w) || float.IsInfinity(w) || w < 0f || w > 100f)
                 {
@@ -928,6 +930,8 @@ namespace Config
                 }
                 m.Methods[name] = w;
             }
+            foreach (string name in AiCommanderConfig.MethodNames)
+                if (!m.Methods.ContainsKey(name)) errors.Add($"{c}: <Method name=\"{name}\"> is missing: every method needs a weight.");
         }
 
         /// <summary>

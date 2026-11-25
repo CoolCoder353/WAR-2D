@@ -100,6 +100,18 @@ namespace WAR2D.Ai
             return cause == AttackCause.Turrets;
         }
 
+        /// <summary>
+        /// v0.21.3 §6.3: what stopped its latest failure at a region (its own or an ally's lesson; None when it never failed
+        /// there), and when (<paramref name="when"/>: negative infinity when it never failed there).
+        /// </summary>
+        public AttackCause LastCause(int region, out double when)
+        {
+            when = double.NegativeInfinity;
+            AttackCause cause = AttackCause.None;
+            foreach (AiLessonView l in All(region)) if (l.Failures > 0 && l.LastFailure > when) { when = l.LastFailure; cause = l.Cause; }
+            return cause;
+        }
+
         /// <summary>Its own entries, for its allies.</summary>
         public void Export(List<AttackLesson> into)
         {

@@ -15,7 +15,7 @@ namespace WAR2D.Ai
     /// </summary>
     public sealed class CapabilityTech : MethodBase
     {
-                private static readonly IAssumption[] None = new IAssumption[0];
+        private static readonly IAssumption[] None = new IAssumption[0];
 
         /// <inheritdoc/>
         public override string Name => "Capability.Tech";
@@ -78,6 +78,9 @@ namespace WAR2D.Ai
             CapabilityKind.AntiHeavy => BestAgainstHeavy(ai),
             _ => UnitType.None,
         };
+
+        /// <summary>The unit type a Breach capability makes (the producible unit with the most Wall damage per cost), or None.</summary>
+        public static UnitType Breacher(AiContext ai) => BestBreacher(ai);
 
         /// <summary>The producible unit with the most Wall damage per cost (damage × the damage table's Wall multiplier over its cost).</summary>
         private static UnitType BestBreacher(AiContext ai)

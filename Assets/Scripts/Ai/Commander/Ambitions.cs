@@ -585,7 +585,7 @@ namespace WAR2D.Ai
         /// makeup) plus <c>DefenceWeight</c> × its turrets it believes in, each as misjudged. <paramref name="known"/> is false
         /// when it believes nothing of them at all.
         /// </summary>
-        private static float Theirs(AiContext ai, int owner, AiEliminateConfig e, out bool known)
+        internal static float Theirs(AiContext ai, int owner, AiEliminateConfig e, out bool known)
         {
             known = false;
             float army = 0f;

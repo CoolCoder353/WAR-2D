@@ -40,8 +40,7 @@ namespace WAR2D.Ai
 
     /// <summary>
     /// v0.21.3 §6.3: the assumptions methods share, one instance each (stateless; a method lists the ones its plans depend
-    /// on). Each reads beliefs only, so a hallucination can break it. Still to come with the methods that use them:
-    /// <c>NotFailedBefore</c> (attack memory has no lesson for this target and way: the way is the Destroy base method's).
+    /// on). Each reads beliefs only, so a hallucination can break it.
     /// </summary>
     public static class Assumptions
     {
@@ -73,7 +72,17 @@ namespace WAR2D.Ai
         /// the objective's region (its radius + 4 of the centre; else <c>DefendRadius</c> of <c>o.At</c>) are no threat (at
         /// most <c>Survive ThreatMin</c>), or its own army's strength is at least theirs × <c>AttackAdvantage</c>.
         /// </summary>
-        public static readonly IAssumption StrongerThere = new Check("stronger there", (ai, o) =>
+        public static readonly IAssumption StrongerThere = new Check("stronger there", (ai, o) => Stronger(ai, o, projected: false));
+
+        /// <summary>
+        /// Our force will beat theirs by the margin (a plan that raises its army first: Destroy base): as
+        /// <see cref="StrongerThere"/>, with its own strength the larger of its army now and the strength the plan forms
+        /// (its <c>FormForce</c> under <c>ShareKeys.Force(o.Id)</c>) or the running Army objective it asked for. It breaks
+        /// when the enemy believed there outgrows what the plan was sized for (the plan is rebuilt for the new size).
+        /// </summary>
+        public static readonly IAssumption StrongerProjected = new Check("stronger there (projected)", (ai, o) => Stronger(ai, o, projected: true));
+
+        private static bool Stronger(AiContext ai, Objective o, bool projected)
         {
             TeamView view = ai.View;
             bool region = o.Region >= 0 && o.Region < view.Regions.Length;
@@ -88,8 +97,33 @@ namespace WAR2D.Ai
                 if (view.IsEnemy(f.Owner) && ai.Now - f.LastSeen <= memory && math.distancesq(f.Centre, at) <= radius * radius) enemy += f.Strength;
             }
             if (enemy <= ai.Config.Commander.Ambitions.Survive.ThreatMin) return true;
-            return StrengthEstimate.Own(ai.Game, view, float2.zero, 0f) >= enemy * math.max(1f, ai.Policy.AttackAdvantage);
-        });
+            float own = StrengthEstimate.Own(ai.Game, view, float2.zero, 0f);
+            if (projected) own = math.max(own, PlannedStrength(ai, o));
+            return own >= enemy * math.max(1f, ai.Policy.AttackAdvantage);
+        }
+
+        /// <summary>
+        /// The strength a plan is raising for its objective: its FormForce under <c>ShareKeys.Force(o.Id)</c>, or the running
+        /// Army objective whose parent it is, whichever is more (0: neither).
+        /// </summary>
+        public static float PlannedStrength(AiContext ai, Objective o)
+        {
+            float planned = 0f;
+            if (o.Plan != null)
+            {
+                long key = ShareKeys.Force(o.Id);
+                foreach (Step s in o.Plan.Steps)
+                    if (s.Kind == StepKind.FormForce && s.ShareKey == key) planned = math.max(planned, s.Needs.Strength);
+            }
+            IReadOnlyList<Objective> all = ai.Commander?.All;
+            if (all != null && o.Id != 0)
+                for (int i = 0; i < all.Count; i++)
+                {
+                    Objective c = all[i];
+                    if (c.Running && c.Kind == ObjectiveKind.Army && c.Parent == o.Id) planned = math.max(planned, c.Strength);
+                }
+            return planned;
+        }
 
         /// <summary>
         /// Target where we believe: <c>o.Target</c> is still among the enemy buildings it believes in (Stale and Forget act
@@ -147,6 +181,28 @@ namespace WAR2D.Ai
                 if (post != null && post.Pushing && post.PushOwner == o.Owner) return true;
             }
             return false;
+        });
+
+        /// <summary>
+        /// This target and way hasn't failed: the attack memory (when its difficulty keeps one) has not given up on the
+        /// target's region (<c>GiveUpAttempts</c> failures there, the last within <c>AvoidSeconds</c>), and for a way that
+        /// doesn't breach walls (every Destroy base method but Siege) its latest failure there within <c>AvoidSeconds</c>
+        /// wasn't stopped by walls or ground it couldn't reach. The memory records a region, the side and what stopped it,
+        /// not the method, so "the way" is what stopped it: walls are a lesson for an open-ground push, not for a siege.
+        /// Holds without a memory or a region.
+        /// </summary>
+        public static readonly IAssumption NotFailedBefore = new Check("not failed before", (ai, o) =>
+        {
+            AttackMemory memory = ai.Difficulty.AttackMemory ? ai.Brain?.Manager<ArmyManager>()?.Memory : null;
+            if (memory == null) return true;
+            int region = o.Region >= 0 ? o.Region : ai.State.RegionAt((float2)o.At + 0.5f, 8f);
+            if (region < 0) return true;
+            double now = ai.Now;
+            float avoid = ai.Policy.AvoidSeconds;
+            if (memory.GivenUp(region, now, ai.Config.Commander, avoid)) return false;
+            if (o.Plan != null && o.Plan.Method is DestroyBaseSiege) return true;
+            AttackCause cause = memory.LastCause(region, out double when);
+            return !((cause == AttackCause.Walls || cause == AttackCause.Unreached) && now - when < avoid);
         });
 
         /// <summary>An assumption from a name and a check (static checks: nothing is captured, nothing allocated per call).</summary>

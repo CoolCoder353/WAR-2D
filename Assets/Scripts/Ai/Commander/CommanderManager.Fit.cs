@@ -113,6 +113,7 @@ namespace WAR2D.Ai
             ResetProjection(ai);
             dirty = false;
             fitScratch.Sort(FitOrder);
+            ChildrenFirst(fitScratch);
             foreach (Objective o in fitScratch)
             {
                 projection.Snapshot();
@@ -131,6 +132,26 @@ namespace WAR2D.Ai
                     continue;
                 }
                 SetDeadline(ai, o, last);
+            }
+        }
+
+        /// <summary>
+        /// Moves each objective asked for by another running one (an Army for a Destroy base) just ahead of its parent, so the
+        /// strength the child's plan produces is in the projection when the parent's force is fitted (v0.21.3 §4.3).
+        /// </summary>
+        private static void ChildrenFirst(List<Objective> list)
+        {
+            for (int i = 1; i < list.Count; i++)
+            {
+                Objective child = list[i];
+                if (child.Parent == 0) continue;
+                for (int j = 0; j < i; j++)
+                {
+                    if (list[j].Id != child.Parent || list[j].Kind == ObjectiveKind.Defend) continue;
+                    list.RemoveAt(i);
+                    list.Insert(j, child);
+                    break;
+                }
             }
         }
 

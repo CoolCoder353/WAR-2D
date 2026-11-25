@@ -82,8 +82,13 @@ public class MethodTests
     }
 
     private static IMethod Method(AiContext ai, string name) =>
-        ai.Commander.Methods.For(name.StartsWith("TakeRegion") ? ObjectiveKind.TakeRegion : name.StartsWith("Army") ? ObjectiveKind.Army : name.StartsWith("Capability") ? ObjectiveKind.Capability : name.StartsWith("Know") ? ObjectiveKind.Know : name.StartsWith("Strike") ? ObjectiveKind.Strike : ObjectiveKind.HoldLane)
+        ai.Commander.Methods.For(KindOf(name))
             .Single(m => m.Name == name);
+
+    private static ObjectiveKind KindOf(string name) =>
+        name.StartsWith("TakeRegion") ? ObjectiveKind.TakeRegion : name.StartsWith("Army") ? ObjectiveKind.Army : name.StartsWith("Capability") ? ObjectiveKind.Capability
+        : name.StartsWith("Know") ? ObjectiveKind.Know : name.StartsWith("Strike") ? ObjectiveKind.Strike : name.StartsWith("DestroyBase") ? ObjectiveKind.DestroyBase
+        : name.StartsWith("Defend") ? ObjectiveKind.Defend : ObjectiveKind.HoldLane;
 
     private static void AssertChained(Plan p)
     {
@@ -686,5 +691,318 @@ public class MethodTests
             Assert.That(names, Does.Contain("target believed"));
             Assert.That(names, Does.Contain("stronger there"));
         }
+    }
+
+    // ---- Task 4.9: the library ----
+
+    [Test]
+    public void TheStandardLibraryRegistersEveryNamedMethodOnceAndTheConfigListsExactlyThem()
+    {
+        MethodLibrary lib = MethodLibrary.Standard();
+        var registered = lib.All.Select(m => m.Name).ToList();
+        Assert.That(registered.Count, Is.EqualTo(21), "the 21 methods of §4.3");
+        Assert.That(registered, Is.Unique);
+        Assert.That(registered, Is.EquivalentTo(MethodLibrary.Names), "MethodLibrary.Names is what Standard() registers");
+        foreach (IMethod m in lib.All) Assert.That(m.For, Is.EqualTo(KindOf(m.Name)), $"{m.Name} is filed under its objective kind");
+        GameConfigData game = ConfigLoader.LoadConfig();
+        Assert.That(game.Ai.Commander.Methods.Keys, Is.EquivalentTo(registered), "<Commander><Methods> lists every registered method and nothing else");
+    }
+
+    // ---- Task 4.7: Destroy base ----
+
+    private static Objective DestroyBase(AiContext ai, int owner, int2 at, int target, int id = 9012) =>
+        new Objective
+        {
+            Id = id, Kind = ObjectiveKind.DestroyBase, Ambition = AmbitionKind.Eliminate, Owner = owner, Target = target, At = at,
+            Region = ai.State.RegionAt((float2)at + 0.5f, 8f), Value = 1f, State = ObjectiveState.Running, Started = ai.Now,
+        };
+
+    /// <summary>A playing brain that has seen an enemy HQ at the site farthest from its own.</summary>
+    private static (AiSandbox world, AiContext ai, int hq, int2 at) EnemyBase()
+    {
+        var (world, ai) = Brain();
+        int2 far = FarSite(world, ai);
+        int hq = world.AddBuilding(world.Enemy, BuildingType.Base, far);
+        world.SeeAll = true;
+        world.Run(3.0);
+        Assert.That(ai.Beliefs.Knows(hq), Is.True, "the enemy HQ is believed");
+        return (world, ai, hq, far);
+    }
+
+    private static string AssumptionNames(IMethod m) => string.Join(", ", m.Assumptions.Select(a => a.Name));
+
+    [Test]
+    public void DestroyBaseTimingRaisesItsArmyFormsGathersAndAttacksTheHqThenTheRest()
+    {
+        var (world, ai, hq, at) = EnemyBase();
+        Objective o = DestroyBase(ai, world.Enemy, at, hq);
+        o.Strength = 1e6f; // more than it has: the army wait can't be met
+        IMethod m = Method(ai, "DestroyBase.Timing");
+        Assert.That(m.Applies(ai, o), Is.True);
+        Plan p = m.Build(ai, o);
+        Assert.That(Shape(p), Is.EqualTo("WaitUntil, FormForce, Move, Attack, Attack"));
+        AssertChained(p);
+        float needed = DestroyBaseMethod.Needed(ai, o);
+        Assert.That(needed, Is.EqualTo(1e6f));
+        Step form = p.Steps[1];
+        Assert.That(form.ShareKey, Is.EqualTo(ShareKeys.Force(o.Id)));
+        Assert.That(form.Needs.Strength, Is.EqualTo(needed));
+        Assert.That(p.Steps[2].Needs.Strength, Is.EqualTo(needed), "the force holds its strength on the march");
+        Assert.That(p.Steps[2].At, Is.EqualTo(DestroyBaseMethod.GatherPoint(ai, o)), "it gathers at the staging point");
+        Assert.That(p.Steps[3].Target, Is.EqualTo(hq), "the HQ first");
+        Assert.That(p.Steps[3].At, Is.EqualTo(at));
+        Assert.That(p.Steps[4].Target, Is.EqualTo(0), "then the rest of the base");
+
+        Objective army = ai.Commander.Proposals.SingleOrDefault(x => x.Kind == ObjectiveKind.Army && x.Parent == o.Id);
+        Assert.That(army, Is.Not.Null, "building the plan proposes its child Army");
+        Assert.That(army.Owner, Is.EqualTo(world.Enemy));
+        Assert.That(army.Strength, Is.EqualTo(needed));
+        m.Build(ai, o);
+        Assert.That(p.Steps[0].Until(ai), Is.False, "its army is far short of the strength");
+        Assert.That(ai.Commander.Proposals.Count(x => x.Kind == ObjectiveKind.Army && x.Parent == o.Id), Is.EqualTo(1), "building again, or waiting, refreshes the one proposal");
+
+        string names = AssumptionNames(m);
+        Assert.That(names, Does.Contain("target believed"));
+        Assert.That(names, Does.Contain("not failed before"));
+        Assert.That(names, Does.Contain("stronger there (projected)"));
+    }
+
+    [Test]
+    public void DestroyBaseAssumptionsReadThePlannedForceAndTheAttackMemory()
+    {
+        var (world, ai, hq, at) = EnemyBase();
+        for (int i = 0; i < 12; i++) world.AddUnit(world.Enemy, UnitType.Tank, (float2)at + new float2(3 + i % 4, 3 + i / 4));
+        world.Run(3.0);
+        Objective o = DestroyBase(ai, world.Enemy, at, hq);
+        o.Plan = Method(ai, "DestroyBase.Timing").Build(ai, o);
+        Assert.That(Assumptions.StrongerThere.Holds(ai, o), Is.False, "its army now is no match for theirs");
+        Assert.That(Assumptions.StrongerProjected.Holds(ai, o), Is.True, "the force the plan raises is");
+
+        Assume.That(ai.Difficulty.AttackMemory, Is.True);
+        AttackMemory memory = world.Brain.Manager<ArmyManager>().Memory;
+        Assert.That(Assumptions.NotFailedBefore.Holds(ai, o), Is.True, "nothing learned yet");
+        int region = o.Region >= 0 ? o.Region : ai.State.RegionAt((float2)at + 0.5f, 8f);
+        Assume.That(region, Is.GreaterThanOrEqualTo(0), "their HQ is in a region");
+        memory.Record(region, 0, true, AttackCause.Walls, ai.Now);
+        Assert.That(Assumptions.NotFailedBefore.Holds(ai, o), Is.False, "walls stopped an open-ground push there");
+        o.Plan = Method(ai, "DestroyBase.Siege").Build(ai, o);
+        Assert.That(Assumptions.NotFailedBefore.Holds(ai, o), Is.True, "walls are no lesson for a siege");
+        for (int k = 1; k < ai.Config.Commander.GiveUpAttempts; k++) memory.Record(region, k, true, AttackCause.Army, ai.Now);
+        Assert.That(Assumptions.NotFailedBefore.Holds(ai, o), Is.False, "given up on the target, whatever the way");
+    }
+
+    [Test]
+    public void DestroyBaseSiegeWaitsForABreachThenAttacksTheWallInTheWay()
+    {
+        var (world, ai) = Brain();
+        int2 home = (int2)math.floor(ai.State.Home);
+        int dir = home.x < world.Width / 2 ? 1 : -1;
+        for (int y = -40; y <= 40; y++)
+            for (int x = -40; x <= 40; x++)
+            {
+                int2 t = home + new int2(x, y);
+                if (t.x >= 8 && t.y >= 8 && t.x < world.Width - 8 && t.y < world.Height - 8 && !world.IsUsed(t)) world.SetTile(t, TileType.Ground);
+            }
+        int2 at = home + new int2(25 * dir, 0);
+        int hq = world.AddBuilding(world.Enemy, BuildingType.Base, at);
+        world.Ring(at, 5, TileType.PlayerWall, world.Enemy);
+        world.SeeAll = true;
+        world.Run(3.0);
+        Objective o = DestroyBase(ai, world.Enemy, at, hq);
+        var breach = new List<int2>();
+        Assert.That(DestroyBaseMethod.Walled(ai, o, breach), Is.True, "walls all round their HQ");
+        Assert.That(DestroyBaseMethod.BreachReady(ai), Is.False, "no breaching units yet");
+        IMethod siege = Method(ai, "DestroyBase.Siege"), timing = Method(ai, "DestroyBase.Timing");
+        Assert.That(siege.Applies(ai, o), Is.True);
+        Assert.That(timing.Weight(ai, o), Is.EqualTo(0f), "an open-ground push can't get through");
+        Assert.That(siege.Weight(ai, o), Is.GreaterThan(0f));
+
+        Plan p = siege.Build(ai, o);
+        Assert.That(Shape(p), Is.EqualTo("WaitUntil, WaitUntil, FormForce, Move, Attack, Attack, Attack"));
+        AssertChained(p);
+        Step wall = p.Steps[4];
+        Assert.That(wall.Count, Is.EqualTo(breach.Count), "the wall tiles in the way");
+        Assert.That(wall.At, Is.EqualTo(breach[0]), "the first of them");
+        Assert.That(world.TileAt(wall.At), Is.EqualTo(TileType.PlayerWall));
+        Assert.That(p.Steps[5].Target, Is.EqualTo(hq), "then the HQ");
+        Assert.That(p.Steps[0].Until(ai), Is.False, "no breach capability yet");
+        Assert.That(p.Steps[0].Needs.Seconds, Is.GreaterThan(0f), "the breach takes time to get");
+        Assert.That(ai.Commander.Proposals.Any(x => x.Kind == ObjectiveKind.Capability && x.Capability == CapabilityKind.Breach && x.Parent == o.Id), Is.True,
+            "it asks for the Breach capability");
+
+        Objective open = DestroyBase(ai, world.Enemy, home + new int2(-25 * dir, 0), 0);
+        Assert.That(siege.Applies(ai, open), Is.False, "no siege where the way is open");
+    }
+
+    [Test]
+    public void DestroyBaseStarveStrikesEachExpansionThenTimes()
+    {
+        var (world, ai, hq, at) = EnemyBase();
+        float baseR = ai.Config.Play.BaseRadius;
+        int2[] away = world.Sites.Where(s => math.distance((float2)s, (float2)at) > baseR + 4f && math.distance((float2)s, ai.State.Home) > baseR + 4f).ToArray();
+        Assume.That(away.Length, Is.GreaterThan(0), "a site away from both bases");
+        IMethod m = Method(ai, "DestroyBase.Starve");
+        Assert.That(m.Applies(ai, DestroyBase(ai, world.Enemy, at, hq)), Is.False, "no expansion known");
+        int miner = world.AddBuilding(world.Enemy, BuildingType.Miner, away[0]);
+        world.AddBuilding(world.Enemy, BuildingType.Miner, at + new int2(4, 0)); // at their HQ: not an expansion
+        world.Run(3.0);
+        Objective o = DestroyBase(ai, world.Enemy, at, hq);
+        Assert.That(m.Applies(ai, o), Is.True);
+        Assert.That(m.Weight(ai, o), Is.EqualTo(1f).Within(1e-4f), "half their Miners stand outside their base");
+
+        Plan p = m.Build(ai, o);
+        Assert.That(Shape(p), Is.EqualTo("FormForce, Attack, WaitUntil, FormForce, Move, Attack, Attack"));
+        AssertChained(p);
+        Assert.That(p.Steps[0].ShareKey, Is.EqualTo(ShareKeys.ForceFor(miner)));
+        Assert.That(p.Steps[0].Needs.Strength, Is.GreaterThanOrEqualTo(1f));
+        Assert.That(p.Steps[1].ShareKey, Is.EqualTo(ShareKeys.Hit(miner)));
+        Assert.That(p.Steps[1].Target, Is.EqualTo(miner));
+        Assert.That(p.Steps[1].At, Is.EqualTo(away[0]));
+        Assert.That(p.Steps[3].ShareKey, Is.EqualTo(ShareKeys.Force(o.Id)), "then the main force");
+        Assert.That(p.Steps[5].Target, Is.EqualTo(hq));
+    }
+
+    [Test]
+    public void DestroyBaseJointWaitsForTheAlliedPushAndGathersWhereTheAllyDoes()
+    {
+        TeamBoard.Clear();
+        try
+        {
+            var (world, ai, hq, at) = EnemyBase();
+            int mate = world.AddPlayer(9, 0);
+            world.SharesWithAi.Add(mate);
+            world.Run(1.0);
+            Objective o = DestroyBase(ai, world.Enemy, at, hq);
+            IMethod m = Method(ai, "DestroyBase.Joint");
+            Assert.That(m.Applies(ai, o), Is.False, "not a joint objective");
+            o.Joint = true;
+            Assert.That(m.Applies(ai, o), Is.False, "no ally pushes them");
+
+            TeamPost post = TeamBoard.PostOf(mate);
+            post.Time = ai.Now;
+            post.Home = (float2)world.Sites.Where(s => !s.Equals(at)).OrderByDescending(s => math.distance((float2)s, ai.State.Home)).First();
+            post.Pushing = true;
+            post.PushOwner = world.Enemy;
+            post.PushTarget = at;
+            post.PushArrival = ai.Now + 1000;
+            Assert.That(m.Applies(ai, o), Is.True);
+            Assert.That(m.Weight(ai, o), Is.GreaterThan(Method(ai, "DestroyBase.Timing").Weight(ai, o)), "a joint push prefers joining");
+
+            Plan p = m.Build(ai, o);
+            Assert.That(Shape(p), Is.EqualTo("WaitUntil, WaitUntil, FormForce, Move, Attack, Attack"));
+            AssertChained(p);
+            Assert.That(p.Steps[3].At, Is.EqualTo(DestroyBaseJoint.SharedGather(ai, post)), "the shared gathering point");
+            Assert.That(p.Steps[0].Until(ai), Is.False, "the ally arrives much later");
+            post.PushArrival = ai.Now;
+            Assert.That(p.Steps[0].Until(ai), Is.True, "time to go");
+
+            Assert.That(m.Assumptions, Does.Contain(Assumptions.AllyStillPushing));
+            Assert.That(Assumptions.AllyStillPushing.Holds(ai, o), Is.True);
+            post.Pushing = false;
+            Assert.That(Assumptions.AllyStillPushing.Holds(ai, o), Is.False, "the ally gave up");
+        }
+        finally { TeamBoard.Clear(); }
+    }
+
+    // ---- Task 4.8: Defend ----
+
+    private static Objective Defend(AiContext ai, int2 at, bool ally = false, int owner = 0) =>
+        new Objective
+        {
+            Id = 9013, Kind = ObjectiveKind.Defend, Ambition = ally ? AmbitionKind.Support : AmbitionKind.Survive, At = at,
+            Region = ai.State.RegionAt((float2)at + 0.5f), Ally = ally, Owner = owner, Value = 100f, State = ObjectiveState.Running, Started = ai.Now,
+        };
+
+    [Test]
+    public void DefendHoldIsTheBeatenWaitWhichNeedsTheBaseClearForDefendClearSeconds()
+    {
+        var (world, ai) = Brain();
+        float clear = ai.Config.Commander.DefendClearSeconds;
+        Assert.That(clear, Is.EqualTo(15f));
+        int2 spot = (int2)math.floor(ai.State.Home) + new int2(6, 0);
+        Objective o = Defend(ai, spot);
+        IMethod hold = Method(ai, "Defend.Hold");
+        Assert.That(hold.Applies(ai, o), Is.True);
+        Assert.That(hold.Assumptions, Is.Empty, "Defend ends by its wait or with the base");
+        Plan p = hold.Build(ai, o);
+        Assert.That(Shape(p), Is.EqualTo("WaitUntil"));
+
+        // Attackers in the base: never beaten while they are.
+        for (int i = 0; i < 6; i++) world.AddUnit(world.Enemy, UnitType.Tank, (float2)spot + new float2(i % 3, i / 3));
+        world.Run(2.0);
+        Step wait = p.Steps[0];
+        Assert.That(wait.Until(ai), Is.False);
+        world.Run(clear + 1.0);
+        Assert.That(wait.Until(ai), Is.False, "the attackers are still in the base");
+
+        // Gone, and no longer believed in: beaten DefendClearSeconds later.
+        world.Units.RemoveAll(u => u.OwnerId == world.Enemy);
+        world.Run(ai.Board.EventMemorySeconds + 1.0);
+        Assert.That(wait.Until(ai), Is.False, "the clock starts once the base is clear");
+        world.Run(clear + 1.0);
+        Assert.That(wait.Until(ai), Is.True, "clear that long: beaten");
+    }
+
+    [Test]
+    public void DefendRespondFormsAResponseOfTheThreatTimesTheMarginAndAnAllysBaseGetsOnlyIt()
+    {
+        var (world, ai) = Brain();
+        int2 spot = (int2)math.floor(ai.State.Home) + new int2(6, 0);
+        for (int i = 0; i < 8; i++) world.AddUnit(world.Enemy, UnitType.Tank, (float2)spot + new float2(i % 4, i / 4));
+        world.Run(2.0);
+        Objective o = Defend(ai, spot);
+        IMethod respond = Method(ai, "Defend.Respond");
+        Assert.That(respond.Applies(ai, o), Is.True);
+        Plan p = respond.Build(ai, o);
+        Assert.That(Shape(p), Is.EqualTo("FormForce, Move, Attack, WaitUntil"));
+        AssertChained(p);
+        AiSurviveConfig s = ai.Config.Commander.Ambitions.Survive;
+        float need = DefendMethod.Need(ai, o);
+        Assert.That(need, Is.EqualTo(math.max(MethodBase.ThreatNear(ai, (float2)spot + 0.5f), s.ThreatMin) * s.DefendMargin).Within(1e-3f));
+        Assert.That(need, Is.GreaterThan(s.ThreatMin * s.DefendMargin), "eight Tanks are more than the floor");
+        Assert.That(p.Steps[0].Needs.Strength, Is.EqualTo(need));
+        Assert.That(p.Steps[0].ShareKey, Is.EqualTo(ShareKeys.Force(o.Id)));
+        Assert.That(p.Steps[1].At, Is.EqualTo(spot));
+        Assert.That(p.Steps[2].At, Is.EqualTo(spot));
+        Assert.That(p.Steps[3].Until(ai), Is.False, "the attackers are still there");
+
+        Objective ally = Defend(ai, spot, ally: true, owner: 9);
+        Assert.That(Method(ai, "Defend.Hold").Applies(ai, ally), Is.False, "an ally's base: no Hold");
+        Assert.That(Method(ai, "Defend.Recall").Applies(ai, ally), Is.False, "an ally's base: no Recall");
+        Assert.That(respond.Applies(ai, ally), Is.True, "an ally's base gets a response only");
+        Assert.That(respond.Weight(ai, ally), Is.EqualTo(1f).Within(1e-4f));
+        Assert.That(Shape(respond.Build(ai, ally)), Is.EqualTo("FormForce, Move, Attack, WaitUntil"));
+    }
+
+    [Test]
+    public void DefendRecallBringsTheMainForceHomeOnlyWhenAResponseCantBeGathered()
+    {
+        var (world, ai) = Brain();
+        int2 spot = (int2)math.floor(ai.State.Home) + new int2(6, 0);
+        Objective o = Defend(ai, spot);
+        IMethod recall = Method(ai, "Defend.Recall");
+        Assert.That(recall.Applies(ai, o), Is.False, "no main force away");
+        for (int i = 0; i < 40; i++) world.AddUnit(world.Enemy, UnitType.Tank, (float2)spot + new float2(i % 8, i / 8));
+        world.Run(2.0);
+
+        Objective attack = DestroyBase(ai, world.Enemy, FarSite(world, ai), 0, id: 9021);
+        attack.Plan = Method(ai, "DestroyBase.Timing").Build(ai, attack);
+        Step form = attack.Plan.Steps.First(st => st.Kind == StepKind.FormForce);
+        form.State = StepState.Done;
+        form.Handle = 77;
+        attack.Plan.Steps.First(st => st.Kind == StepKind.Move).State = StepState.Running;
+        ai.Commander.Track(attack);
+
+        Assert.That(DefendMethod.Available(ai, o), Is.LessThan(DefendMethod.Need(ai, o)), "forty Tanks at the door: no response in time");
+        Assert.That(recall.Applies(ai, o), Is.True);
+        Assert.That(recall.Weight(ai, o), Is.GreaterThan(Method(ai, "Defend.Respond").Weight(ai, o)), "the main force beats a response it can't gather");
+
+        Plan p = recall.Build(ai, o);
+        Assert.That(Shape(p), Is.EqualTo("Move, Attack, WaitUntil"));
+        AssertChained(p);
+        Assert.That(p.Steps[0].ForceId, Is.EqualTo(77), "the Destroy base's force");
+        Assert.That(p.Steps[0].Target, Is.EqualTo(attack.Id));
+        Assert.That(p.Steps[0].At, Is.EqualTo(spot));
+        Assert.That(p.Steps[1].ForceId, Is.EqualTo(77));
     }
 }

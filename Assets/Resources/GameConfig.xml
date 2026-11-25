@@ -474,6 +474,7 @@
       <RestSeconds>60</RestSeconds>            <!-- a dropped objective is not started again for this long -->
       <CapabilityFirstUnits>2</CapabilityFirstUnits> <!-- units of the capability's type its Tech method makes once the producer stands -->
       <ProbeStrength>120</ProbeStrength>       <!-- strength of a Know probe's force (about two Tanks) -->
+      <DefendClearSeconds>15</DefendClearSeconds> <!-- a Defend's attack is beaten once no enemy force it believes in is within the base this long -->
       <Ambitions>  <!-- v0.21.3 §4.1: each ambition valued every AmbitionSeconds from the situation x the style's leaning; phase 8 tunes these -->
         <OpeningSeconds>30</OpeningSeconds>    <!-- seconds of play from the start during which the styles' <Opening> factors apply (§4.3) -->
         <Eliminate><Base>1</Base><DefenceWeight>1</DefenceWeight><AllyPushBonus>0.5</AllyPushBonus><ArmyLeadSeconds>150</ArmyLeadSeconds><KnowFreshSeconds>120</KnowFreshSeconds><ArmyWorth>1</ArmyWorth><KnowWorth>0.6</KnowWorth><StrikeWorth>0.5</StrikeWorth><BreachWorth>0.8</BreachWorth></Eliminate>  <!-- per enemy, r = our strength now / max(1, their army + DefenceWeight x their defence): Base x 2r/(1+r), + AllyPushBonus when an ally pushes them; its Army is wanted ArmyLeadSeconds ahead; a base unseen for KnowFreshSeconds is scouted again; each objective is worth the ambition x its Worth (Destroy base 1) -->
@@ -481,7 +482,7 @@
         <Prosper><Base>1</Base><IncomeWantAt0>20</IncomeWantAt0><IncomeWantPerMinute>60</IncomeWantPerMinute><BankWeight>0.5</BankWeight><BankRef>5000</BankRef><ExpandCandidates>3</ExpandCandidates></Prosper>  <!-- Base x income short of IncomeWant (At0 + PerMinute x minutes) + BankWeight x bank / BankRef; the best ExpandCandidates regions are proposed -->
         <Support><AllyAttacked>1.5</AllyAttacked><AllyPush>0.8</AllyPush></Support>  <!-- per ally: AllyAttacked x its worth threatened / its worth + AllyPush for a push it could join -->
       </Ambitions>
-      <Methods>                                <!-- method weights by name: <Method name="TakeRegion.Full">1</Method> (phase 4 lists every method) -->
+      <Methods>                                <!-- method weights by name: <Method name="TakeRegion.Full">1</Method>; every method once, and only those -->
         <Method name="TakeRegion.Full">1</Method>      <!-- claim Builders, Miner, turret on the lane plot, wall line, Radar; x (1 + threat at the region) -->
         <Method name="TakeRegion.Quick">1</Method>     <!-- claim Builders, Miner only; x (1 + share the bank is under BankHigh) -->
         <Method name="TakeRegion.Forward">1</Method>   <!-- Full plus a producer; only with the bank over BankHigh and under MaxForwardBases -->
@@ -496,6 +497,13 @@
         <Method name="Know.Probe">1</Method>           <!-- a small force walks there and back -->
         <Method name="Strike.Raid">1</Method>          <!-- fast units strike the target from a staging point and come home -->
         <Method name="Strike.Post">1</Method>          <!-- a force posted at the target region's choke for PostSeconds -->
+        <Method name="DestroyBase.Timing">1</Method>   <!-- the Army to strength, form, gather at the staging point, attack the HQ then the rest -->
+        <Method name="DestroyBase.Siege">1</Method>    <!-- a Breach capability first, then Timing with the walls in the way attacked; only when walls block the way -->
+        <Method name="DestroyBase.Starve">1</Method>   <!-- strike each known expansion first, then Timing; x 2 x the share of their Miners outside their base -->
+        <Method name="DestroyBase.Joint">1</Method>    <!-- wait for an allied push, then Timing from its gathering point; x (1 + AllyPushBonus) -->
+        <Method name="Defend.Hold">1</Method>          <!-- the guard and turrets hold until the attack is beaten; x (local defence / need, at most 1) -->
+        <Method name="Defend.Respond">1</Method>       <!-- a response force of the threat x DefendMargin; x (strength it can gather in 10 reactions / need, at most 1) -->
+        <Method name="Defend.Recall">1</Method>        <!-- the main force comes home; only when a response can't be gathered in time -->
       </Methods>
     </Commander>
     <Layout>  <!-- v0.21 part 2: base layouts -->

@@ -102,6 +102,15 @@ namespace WAR2D.Ai
             return o;
         }
 
+        /// <summary>This round's proposals so far (tests: what a method's Build asked for).</summary>
+        internal IReadOnlyCollection<Objective> Proposals => proposed.Values;
+
+        /// <summary>Tests: lists an objective as running (its state, id and plan as the test set them), as if it had started.</summary>
+        internal void Track(Objective o)
+        {
+            if (o != null && !objectives.Contains(o)) objectives.Add(o);
+        }
+
         /// <summary>True while an objective of this kind runs (at this region and lane when given; -2 any).</summary>
         public bool Running(ObjectiveKind kind, int region = -2, int lane = -2) => Find(kind, region, lane) != null;
 
