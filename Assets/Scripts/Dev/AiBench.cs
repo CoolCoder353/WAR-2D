@@ -31,6 +31,8 @@ public sealed class AiBench : MonoBehaviour
         public int team;
         /// <summary>v0.21 part 3 §14: goals, Builders, expansions, walls, forces, forecasts, unit control, memory, allies.</summary>
         public Dictionary<string, object> part3;
+        /// <summary>v0.21.3 §9: it played the -benchChampion config.</summary>
+        public bool champion;
         public bool won, conceded;
         public int peakArmy, attacks, retreats, finalArmy, finalBuildings;
         public float firstAttackSeconds = -1f, peakResources, unpaidSeconds;
@@ -68,6 +70,8 @@ public sealed class AiBench : MonoBehaviour
         public string error;
         /// <summary>v0.21 part 3: the mind/hands override, if any.</summary>
         public string overrides = "";
+        /// <summary>v0.21.3 §9: the champion side B played (its file name), if any.</summary>
+        public string champion = "";
         public List<SeatResult> seats = new List<SeatResult>();
     }
 
@@ -84,6 +88,9 @@ public sealed class AiBench : MonoBehaviour
     private string outPath;
     private float wallStart, watchdogMinutes = 70f;
     private bool finished;
+    /// <summary>The brain factory to put back when the match ends (set when a champion replaced it).</summary>
+    private Func<AiSeat, IAiBrain> standardFactory;
+    private bool factoryReplaced;
 
     /// <summary>A stuck run (an exception in the match loop) still ends, as an error.</summary>
     private void Update()
@@ -110,6 +117,43 @@ public sealed class AiBench : MonoBehaviour
         config.Replays.Enabled = false;
         config.Match.CountdownSeconds = 0.5f;
         if (!ConfigLoader.IsValid) { Finish("error", "GameConfig.xml is invalid"); yield break; }
+
+        // v0.21.3 §9: -benchSpeed and -benchMistakes play every seat at these dials (any number).
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var any = System.Globalization.NumberStyles.Float;
+        bool hasSpeed = float.TryParse(PerfMatch.ArgValue("-benchSpeed"), any, inv, out float benchSpeed) && !float.IsNaN(benchSpeed) && !float.IsInfinity(benchSpeed);
+        bool hasMistakes = float.TryParse(PerfMatch.ArgValue("-benchMistakes"), any, inv, out float benchMistakes) && !float.IsNaN(benchMistakes) && !float.IsInfinity(benchMistakes);
+        if (hasSpeed || hasMistakes)
+        {
+            ApplyDials(config.Ai, hasSpeed, benchSpeed, hasMistakes, benchMistakes);
+            var parts = new List<string>(2);
+            if (hasSpeed) parts.Add($"speed {benchSpeed.ToString(inv)}");
+            if (hasMistakes) parts.Add($"mistakes {benchMistakes.ToString(inv)}");
+            result.overrides = string.Join(", ", parts);
+        }
+
+        // v0.21.3 §9: -benchChampion: side B's seats play this config's <Ai> (a saved champion).
+        string championFile = PerfMatch.ArgValue("-benchChampion");
+        AiConfig championAi = null;
+        if (!string.IsNullOrEmpty(championFile))
+        {
+            var errors = new List<string>();
+            GameConfigData champ;
+            try { champ = ConfigParser.Parse(File.ReadAllText(championFile), errors); }
+            catch (Exception e) { Finish("error", $"champion config: {e.Message}"); yield break; }
+            if (errors.Count > 0) { Finish("error", $"champion config: {errors[0]}"); yield break; }
+            championAi = champ.Ai;
+            if (hasSpeed || hasMistakes) ApplyDials(championAi, hasSpeed, benchSpeed, hasMistakes, benchMistakes);
+            result.champion = Path.GetFileNameWithoutExtension(championFile);
+        }
+        var championSeats = new HashSet<int>();
+        if (championAi != null)
+        {
+            standardFactory = AiBrains.Factory;
+            factoryReplaced = true;
+            Func<AiSeat, IAiBrain> standard = standardFactory;
+            AiBrains.Factory = seat => championSeats.Contains(seat.OwnerId) ? AiBrains.ForWith(seat, championAi) : standard(seat);
+        }
 
         try { GameManager.Instance.HostServer(); }
         catch (Exception e) { Finish("error", $"could not host: {e.Message}"); yield break; }
@@ -141,6 +185,7 @@ public sealed class AiBench : MonoBehaviour
                 if (seat == null) { Finish("error", $"could not add seat '{spec}'"); yield break; }
                 seats.Add(seat);
                 teamOf[seat] = side;
+                if (championAi != null && side == 1) championSeats.Add(seat.OwnerId);
             }
         }
 
@@ -164,7 +209,7 @@ public sealed class AiBench : MonoBehaviour
         var bySeat = new Dictionary<AiSeat, SeatResult>();
         foreach (AiSeat seat in seats)
         {
-            var r = new SeatResult { owner = seat.OwnerId, difficulty = seat.Difficulty.ToString(), callsign = seat.Callsign, team = teamOf[seat] };
+            var r = new SeatResult { owner = seat.OwnerId, difficulty = seat.Difficulty.ToString(), callsign = seat.Callsign, team = teamOf[seat], champion = championSeats.Contains(seat.OwnerId) };
             bySeat[seat] = r;
             result.seats.Add(r);
         }
@@ -265,10 +310,22 @@ public sealed class AiBench : MonoBehaviour
         }
     }
 
+    /// <summary>Sets every difficulty's dials (a bench override) and resolves the config again.</summary>
+    private static void ApplyDials(AiConfig ai, bool hasSpeed, float speed, bool hasMistakes, float mistakes)
+    {
+        foreach (AiDialsConfig dials in ai.Dials.Values)
+        {
+            if (hasSpeed) dials.Speed = speed;
+            if (hasMistakes) dials.Mistakes = mistakes;
+        }
+        AiPolicy.ResolveAll(ai);
+    }
+
     private void Finish(string outcome, string error)
     {
         if (finished) return;
         finished = true;
+        if (factoryReplaced) { AiBrains.Factory = standardFactory; factoryReplaced = false; }
         result.outcome = outcome;
         result.error = error;
         result.wallSeconds = Time.realtimeSinceStartup - wallStart;

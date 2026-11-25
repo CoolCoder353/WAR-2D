@@ -291,7 +291,13 @@ if (require.main === module) {
   const json = args.includes('--json');
   const dirs = args.filter((a) => a !== '--json');
   if (!dirs.length) { console.error('Usage: node tools/ai-bench-brief.js <results-dir>... [--json]'); process.exit(1); }
-  const s = summarise(loadGames(dirs));
-  console.log(json ? JSON.stringify(s, null, 1) : `${formatBrief(s)}\n  ${[...new Set(dirs.map((d) => configNote(d)))].join('\n  ')}`);
+  const games = loadGames(dirs);
+  const s = summarise(games);
+  const notes = [...new Set(dirs.map((d) => configNote(d)))];
+  const overrides = [...new Set(games.map((g) => g.overrides).filter(Boolean))];
+  const champions = [...new Set(games.map((g) => g.champion).filter(Boolean))];
+  if (overrides.length) notes.push(`overrides: ${overrides.join(' | ')}`);
+  if (champions.length) notes.push(`champion: ${champions.join(', ')} (side B)`);
+  console.log(json ? JSON.stringify(s, null, 1) : `${formatBrief(s)}\n  ${notes.join('\n  ')}`);
   process.exit(s.met ? 0 : 2);
 }

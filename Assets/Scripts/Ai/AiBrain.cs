@@ -65,6 +65,9 @@ namespace WAR2D.Ai
         /// <summary>A brain for a seat at match start (its style resolved), from the loaded config.</summary>
         public static AiBrain For(AiSeat seat) => new AiBrain(seat.OwnerId, seat.Difficulty, seat.ResolvedStyle, ConfigLoader.LoadConfig().Ai, seed: seat.VariationSeed);
 
+        /// <summary>A brain for <paramref name="seat"/> that plays <paramref name="ai"/> (a bench champion) instead of the loaded config.</summary>
+        public static AiBrain ForWith(AiSeat seat, AiConfig ai) => new AiBrain(seat.OwnerId, seat.Difficulty, seat.ResolvedStyle, ai, seed: seat.VariationSeed);
+
         /// <summary>Its random stream and its per-match variation.</summary>
         public AiDice Dice { get; }
         public AiVariation Variation { get; }

@@ -12,6 +12,7 @@ namespace WAR2D.Ai
         internal static void Register()
         {
             AiBrains.Factory = AiBrain.For;
+            AiBrains.ForWith = AiBrain.ForWith;
             AiBrains.Director = () => new AiDirector();
         }
 

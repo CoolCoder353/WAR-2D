@@ -53,6 +53,9 @@ public static class AiBrains
     /// <summary>Makes a brain for a seat at match start (its style resolved); null until the AI assembly registers, and never called for Scripted seats.</summary>
     public static System.Func<AiSeat, IAiBrain> Factory;
 
+    /// <summary>Makes a brain for a seat that plays the given <c>&lt;Ai&gt;</c> config (a bench champion, v0.21.3 §9) instead of the loaded one; null until the AI assembly registers.</summary>
+    public static System.Func<AiSeat, Config.AiConfig, IAiBrain> ForWith;
+
     /// <summary>Makes the director that schedules the brains' thinks (one per match); null until the AI assembly registers.</summary>
     public static System.Func<WAR2D.AiView.IAiDirector> Director;
 }

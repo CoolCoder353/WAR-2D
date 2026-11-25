@@ -14,7 +14,10 @@
 #   AI_BENCH_SIZES      map sizes (default "256 512 1024")
 #   AI_BENCH_PAIRINGS   difficulty pairings (default "Hard-Normal Normal-Easy Hard-Hard Normal-Normal Easy-Easy"); a side
 #                       "HardxHard" is a team (v0.21 part 3: "HardxHard-HardxHard" plays 2v2)
-#   AI_BENCH_HANDS  gives the strongest difficulty in each match another preset's speed and mistakes
+#   AI_BENCH_SPEED      plays every seat at this Speed (any number; v0.21.3)
+#   AI_BENCH_MISTAKES   plays every seat at this Mistakes (any number; v0.21.3)
+#   AI_BENCH_CHAMPION   a saved champion (tools/ai-champion.js save <name>): side B (the second of each pairing) plays its
+#                       <Ai> block; side A plays the config above (v0.21.3). The champion must be a new-format block.
 #   AI_BENCH_STYLES     styles drawn per seat (default "Rusher Turtle Expander Balanced"; one name fixes it)
 #   AI_BENCH_CAP        match minutes before a match counts as a draw at the cap, a failure (default 40)
 #   AI_BENCH_SCALE      fast-forward (default 32)
@@ -167,7 +170,12 @@ mkdir -p "$dir"
 if (( brief )) && [[ -z "${AI_BENCH_OUT:-}" ]]; then out="$dir/report.md"; fi
 extra=()
 if [[ -n "${AI_BENCH_CONFIG:-}" ]]; then cp "$AI_BENCH_CONFIG" "$dir/GameConfig.xml"; extra=(-configFile "$dir/GameConfig.xml"); fi
-if [[ -n "${AI_BENCH_HANDS:-}" ]]; then extra+=(-benchHands "$AI_BENCH_HANDS"); fi
+[[ -n "${AI_BENCH_SPEED:-}" ]] && extra+=(-benchSpeed "$AI_BENCH_SPEED")
+[[ -n "${AI_BENCH_MISTAKES:-}" ]] && extra+=(-benchMistakes "$AI_BENCH_MISTAKES")
+if [[ -n "${AI_BENCH_CHAMPION:-}" ]]; then
+  node tools/ai-champion.js merge "$AI_BENCH_CHAMPION" "${AI_BENCH_CONFIG:-Assets/Resources/GameConfig.xml}" "$dir/champion.xml"
+  extra+=(-benchChampion "$dir/champion.xml")
+fi
 
 # The job list: name, size, seed, seat A, seat B (Difficulty:Style).
 python3 - "$seeds" "$sizes" "$pairings" "$styles" "$seed0" > "$dir/jobs.txt" <<'PY'
