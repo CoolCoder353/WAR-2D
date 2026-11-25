@@ -35,6 +35,11 @@ namespace WAR2D.Ai
             lib.Add(new ArmyProduce());
             lib.Add(new ArmyExpandProduction());
             lib.Add(new CapabilityTech());
+            lib.Add(new KnowScout());
+            lib.Add(new KnowRadar());
+            lib.Add(new KnowProbe());
+            lib.Add(new StrikeRaid());
+            lib.Add(new StrikePost());
             return lib;
         }
     }

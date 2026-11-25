@@ -697,6 +697,7 @@ namespace Config
                 m.StyleLean = Float(commander, "StyleLean", c, errors, min: 0, max: 10);
                 m.TechGain = Float(commander, "TechGain", c, errors, min: 1, max: 100);
                 m.CapabilityFirstUnits = Int(commander, "CapabilityFirstUnits", c, errors, min: 1, max: 100);
+                m.ProbeStrength = Float(commander, "ProbeStrength", c, errors, min: 1, max: 100000);
                 m.PullBackHealth = Float(commander, "PullBackHealth", c, errors, min: 0, max: 1);
                 m.KiteMargin = Float(commander, "KiteMargin", c, errors, min: 0, max: 32);
                 m.KiteSeconds = Float(commander, "KiteSeconds", c, errors, min: 0.25f, max: 60);

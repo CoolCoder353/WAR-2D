@@ -82,7 +82,7 @@ public class MethodTests
     }
 
     private static IMethod Method(AiContext ai, string name) =>
-        ai.Commander.Methods.For(name.StartsWith("TakeRegion") ? ObjectiveKind.TakeRegion : name.StartsWith("Army") ? ObjectiveKind.Army : name.StartsWith("Capability") ? ObjectiveKind.Capability : ObjectiveKind.HoldLane)
+        ai.Commander.Methods.For(name.StartsWith("TakeRegion") ? ObjectiveKind.TakeRegion : name.StartsWith("Army") ? ObjectiveKind.Army : name.StartsWith("Capability") ? ObjectiveKind.Capability : name.StartsWith("Know") ? ObjectiveKind.Know : name.StartsWith("Strike") ? ObjectiveKind.Strike : ObjectiveKind.HoldLane)
             .Single(m => m.Name == name);
 
     private static void AssertChained(Plan p)
@@ -510,5 +510,113 @@ public class MethodTests
         Assert.That(c.Started, Is.GreaterThanOrEqualTo(1));
         Assert.That(c.Ends.GetValueOrDefault(ObjectiveEnd.NoLongerNeeded), Is.GreaterThanOrEqualTo(1), "its parent never ran");
         Assert.That(c.Finished, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void ABankedForwardBaseOutweighsFullAndTheMethodsSurviveARegionOutOfRange()
+    {
+        var (world, ai) = Brain();
+        int r = NearestFreeRegion(ai);
+        Objective o = TakeRegion(ai, r);
+        world.Resources = ai.Policy.BankHigh * 3f;
+        world.BuildView();
+        IMethod forward = Method(ai, "TakeRegion.Forward"), full = Method(ai, "TakeRegion.Full");
+        Assert.That(forward.Applies(ai, o), Is.True);
+        Assert.That(forward.Weight(ai, o), Is.GreaterThan(full.Weight(ai, o)), "a piled-up bank favours a forward base");
+        Objective nowhere = TakeRegion(ai, r);
+        nowhere.Region = ai.View.Regions.Length + 5;
+        Assert.That(full.Weight(ai, nowhere), Is.GreaterThanOrEqualTo(0f), "no throw for a region out of range");
+        Assert.That(Method(ai, "TakeRegion.Quick").Weight(ai, nowhere), Is.GreaterThanOrEqualTo(0f));
+    }
+
+    private static Objective Know(AiContext ai, int2 at) =>
+        new Objective { Id = 9, Kind = ObjectiveKind.Know, Ambition = AmbitionKind.Eliminate, At = at, Value = 1f, State = ObjectiveState.Running, Started = ai.Now };
+
+    private static int2 FarSite(AiSandbox world, AiContext ai)
+    {
+        int2 far = world.Sites[0];
+        foreach (int2 s in world.Sites) if (math.distancesq((float2)s, ai.State.Home) > math.distancesq((float2)far, ai.State.Home)) far = s;
+        return far;
+    }
+
+    [Test]
+    public void KnowMethodsEndInASightingWaitAndEachHasItsShape()
+    {
+        var (world, ai) = Brain();
+        int2 far = FarSite(world, ai);
+        Objective o = Know(ai, far);
+        foreach (string n in new[] { "Know.Scout", "Know.Radar", "Know.Probe" })
+            Assert.That(ai.Config.Commander.Methods.ContainsKey(n), Is.True, $"{n} has a weight in <Commander><Methods>");
+
+        Plan scout = Method(ai, "Know.Scout").Build(ai, o);
+        Assert.That(Shape(scout), Is.EqualTo("Scout, WaitUntil"));
+        Assert.That(scout.Steps[0].At, Is.EqualTo(far));
+        AssertChained(scout);
+
+        Plan probe = Method(ai, "Know.Probe").Build(ai, o);
+        Assert.That(Shape(probe), Is.EqualTo("FormForce, Move, Move, WaitUntil"));
+        AssertChained(probe);
+        Assert.That(probe.Steps[0].Needs.Strength, Is.EqualTo(ai.Config.Commander.ProbeStrength));
+        Assert.That(probe.Steps[0].ShareKey, Is.EqualTo(ShareKeys.Force(o.Id)));
+        Assert.That(probe.Steps[1].At, Is.EqualTo(far));
+        Assert.That(probe.Steps[2].At, Is.EqualTo((int2)math.floor(ai.State.Home)));
+
+        Step wait = scout.Steps[1];
+        Assert.That(wait.Until, Is.Not.Null);
+        world.SeeAll = false;
+        o.Started = ai.Now + 1000;
+        Assert.That(wait.Until(ai), Is.False, "no sighting newer than the start");
+    }
+
+    [Test]
+    public void KnowRadarAppliesOnlyWithAnIntelPlotThatReachesTheArea()
+    {
+        var (world, ai) = Brain();
+        IMethod radar = Method(ai, "Know.Radar");
+        Assert.That(radar.Applies(ai, Know(ai, FarSite(world, ai))), Is.False, "no held plot within a Radar's sight of a far site");
+        int2 near = ai.Layouts.Home.Centre;
+        Objective o = Know(ai, near);
+        if (radar.Applies(ai, o))
+        {
+            Plan p = radar.Build(ai, o);
+            Assert.That(Shape(p), Is.EqualTo("Place Radar, WaitUntil"));
+            AssertChained(p);
+        }
+    }
+
+    private static Objective Strike(AiContext ai, int2 at, int target = 0) =>
+        new Objective { Id = 11, Kind = ObjectiveKind.Strike, Ambition = AmbitionKind.Eliminate, At = at, Target = target, Value = 1f, State = ObjectiveState.Running, Started = ai.Now };
+
+    [Test]
+    public void StrikeRaidAndPostPlanShapes()
+    {
+        var (world, ai) = Brain();
+        int2 far = FarSite(world, ai);
+        int id = world.AddBuilding(world.Enemy, BuildingType.Miner, far);
+        world.SeeAll = true;
+        world.Run(3.0);
+        Objective o = Strike(ai, far, id);
+        Assert.That(ai.Config.Commander.Methods.ContainsKey("Strike.Raid") && ai.Config.Commander.Methods.ContainsKey("Strike.Post"), Is.True);
+
+        Plan raid = Method(ai, "Strike.Raid").Build(ai, o);
+        Assert.That(Shape(raid), Is.EqualTo("FormForce, Move, Attack, Move"));
+        AssertChained(raid);
+        Assert.That(raid.Steps[0].ShareKey, Is.EqualTo(ShareKeys.Force(o.Id)));
+        Assert.That(raid.Steps[0].Needs.Strength, Is.GreaterThan(0f));
+        Assert.That(raid.Steps[2].Target, Is.EqualTo(id));
+        Assert.That(raid.Steps[3].At, Is.EqualTo((int2)math.floor(ai.State.Home)));
+
+        Plan post = Method(ai, "Strike.Post").Build(ai, o);
+        Assert.That(Shape(post), Is.EqualTo("FormForce, Move, WaitUntil"));
+        AssertChained(post);
+        Assert.That(post.Steps[2].Until, Is.Not.Null);
+        Assert.That(post.Steps[2].Until(ai), Is.False, "the target stands and the post has not been held");
+
+        foreach (string n in new[] { "Strike.Raid", "Strike.Post" })
+        {
+            var names = Method(ai, n).Assumptions.Select(a => a.Name).ToList();
+            Assert.That(names, Does.Contain("target believed"));
+            Assert.That(names, Does.Contain("stronger there"));
+        }
     }
 }

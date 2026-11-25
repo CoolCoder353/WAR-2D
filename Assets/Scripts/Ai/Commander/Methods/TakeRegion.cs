@@ -89,7 +89,8 @@ namespace WAR2D.Ai
         }
 
         /// <inheritdoc/>
-        protected override float Situation(AiContext ai, Objective o) => 1f + ThreatShare(ai, (float2)ai.View.Regions[o.Region].Centre);
+        protected override float Situation(AiContext ai, Objective o) =>
+            o.Region < 0 || o.Region >= ai.View.Regions.Length ? 1f : 1f + ThreatShare(ai, (float2)ai.View.Regions[o.Region].Centre);
     }
 
     /// <summary>
@@ -111,7 +112,8 @@ namespace WAR2D.Ai
 
         /// <inheritdoc/>
         protected override float Situation(AiContext ai, Objective o) =>
-            1f + math.saturate(1f - math.max(0f, ai.View.Resources) / math.max(1f, ai.Policy.BankHigh));
+            o.Region < 0 || o.Region >= ai.View.Regions.Length ? 1f
+                : 1f + math.saturate(1f - math.max(0f, ai.View.Resources) / math.max(1f, ai.Policy.BankHigh));
     }
 
     /// <summary>
@@ -128,6 +130,10 @@ namespace WAR2D.Ai
 
         /// <inheritdoc/>
         public override string Name => "TakeRegion.Forward";
+
+        /// <summary>A piled-up bank favours a forward base: × (1 + (bank over BankHigh) / BankHigh, at most 2 over).</summary>
+        protected override float Situation(AiContext ai, Objective o) =>
+            1f + math.clamp((ai.View.Resources - ai.Policy.BankHigh) / math.max(1f, ai.Policy.BankHigh), 0f, 2f);
 
         /// <inheritdoc/>
         public override bool Applies(AiContext ai, Objective o) =>

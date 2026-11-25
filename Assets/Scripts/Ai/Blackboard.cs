@@ -362,6 +362,42 @@ namespace WAR2D.Ai
             ObserveArmies(view);
             ObserveBuildings(view);
             ObserveThreats(view);
+            ObserveWatched(view);
+        }
+
+        private readonly Dictionary<int2, double> watched = new Dictionary<int2, double>();
+        private readonly List<int2> watchKeys = new List<int2>();
+
+        /// <summary>Tiles around a watched point whose fog cell counts as seeing it.</summary>
+        private const float WatchReach = 3f;
+
+        /// <summary>
+        /// v0.21.3 §4.3: the newest time the fog around a tile was visible (a Know objective's done test). A tile is watched
+        /// from its first ask on (a watched point is refreshed every think while any of its five probe cells is visible), so
+        /// the first answer is the current time when it is visible now, else negative infinity.
+        /// </summary>
+        /// <param name="at">The tile.</param>
+        public double LastSeenAt(int2 at)
+        {
+            if (watched.TryGetValue(at, out double t)) return t;
+            t = View != null && VisibleAround(View, at) ? Now : double.NegativeInfinity;
+            watched[at] = t;
+            return t;
+        }
+
+        private void ObserveWatched(TeamView view)
+        {
+            if (watched.Count == 0) return;
+            watchKeys.Clear();
+            foreach (int2 k in watched.Keys) watchKeys.Add(k);
+            foreach (int2 k in watchKeys) if (VisibleAround(view, k)) watched[k] = Now;
+        }
+
+        private static bool VisibleAround(TeamView view, int2 at)
+        {
+            float2 p = (float2)at + 0.5f;
+            return view.FogAt(p) == 2 || view.FogAt(p + new float2(WatchReach, 0f)) == 2 || view.FogAt(p - new float2(WatchReach, 0f)) == 2
+                || view.FogAt(p + new float2(0f, WatchReach)) == 2 || view.FogAt(p - new float2(0f, WatchReach)) == 2;
         }
 
         private void ObserveArmies(TeamView view)

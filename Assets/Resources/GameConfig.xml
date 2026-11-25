@@ -473,6 +473,7 @@
       <BucketSeconds>10</BucketSeconds>        <!-- seconds per bucket of the projection over GoalHorizonSeconds -->
       <RestSeconds>60</RestSeconds>            <!-- a dropped objective is not started again for this long -->
       <CapabilityFirstUnits>2</CapabilityFirstUnits> <!-- units of the capability's type its Tech method makes once the producer stands -->
+      <ProbeStrength>120</ProbeStrength>       <!-- strength of a Know probe's force (about two Tanks) -->
       <Ambitions>  <!-- v0.21.3 §4.1: each ambition valued every AmbitionSeconds from the situation x the style's leaning; phase 8 tunes these -->
         <OpeningSeconds>30</OpeningSeconds>    <!-- seconds of play from the start during which the styles' <Opening> factors apply (§4.3) -->
         <Eliminate><Base>1</Base><DefenceWeight>1</DefenceWeight><AllyPushBonus>0.5</AllyPushBonus><ArmyLeadSeconds>150</ArmyLeadSeconds><KnowFreshSeconds>120</KnowFreshSeconds><ArmyWorth>1</ArmyWorth><KnowWorth>0.6</KnowWorth><StrikeWorth>0.5</StrikeWorth><BreachWorth>0.8</BreachWorth></Eliminate>  <!-- per enemy, r = our strength now / max(1, their army + DefenceWeight x their defence): Base x 2r/(1+r), + AllyPushBonus when an ally pushes them; its Army is wanted ArmyLeadSeconds ahead; a base unseen for KnowFreshSeconds is scouted again; each objective is worth the ambition x its Worth (Destroy base 1) -->
@@ -490,6 +491,11 @@
         <Method name="Army.Produce">1</Method>         <!-- the counter makeup of the strength wanted, from the producers it has -->
         <Method name="Army.ExpandProduction">1</Method> <!-- a new producer first; only when its producers can't reach the strength by the deadline -->
         <Method name="Capability.Tech">1</Method>      <!-- the capability's producer (Radar for Vision) and its first units -->
+        <Method name="Know.Scout">1</Method>           <!-- a Scout sent to the area -->
+        <Method name="Know.Radar">1</Method>           <!-- a Radar on a plot of a held region that sees the area -->
+        <Method name="Know.Probe">1</Method>           <!-- a small force walks there and back -->
+        <Method name="Strike.Raid">1</Method>          <!-- fast units strike the target from a staging point and come home -->
+        <Method name="Strike.Post">1</Method>          <!-- a force posted at the target region's choke for PostSeconds -->
       </Methods>
     </Commander>
     <Layout>  <!-- v0.21 part 2: base layouts -->

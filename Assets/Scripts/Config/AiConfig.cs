@@ -773,6 +773,8 @@ namespace Config
         public float StyleLean, TechGain;
         /// <summary>v0.21.3 §4.3: units a Capability's Tech method makes first (Produce after its producer stands).</summary>
         public int CapabilityFirstUnits;
+        /// <summary>v0.21.3 §4.3: the strength of a Know probe's force (about two Tanks).</summary>
+        public float ProbeStrength;
         // ---- unit control (§9) ----
         public float PullBackHealth, KiteMargin, KiteSeconds, CutOffSeconds;
         // ---- forecasts (§10) ----

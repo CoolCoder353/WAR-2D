@@ -1,0 +1,134 @@
+using System.Collections.Generic;
+using Config;
+using Unity.Mathematics;
+using WAR2D.AiView;
+
+namespace WAR2D.Ai
+{
+    /// <summary>
+    /// v0.21.3 §4.3: what the Strike methods share. A Strike objective is about a target (<c>o.Target</c>, a building it
+    /// believes in, at <c>o.At</c>). A force of fast units (the Needs only count strength: the executor picks the units)
+    /// of the target's defence × <c>AttackAdvantage</c> is formed and sent. The helpers are static so the Raid manager can
+    /// share them.
+    /// </summary>
+    public abstract class StrikeMethod : MethodBase
+    {
+        private static readonly IAssumption[] Holds = { WAR2D.Ai.Assumptions.TargetBelieved, WAR2D.Ai.Assumptions.StrongerThere };
+
+        /// <inheritdoc/>
+        public override ObjectiveKind For => ObjectiveKind.Strike;
+
+        /// <inheritdoc/>
+        public override IReadOnlyList<IAssumption> Assumptions => Holds;
+
+        /// <summary>
+        /// A staging point <c>StageDistance</c> short of a target, on the side <paramref name="from"/> is on (ground near it);
+        /// the target itself when it is within one and a half of that.
+        /// </summary>
+        public static int2 StagingPoint(AiContext ai, float2 from, int2 target)
+        {
+            float stage = ai.Config.Play.StageDistance;
+            float2 to = (float2)target + 0.5f;
+            float d = math.distance(from, to);
+            if (stage <= 0f || d <= stage * 1.5f) return target;
+            return ai.State.GroundNear(to + (from - to) / d * stage, (int)math.max(stage, 2f));
+        }
+
+        /// <summary>The target's believed defence: its known turrets and the army seen near it (its fight-model worth).</summary>
+        public static float DefenceOf(AiContext ai, Objective o)
+        {
+            AiPlayConfig play = ai.Config.Play;
+            float2 at = (float2)o.At + 0.5f;
+            Force defence = AiForces.KnownTurrets(ai, at, play.ArmyRadius);
+            int owner = o.Owner;
+            if (owner == 0 && ai.Beliefs.TryGetBuilding(o.Target, out AiBuilding b)) owner = b.OwnerId;
+            if (owner != 0 && ai.Beliefs.TryGetArmy(owner, out ArmySighting seen) && math.distancesq(seen.Centre, at) <= 4f * play.ArmyRadius * play.ArmyRadius)
+                defence.Add(AiForces.EnemyArmy(ai, owner));
+            return defence.Value;
+        }
+
+        /// <summary>The strength a strike wants: the defence × <c>AttackAdvantage</c>, at least 1.</summary>
+        protected static float Wanted(AiContext ai, Objective o) => math.max(1f, DefenceOf(ai, o) * math.max(1f, ai.Policy.AttackAdvantage));
+
+        /// <summary>The FormForce step of a strike (share key <c>Force(o.Id)</c>), at home.</summary>
+        protected static Step Form(AiContext ai, Objective o, float strength) => new Step
+        {
+            Kind = StepKind.FormForce, At = (int2)math.floor(ai.State.Home), Needs = new Needs { Strength = strength },
+            ShareKey = ShareKeys.Force(o.Id), Text = $"strike force of {strength:0}",
+        };
+
+        /// <summary>A Move step of the force to a tile, at its army's speed from home.</summary>
+        protected static Step MoveTo(AiContext ai, int2 at, string text) => new Step
+        {
+            Kind = StepKind.Move, At = at, Needs = new Needs { Seconds = math.distance(ai.State.Home, (float2)at + 0.5f) / ArmySpeed(ai) }, Text = text,
+        };
+    }
+
+    /// <summary>
+    /// Strike, Raid: <c>FormForce</c> (fast units, strength = the target's defence × <c>AttackAdvantage</c>) → <c>Move</c> to
+    /// the staging point → <c>Attack</c> the target → <c>Move</c> home.
+    /// </summary>
+    public sealed class StrikeRaid : StrikeMethod
+    {
+        /// <inheritdoc/>
+        public override string Name => "Strike.Raid";
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            int2 home = (int2)math.floor(ai.State.Home);
+            int2 stage = StagingPoint(ai, ai.State.Home, o.At);
+            int form = Then(p, Form(ai, o, Wanted(ai, o)), -1);
+            int move = Then(p, MoveTo(ai, stage, $"raid staging {stage.x},{stage.y}"), form);
+            var attack = new Step
+            {
+                Kind = StepKind.Attack, At = o.At, Target = o.Target,
+                Needs = new Needs { Seconds = math.distance((float2)stage, (float2)o.At) / ArmySpeed(ai) }, Text = $"raid {o.At.x},{o.At.y}",
+            };
+            int hit = Then(p, attack, move);
+            Then(p, MoveTo(ai, home, "raid home"), hit);
+            return p;
+        }
+    }
+
+    /// <summary>
+    /// Strike, Post: <c>FormForce</c> → <c>Move</c> to the choke of the target's region (where it leaves towards home) →
+    /// <c>WaitUntil</c> the target is destroyed or <c>PostSeconds</c> (Warpath) have passed since it arrived.
+    /// </summary>
+    public sealed class StrikePost : StrikeMethod
+    {
+        /// <inheritdoc/>
+        public override string Name => "Strike.Post";
+
+        /// <summary>The point of the target's region on the side of home (the target itself without a region).</summary>
+        public static int2 ChokeOf(AiContext ai, int2 target)
+        {
+            int region = ai.State.RegionAt((float2)target + 0.5f);
+            if (region < 0 || region >= ai.View.Regions.Length) return target;
+            AiRegion r = ai.View.Regions[region];
+            float2 toHome = math.normalizesafe(ai.State.Home - (float2)r.Centre);
+            return ai.State.GroundNear((float2)r.Centre + toHome * r.Radius, math.max(2, r.Radius / 2));
+        }
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            int2 choke = ChokeOf(ai, o.At);
+            float seconds = ai.Config.Warpath.PostSeconds;
+            int form = Then(p, Form(ai, o, Wanted(ai, o)), -1);
+            Step move = MoveTo(ai, choke, $"post at {choke.x},{choke.y}");
+            int at = Then(p, move, form);
+            int target = o.Target;
+            var wait = new Step
+            {
+                Kind = StepKind.WaitUntil, At = choke, Needs = new Needs { Seconds = seconds },
+                Until = ai => (target != 0 && !ai.Beliefs.Knows(target)) || (!double.IsNaN(move.Finish) && ai.Now - move.Finish >= seconds),
+                Text = $"hold the post {seconds:0}s",
+            };
+            Then(p, wait, at);
+            return p;
+        }
+    }
+}

@@ -1,0 +1,128 @@
+using System.Collections.Generic;
+using Config;
+using Unity.Mathematics;
+
+namespace WAR2D.Ai
+{
+    /// <summary>
+    /// v0.21.3 §4.3: what the Know methods share. Know is done when it has a sighting of the area (<c>o.At</c>) newer than
+    /// when the objective started: every plan ends with a <c>WaitUntil</c> on <see cref="Blackboard.LastSeenAt"/>.
+    /// </summary>
+    public abstract class KnowMethod : MethodBase
+    {
+        /// <inheritdoc/>
+        public override ObjectiveKind For => ObjectiveKind.Know;
+
+        /// <summary>The closing WaitUntil: a sighting of <c>o.At</c> newer than <c>o.Started</c>.</summary>
+        protected static Step Sighting(Objective o)
+        {
+            int2 at = o.At;
+            return new Step { Kind = StepKind.WaitUntil, At = at, Until = ai => ai.Board.LastSeenAt(at) > o.Started, Text = $"sight of {at.x},{at.y}" };
+        }
+    }
+
+    /// <summary>Know, Scout: a <c>Scout</c> step at the area (the Scouting executor sends a Scout), then the sighting wait.</summary>
+    public sealed class KnowScout : KnowMethod
+    {
+        private static readonly IAssumption[] None = new IAssumption[0];
+
+        /// <inheritdoc/>
+        public override string Name => "Know.Scout";
+
+        /// <inheritdoc/>
+        public override IReadOnlyList<IAssumption> Assumptions => None;
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            float speed = ai.Game.Units.TryGetValue(UnitType.Scout, out UnitConfig c) && c.MoveSpeed > 0f ? c.MoveSpeed : ArmySpeed(ai);
+            var scout = new Step
+            {
+                Kind = StepKind.Scout, At = o.At, Unit = UnitType.Scout, Count = 1,
+                Needs = new Needs { Seconds = math.distance(ai.State.Home, (float2)o.At + 0.5f) / math.max(0.5f, speed) },
+                Text = $"scout {o.At.x},{o.At.y}",
+            };
+            Then(p, Sighting(o), Then(p, scout, -1));
+            return p;
+        }
+    }
+
+    /// <summary>
+    /// Know, Radar: a Radar on an intel plot of a held base that reaches the area (within the Radar's sight of
+    /// <c>o.At</c>), then the sighting wait. Applies only when such a plot is free.
+    /// </summary>
+    public sealed class KnowRadar : KnowMethod
+    {
+        private static readonly IAssumption[] None = new IAssumption[0];
+
+        /// <inheritdoc/>
+        public override string Name => "Know.Radar";
+
+        /// <inheritdoc/>
+        public override IReadOnlyList<IAssumption> Assumptions => None;
+
+        /// <inheritdoc/>
+        public override bool Applies(AiContext ai, Objective o) => PlotFor(ai, o, out _);
+
+        /// <summary>The first free intel plot of a held base within the Radar's sight of <c>o.At</c>.</summary>
+        public static bool PlotFor(AiContext ai, Objective o, out int2 anchor)
+        {
+            anchor = default;
+            BuildingConfig radar = ai.State.BuildingOf(BuildingType.Radar);
+            if (radar == null || radar.Sight <= 0f) return false;
+            float r2 = radar.Sight * radar.Sight;
+            foreach (BaseLayout l in ai.Layouts.All)
+                foreach (Plot pl in l.Plots)
+                {
+                    if (pl.Kind != PlotKind.Intel || pl.Dropped || ai.State.Placement.IsUsed(pl.Anchor)) continue;
+                    if (math.distancesq((float2)pl.Anchor, (float2)o.At) > r2) continue;
+                    anchor = pl.Anchor;
+                    return true;
+                }
+            return false;
+        }
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            if (!PlotFor(ai, o, out int2 at)) return p;
+            Then(p, Sighting(o), Then(p, Place(ai, BuildingType.Radar, at, 1, TravelSeconds(ai, at)), -1));
+            return p;
+        }
+    }
+
+    /// <summary>
+    /// Know, Probe: a small force (<c>ProbeStrength</c>) walks to the area and home again: <c>FormForce</c> (share key
+    /// <c>Force(o.Id)</c>) → <c>Move</c> there → <c>Move</c> home, then the sighting wait.
+    /// </summary>
+    public sealed class KnowProbe : KnowMethod
+    {
+        private static readonly IAssumption[] Holds = { WAR2D.Ai.Assumptions.Reachable };
+
+        /// <inheritdoc/>
+        public override string Name => "Know.Probe";
+
+        /// <inheritdoc/>
+        public override IReadOnlyList<IAssumption> Assumptions => Holds;
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            int2 home = (int2)math.floor(ai.State.Home);
+            float walk = math.distance(ai.State.Home, (float2)o.At + 0.5f) / ArmySpeed(ai);
+            float strength = ai.Config.Commander.ProbeStrength;
+            int form = Then(p, new Step
+            {
+                Kind = StepKind.FormForce, At = home, Needs = new Needs { Strength = strength },
+                ShareKey = ShareKeys.Force(o.Id), Text = $"probe of {strength:0}",
+            }, -1);
+            int there = Then(p, new Step { Kind = StepKind.Move, At = o.At, Needs = new Needs { Seconds = walk }, Text = $"probe to {o.At.x},{o.At.y}" }, form);
+            int back = Then(p, new Step { Kind = StepKind.Move, At = home, Needs = new Needs { Seconds = walk }, Text = "probe home" }, there);
+            Then(p, Sighting(o), back);
+            return p;
+        }
+    }
+}
