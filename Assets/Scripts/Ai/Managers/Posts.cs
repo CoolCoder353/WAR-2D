@@ -147,7 +147,6 @@ namespace WAR2D.Ai
             int bestRegion = -1;
             float bestScore = 0f;
             int2 bestSite = default;
-            float noise = ai.Beliefs.Misjudge(Beliefs.Sight);
             float rich = ai.Game.Resources.RichGemMultiplier;
             for (int r = 0; r < view.Regions.Length; r++)
             {
@@ -166,7 +165,7 @@ namespace WAR2D.Ai
                 Force defence = AiForces.KnownTurrets(ai, at, region.Radius + 4f);
                 foreach (ArmySighting seen in ai.Beliefs.Armies)
                     if (view.IsEnemy(seen.OwnerId) && math.distancesq(seen.Centre, at) <= (region.Radius + 16f) * (region.Radius + 16f)) defence.Add(AiForces.EnemyArmy(ai, seen.OwnerId));
-                if (!defence.Empty && FightModel.Advantage(ours, defence, ai.Policy.RangeWeight) * noise < ai.Policy.RaidAdvantage) continue;
+                if (!defence.Empty && FightModel.Advantage(ours, defence, ai.Policy.RangeWeight) / ai.Beliefs.TheirFactor(Beliefs.Sight, defence.Value) < ai.Policy.RaidAdvantage) continue;
                 float score = worth / (1f + math.distance(home, at) / ai.Policy.TargetDistanceScale);
                 if (score > bestScore) { bestScore = score; bestRegion = r; bestSite = state.GroundNear(at, 6); }
             }

@@ -126,7 +126,7 @@ namespace WAR2D.Ai
                 Force defence = AiForces.KnownTurrets(ai, at, play.ArmyRadius);
                 if (ai.Beliefs.TryGetArmy(b.OwnerId, out ArmySighting seen) && math.distancesq(seen.Centre, at) <= 4f * r2)
                     defence.Add(AiForces.EnemyArmy(ai, b.OwnerId));
-                if (FightModel.Advantage(ours, defence, policy.RangeWeight) * ai.Beliefs.Misjudge(b.OwnerId) < policy.RaidAdvantage) continue;
+                if (FightModel.Advantage(ours, defence, policy.RangeWeight) / ai.Beliefs.TheirFactor(b.OwnerId, defence.Value) < policy.RaidAdvantage) continue;
                 float score = ArmyManager.WorthOf(ai, view, b) / (1f + math.distance(home, at) / policy.TargetDistanceScale);
                 if (score > best) { best = score; bestId = b.Id; bestAt = b.Anchor; }
             }

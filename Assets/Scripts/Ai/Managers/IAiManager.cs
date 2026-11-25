@@ -70,7 +70,12 @@ namespace WAR2D.Ai
         public bool Mistake(AiMistake kind, string what = null, bool windowed = true)
         {
             if (!Dice.Roll(kind, Now, windowed)) return false;
-            Log.Add(Now, AiLogKind.Mistake, Manager, (int)kind, int2.zero, () => what == null ? kind.ToString() : $"{kind}: {what}");
+            if (Log.Enabled)
+            {
+                AiMistake k = kind; // copied here so the closure is made only when logging (not on every roll)
+                string w = what;
+                Log.Add(Now, AiLogKind.Mistake, Manager, (int)k, int2.zero, () => w == null ? k.ToString() : $"{k}: {w}");
+            }
             return true;
         }
 

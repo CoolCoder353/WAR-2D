@@ -43,34 +43,50 @@ namespace WAR2D.Ai
         }
 
         /// <summary>The finished enemy turrets it believes in (seen now, ghosts, or Stale; v0.21.3 §7) within <paramref name="radius"/> of a point (of one owner when <paramref name="owner"/> ≥ 0).</summary>
-        public static Force KnownTurrets(AiContext ai, float2 at, float radius, int owner = -1)
+        /// <param name="truth">The true records (the blackboard), not its beliefs: for lessons about what really happened.</param>
+        public static Force KnownTurrets(AiContext ai, float2 at, float radius, int owner = -1, bool truth = false)
         {
             var f = new Force();
             float r2 = radius * radius;
-            foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
-            {
-                if (owner >= 0 && b.OwnerId != owner) continue;
-                if (b.Progress < 100 || !IsAttacker(ai.Game, b.Type)) continue;
-                if (math.distancesq((float2)b.Anchor + 0.5f, at) > r2) continue;
-                FightModel.AddTurret(ref f, ai.Game, b.Type, Share(b.Health, b.MaxHealth));
-            }
+            if (truth) foreach (AiBuilding b in ai.Board.EnemyBuildings.Values) AddTurret(ref f, ai, b, at, r2, owner);
+            else foreach (AiBuilding b in ai.Beliefs.EnemyBuildings) AddTurret(ref f, ai, b, at, r2, owner);
             return f;
+        }
+
+        private static void AddTurret(ref Force f, AiContext ai, in AiBuilding b, float2 at, float r2, int owner)
+        {
+            if (owner >= 0 && b.OwnerId != owner) return;
+            if (b.Progress < 100 || !IsAttacker(ai.Game, b.Type)) return;
+            if (math.distancesq((float2)b.Anchor + 0.5f, at) > r2) return;
+            FightModel.AddTurret(ref f, ai.Game, b.Type, Share(b.Health, b.MaxHealth));
         }
 
         /// <summary>
         /// An enemy's army as the AI believes it (AI overhaul §4.2, v0.21.3 §7): its model's peak counts at full health (as
         /// it may misread them), else its last sighting (unless forgotten), else nothing.
         /// </summary>
-        public static Force EnemyArmy(AiContext ai, int owner)
+        /// <param name="truth">The true records (its model's peaks, its last sighting), not its beliefs: for lessons.</param>
+        public static Force EnemyArmy(AiContext ai, int owner, bool truth = false)
         {
             var f = new Force();
-            foreach (KeyValuePair<UnitType, float> seen in ai.Beliefs.MakeupOf(owner))
+            if (truth)
             {
-                int n = (int)math.round(seen.Value);
-                for (int k = 0; k < n; k++) FightModel.AddUnit(ref f, ai.Game, seen.Key, 1f, ai.Policy);
+                if (ai.Board.Models.TryGetValue(owner, out EnemyModel m))
+                    for (int t = 0; t < m.Peak.Length; t++)
+                    {
+                        int n = (int)math.round(m.Peak[t]);
+                        for (int k = 0; k < n; k++) FightModel.AddUnit(ref f, ai.Game, (UnitType)t, 1f, ai.Policy);
+                    }
             }
+            else
+                foreach (KeyValuePair<UnitType, float> seen in ai.Beliefs.MakeupOf(owner))
+                {
+                    int n = (int)math.round(seen.Value);
+                    for (int k = 0; k < n; k++) FightModel.AddUnit(ref f, ai.Game, seen.Key, 1f, ai.Policy);
+                }
             if (!f.Empty) return f;
-            if (ai.Beliefs.TryGetArmy(owner, out ArmySighting s) && s.ByType != null)
+            ArmySighting s = default;
+            if ((truth ? ai.Board.Armies.TryGetValue(owner, out s) : ai.Beliefs.TryGetArmy(owner, out s)) && s.ByType != null)
                 for (int t = 0; t < s.ByType.Length; t++)
                     for (int k = 0; k < s.ByType[t]; k++) FightModel.AddUnit(ref f, ai.Game, (UnitType)t, 1f, ai.Policy);
             return f;
@@ -78,10 +94,11 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Our advantage over <paramref name="theirs"/> as this AI judges it: the fight model with its range weight, times
-        /// how it misjudges <paramref name="owner"/> (<see cref="Beliefs.Sight"/>: what it sees now; exact at Mistakes 0).
+        /// divided by how it misjudges <paramref name="owner"/>'s strength (<see cref="Beliefs.Sight"/>: what it sees now;
+        /// thinking them stronger lowers it; exact at Mistakes 0).
         /// </summary>
         public static float Advantage(AiContext ai, in Force ours, in Force theirs, int owner = Beliefs.Sight) =>
-            FightModel.Advantage(ours, theirs, ai.Policy.RangeWeight) * ai.Beliefs.Misjudge(owner);
+            FightModel.Advantage(ours, theirs, ai.Policy.RangeWeight) / ai.Beliefs.TheirFactor(owner, theirs.Value);
 
         private static bool IsAttacker(GameConfigData game, BuildingType t) => game.Buildings.TryGetValue(t, out BuildingConfig c) && c.IsAttacker;
 

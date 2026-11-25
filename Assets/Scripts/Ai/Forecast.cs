@@ -155,11 +155,12 @@ namespace WAR2D.Ai
                     float2 d = from - state.Home;
                     if (math.lengthsq(d) > 1f) spot = state.Home + math.normalize(d) * ai.Config.Play.BaseRadius;
                 }
+                float strength = math.max(now, threshold);
                 var f = new AttackForecast
                 {
                     Owner = model.Owner, When = when, Region = region, Lane = lane, Spot = spot, ForOwner = ai.Owner,
-                    // v0.21.3 §7: how strong it believes the attack (a Misjudge bends it; it never makes a forecast on its own).
-                    Strength = math.max(now, threshold) * ai.Beliefs.Misjudge(model.Owner), Confidence = math.exp(-(float)unseen / math.max(1f, memory)),
+                    // v0.21.3 §7: how strong it believes the attack (a Misjudge bends it, floored; it never makes a forecast on its own).
+                    Strength = strength * ai.Beliefs.TheirFactor(model.Owner, strength), Confidence = math.exp(-(float)unseen / math.max(1f, memory)),
                 };
                 forecasts.Add(f);
                 if (!madeAt.ContainsKey(model.Owner) || ai.Now - madeAt[model.Owner] > ai.Difficulty.ForecastSeconds)

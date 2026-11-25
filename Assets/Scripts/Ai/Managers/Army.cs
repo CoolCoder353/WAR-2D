@@ -683,20 +683,26 @@ namespace WAR2D.Ai
         /// A target's score: its worth over (1 + distance / <c>TargetDistanceScale</c>), times <c>AvoidFactor</c> where an
         /// attack lost badly; 0 when <paramref name="ours"/> can't beat what it knows defends the target (the turrets it
         /// knows within <c>ArmyRadius</c>, and its owner's remembered army when that was last seen within two radii).
+        /// <paramref name="misjudge"/> scales their strength as it believes it (<see cref="Beliefs.Misjudge"/>; 1: the truth),
+        /// floored by <see cref="Beliefs.Floored"/>, so an advantage is divided by it.
         /// </summary>
-        internal static float ScoreTarget(AiContext ai, in Force ours, float2 from, int owner, int2 at, float worth, float need, float noise)
+        internal static float ScoreTarget(AiContext ai, in Force ours, float2 from, int owner, int2 at, float worth, float need, float misjudge)
         {
             if (worth <= 0f) return 0f;
             if (ai.Board.IsUnreached(at)) return 0f; // an army gave up reaching it: not again until the wait is over
             // A finishing blow (AI overhaul): far stronger than the army it remembers of that enemy, its HQ is worth that much more.
-            if (worth >= ai.Policy.HqValue && FightModel.Advantage(ours, AiForces.EnemyArmy(ai, owner), ai.Policy.RangeWeight) * noise >= ai.Policy.FinishAdvantage)
-                worth *= ai.Policy.FinishAdvantage;
+            if (worth >= ai.Policy.HqValue)
+            {
+                Force army = AiForces.EnemyArmy(ai, owner);
+                if (FightModel.Advantage(ours, army, ai.Policy.RangeWeight) / ai.Beliefs.Floored(misjudge, owner, army.Value) >= ai.Policy.FinishAdvantage)
+                    worth *= ai.Policy.FinishAdvantage;
+            }
             float radius = ai.Config.Play.ArmyRadius;
             float2 centre = (float2)at + 0.5f;
             Force defence = AiForces.KnownTurrets(ai, centre, radius, owner);
             if (ai.Beliefs.TryGetArmy(owner, out ArmySighting seen) && math.distancesq(seen.Centre, centre) <= 4f * radius * radius)
                 defence.Add(AiForces.EnemyArmy(ai, owner));
-            if (need > 0f && FightModel.Advantage(ours, defence, ai.Policy.RangeWeight) * noise < need) return 0f;
+            if (need > 0f && FightModel.Advantage(ours, defence, ai.Policy.RangeWeight) / ai.Beliefs.Floored(misjudge, owner, defence.Value) < need) return 0f;
             float score = worth / (1f + math.distance(from, centre) / ai.Policy.TargetDistanceScale);
             // 2026-11-23: weakly defended targets first (an attack into turrets lost most fights it started).
             score /= 1f + ai.Config.Play.DefenceWeight * defence.Value / math.max(1f, ours.Value);
@@ -771,9 +777,9 @@ namespace WAR2D.Ai
                 Force local = engaged ? AiForces.Own(ai, group, centre, 2f * play.ArmyRadius) : AiForces.Own(ai, group);
                 Force all = AiForces.Own(ai, group);
                 Force theirs = AiForces.EnemyNear(ai, centre, play.ArmyRadius);
-                float noise = ai.Beliefs.Misjudge(Beliefs.Sight);
-                float localAdvantage = FightModel.Advantage(local, theirs, ai.Policy.RangeWeight) * noise;
-                float allAdvantage = FightModel.Advantage(all, theirs, ai.Policy.RangeWeight) * noise;
+                float judged = ai.Beliefs.TheirFactor(Beliefs.Sight, theirs.Value); // how strong it believes them (v0.21.3 §7)
+                float localAdvantage = FightModel.Advantage(local, theirs, ai.Policy.RangeWeight) / judged;
+                float allAdvantage = FightModel.Advantage(all, theirs, ai.Policy.RangeWeight) / judged;
                 float retreatAt = ai.Difficulty.RetreatAdvantage;
                 // Maxed out (no upkeep room, money piling up), a trade costs it nothing it can't rebuild: it fights on.
                 bool maxed = Maxed(ai, state);
@@ -1012,8 +1018,9 @@ namespace WAR2D.Ai
             recordOwnLost = ai.Board.OwnLost;
             recordValue = value;
             recordTarget = target;
-            float turrets = AiForces.KnownTurrets(ai, (float2)target + 0.5f, ai.Config.Play.ArmyRadius, TargetOwner).Value;
-            recordTurrets = turrets > 0f && turrets >= AiForces.EnemyArmy(ai, TargetOwner).Value;
+            // The lesson is about what really defends it: the true records, not its beliefs (v0.21.3 §7).
+            float turrets = AiForces.KnownTurrets(ai, (float2)target + 0.5f, ai.Config.Play.ArmyRadius, TargetOwner, truth: true).Value;
+            recordTurrets = turrets > 0f && turrets >= AiForces.EnemyArmy(ai, TargetOwner, truth: true).Value;
             recordRegion = ai.State.RegionAt((float2)target + 0.5f);
             recordSector = AttackMemory.Sector(group.Count > 0 ? GroupCentre(ai.View, false) : ai.State.Home, (float2)target + 0.5f);
             if (ai.Difficulty.AttackMemory && recordRegion >= 0 && Memory.Need(recordRegion, recordSector, ai.Config.Commander) > 1f) RepeatFailures++;

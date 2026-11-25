@@ -44,7 +44,8 @@ namespace WAR2D.Ai
         /// <summary>The <see cref="Misjudge"/> key for what it sees now, of no one owner.</summary>
         public const int Sight = -1;
 
-        internal struct StaleBuilding { public AiBuilding Record; public double LastSeen, Since, Until; }
+        /// <summary>A building it lost and didn't register (a class: its <c>Away</c> flag changes in place, and only a mistake makes one).</summary>
+        internal sealed class StaleBuilding { public AiBuilding Record; public double LastSeen, Until; public bool Away; }
         private struct MisreadArmy { public int From, To; public float Share; public double Until; }
 
         private readonly AiContext ai;
@@ -57,6 +58,7 @@ namespace WAR2D.Ai
         private readonly List<BelievedBuilding> buildings = new List<BelievedBuilding>();
         private readonly List<BelievedForce> forces = new List<BelievedForce>();
         private readonly List<int> drop = new List<int>();
+        private float cheapestUnit = -1f;
 
         internal Beliefs(AiContext ai) { this.ai = ai; }
 
@@ -73,22 +75,27 @@ namespace WAR2D.Ai
             string manager = ai.Manager;
             ai.Manager = "Beliefs";
 
-            // Stale: a building it saw gone (its tile in sight) may still be believed there for a while.
+            // Stale: a building that dropped out of its records (lost) may go unregistered, still believed there ...
             foreach (KeyValuePair<int, (AiBuilding B, double Seen)> e in last)
             {
                 AiBuilding b = e.Value.B;
-                if (board.EnemyBuildings.ContainsKey(e.Key) || !view.IsEnemy(b.OwnerId) || view.FogAt((float2)b.Anchor + 0.5f) != 2) continue;
-                if (!ai.Mistake(AiMistake.Stale, "a building seen gone is still believed there", windowed: false)) continue;
+                if (board.EnemyBuildings.ContainsKey(e.Key) || !view.IsEnemy(b.OwnerId)) continue;
+                if (!ai.Mistake(AiMistake.Stale, "a lost enemy building is still believed there", windowed: false)) continue;
                 b.Ghost = true;
-                stale[e.Key] = new StaleBuilding { Record = b, LastSeen = e.Value.Seen, Since = now, Until = now + ai.Dice.Seconds(AiMistake.Stale) };
+                stale[e.Key] = new StaleBuilding
+                {
+                    Record = b, LastSeen = e.Value.Seen, Until = now + ai.Dice.Seconds(AiMistake.Stale),
+                    Away = view.FogAt((float2)b.Anchor + 0.5f) != 2,
+                };
             }
-            // ... until its time is up or it looks there again.
+            // ... until its time is up, or it looks there again: its tile in sight on a think after it was out of sight.
             drop.Clear();
             foreach (KeyValuePair<int, StaleBuilding> e in stale)
             {
                 StaleBuilding s = e.Value;
-                if (now >= s.Until || board.EnemyBuildings.ContainsKey(e.Key) || !view.IsEnemy(s.Record.OwnerId)
-                    || (now > s.Since && view.FogAt((float2)s.Record.Anchor + 0.5f) == 2)) drop.Add(e.Key);
+                bool inSight = view.FogAt((float2)s.Record.Anchor + 0.5f) == 2;
+                if (now >= s.Until || board.EnemyBuildings.ContainsKey(e.Key) || !view.IsEnemy(s.Record.OwnerId) || (inSight && s.Away)) drop.Add(e.Key);
+                else if (!inSight) s.Away = true;
             }
             foreach (int id in drop) stale.Remove(id);
             next.Clear();
@@ -158,7 +165,8 @@ namespace WAR2D.Ai
                 foreach (ArmySighting s in Armies)
                 {
                     float factor = factors.TryGetValue(s.OwnerId, out var f) && ai.Now < f.Until ? f.Factor : 1f;
-                    float strength = Clamp(StrengthEstimate.Of(ai.Game, s) * factor, Floor(s));
+                    float value = StrengthEstimate.Of(ai.Game, s);
+                    float strength = value * Floored(factor, s.OwnerId, value);
                     if (strength <= 0f) continue;
                     forces.Add(new BelievedForce { Id = s.OwnerId, Owner = s.OwnerId, Centre = s.Centre, Strength = strength, LastSeen = s.Time, Misjudged = factor != 1f });
                 }
@@ -204,8 +212,10 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// Misjudge: the factor its estimates of <paramref name="owner"/>'s strength (or, with <see cref="Sight"/>, of what it
-        /// sees now) are off by; 1 with no mistakes, drawn once per owner per <c>SlipSeconds</c>.
+        /// Misjudge: the factor it believes <paramref name="owner"/>'s strength (or, with <see cref="Sight"/>, what it sees
+        /// now) to be of the truth: above 1 it thinks them stronger. 1 with no mistakes; drawn once per owner per
+        /// <c>SlipSeconds</c>. One convention everywhere: it scales THEIR strength, so an advantage (ours over theirs) is
+        /// divided by it. Unfloored: use <see cref="TheirFactor"/> on a strength.
         /// </summary>
         public float Misjudge(int owner)
         {
@@ -215,29 +225,52 @@ namespace WAR2D.Ai
             float factor = ai.Dice.Noise(AiMistake.Misjudge);
             factors[owner] = (factor, now + ai.Policy.SlipSeconds);
             if (factor != 1f && ai.Log.Enabled)
+            {
+                int who = owner; // copied here so the closure is made only when logging
+                float judged = factor;
                 ai.Log.Add(now, AiLogKind.Mistake, ai.Manager, (int)AiMistake.Misjudge, int2.zero,
-                    () => $"Misjudge: {(owner == Sight ? "what it sees" : $"enemy {owner}")} judged x{factor:0.00}");
+                    () => $"Misjudge: {(who == Sight ? "what it sees" : $"enemy {who}")} judged x{judged:0.00}");
+            }
             return factor;
         }
 
-        /// <summary>A last-seen army's strength as believed: misjudged, never below the cheapest unit seen in it.</summary>
-        public float StrengthOf(in ArmySighting army) => Clamp(StrengthEstimate.Of(ai.Game, army) * Misjudge(army.OwnerId), Floor(army));
+        /// <summary>
+        /// The factor to scale <paramref name="theirs"/> (a strength of <paramref name="owner"/>'s, or of what it sees) by as
+        /// it believes it: <see cref="Misjudge"/>, floored so the believed strength is never below the cheapest fighting unit
+        /// it has seen of them (nor above the truth because of the floor). Divide an advantage by it.
+        /// </summary>
+        public float TheirFactor(int owner, float theirs) => Floored(Misjudge(owner), owner, theirs);
+
+        /// <summary><paramref name="factor"/> floored as in <see cref="TheirFactor"/>.</summary>
+        public float Floored(float factor, int owner, float theirs)
+        {
+            if (factor >= 1f || theirs <= 0f) return factor;
+            float floor = math.min(theirs, Cheapest(owner));
+            return math.max(factor, floor / theirs);
+        }
+
+        /// <summary>A last-seen army's strength as believed: misjudged, never below the cheapest fighting unit seen of them.</summary>
+        public float StrengthOf(in ArmySighting army)
+        {
+            float value = StrengthEstimate.Of(ai.Game, army);
+            return value * TheirFactor(army.OwnerId, value);
+        }
 
         /// <summary>An enemy's strength as believed: its army (unless forgotten) and the turrets it believes in, misjudged.</summary>
         public float StrengthOf(int owner)
         {
-            float sum = 0f, floor = 0f;
-            if (TryGetArmy(owner, out ArmySighting army)) { sum += StrengthEstimate.Of(ai.Game, army); floor = Floor(army); }
+            float sum = 0f;
+            if (TryGetArmy(owner, out ArmySighting army)) sum += StrengthEstimate.Of(ai.Game, army);
             foreach (AiBuilding b in EnemyBuildings)
                 if (b.OwnerId == owner) sum += StrengthEstimate.Of(ai.Game, b, ai.Config.Play.TurretStrength);
-            return Clamp(sum * Misjudge(owner), floor);
+            return sum * TheirFactor(owner, sum);
         }
 
         /// <summary>
         /// The army of <paramref name="owner"/> its model remembers (peak counts by type), with a Misread applied: a dictionary
-        /// reused by the next call, so read it at once.
+        /// reused by the next call, so read it at once and don't change it (the concrete type, so <c>foreach</c> doesn't box).
         /// </summary>
-        public IReadOnlyDictionary<UnitType, float> MakeupOf(int owner)
+        public Dictionary<UnitType, float> MakeupOf(int owner)
         {
             makeup.Clear();
             if (!ai.Board.Models.TryGetValue(owner, out EnemyModel m)) return makeup;
@@ -254,20 +287,34 @@ namespace WAR2D.Ai
 
         private static bool IsArmyType(int t) => (UnitType)t != UnitType.None && (UnitType)t != UnitType.Builder;
 
-        private static float Clamp(float strength, float floor) => math.max(strength, floor);
-
-        /// <summary>The worth of the cheapest fighting unit type in a sighting (0 for Builders alone).</summary>
-        private float Floor(in ArmySighting army)
+        /// <summary>
+        /// The worth of the cheapest fighting unit type it has seen of <paramref name="owner"/> (its model and its last
+        /// sighting); for <see cref="Sight"/> or an owner it saw no fighting unit of, the cheapest fighting unit in the game.
+        /// </summary>
+        private float Cheapest(int owner)
         {
-            if (army.ByType == null) return 0f;
-            float floor = float.MaxValue;
-            for (int t = 0; t < army.ByType.Length; t++)
+            float cheapest = float.MaxValue;
+            if (owner != Sight)
             {
-                if (army.ByType[t] <= 0) continue;
-                float v = StrengthEstimate.Value(ai.Game, (UnitType)t);
-                if (v > 0f) floor = math.min(floor, v);
+                if (ai.Board.Models.TryGetValue(owner, out EnemyModel m))
+                    for (int t = 0; t < m.Peak.Length; t++) if (m.Peak[t] > 0f) cheapest = Cheaper(cheapest, (UnitType)t);
+                if (ai.Board.Armies.TryGetValue(owner, out ArmySighting s) && s.ByType != null)
+                    for (int t = 0; t < s.ByType.Length; t++) if (s.ByType[t] > 0) cheapest = Cheaper(cheapest, (UnitType)t);
             }
-            return floor == float.MaxValue ? 0f : floor;
+            if (cheapest < float.MaxValue) return cheapest;
+            if (cheapestUnit < 0f)
+            {
+                cheapestUnit = float.MaxValue;
+                foreach (UnitType t in ai.Game.Units.Keys) cheapestUnit = Cheaper(cheapestUnit, t);
+                if (cheapestUnit == float.MaxValue) cheapestUnit = 0f;
+            }
+            return cheapestUnit;
+        }
+
+        private float Cheaper(float cheapest, UnitType t)
+        {
+            float v = StrengthEstimate.Value(ai.Game, t);
+            return v > 0f ? math.min(cheapest, v) : cheapest;
         }
 
         private static bool InOwnBase(AiContext ai, float2 at)
