@@ -510,29 +510,25 @@ namespace Config
                     errors.Add($"Ai: unknown difficulty \"{name}\" (Easy, Normal or Hard).");
                     continue;
                 }
-                if (config.Handicaps.ContainsKey(difficulty)) { errors.Add($"Ai: difficulty {difficulty} is listed twice."); continue; }
+                if (config.Dials.ContainsKey(difficulty)) { errors.Add($"Ai: difficulty {difficulty} is listed twice."); continue; }
                 string c = $"Ai difficulty {difficulty}";
                 foreach (string moved in MovedToPolicy)
                     if (node.SelectSingleNode(moved) != null || node.SelectSingleNode("Hands/" + moved) != null)
                         errors.Add($"{c}: <{moved}> moved to <Policy> (the AI overhaul: a difficulty only lists its handicaps).");
-                // A difficulty is only its speed and its mistakes (owner, 2026-11-24): <Hands> holds both.
-                foreach (string flat in new[] { "ThinkSeconds", "ActionsPerMinute", "ReactionSeconds", "Mistakes" })
-                    if (node.SelectSingleNode(flat) != null) errors.Add($"{c}: <{flat}> moved into <Hands> (v0.21 part 3).");
-                foreach (string gone in new[] { "Mind", "Insight", "Ambition", "Foresight", "Attention", "Hands/Attention", "Peace", "GiftsSurplus" })
+                // v0.21.3 §3: a difficulty is only <Speed> and <Mistakes>.
+                if (node.SelectSingleNode("Hands") != null)
+                    errors.Add($"{c}: <Hands> is gone: a difficulty is only <Speed> and <Mistakes> (v0.21.3).");
+                foreach (string gone in new[] { "Mind", "ThinkSeconds", "ActionsPerMinute", "ReactionSeconds", "Insight", "Ambition", "Foresight", "Attention", "Peace", "GiftsSurplus" })
                     if (node.SelectSingleNode(gone) != null)
-                        errors.Add($"{c}: <{gone.Replace("Hands/", "")}> is gone: difficulties differ only in speed and mistakes (<Peace> and <GiftsSurplus> are in <Policy>).");
-                XmlNode hands = Require(node, "Hands", errors);
-                if (hands == null) continue;
-                config.Handicaps[difficulty] = new AiHandicapConfig
+                        errors.Add($"{c}: <{gone}> is gone: a difficulty is only <Speed> and <Mistakes> (v0.21.3).");
+                config.Dials[difficulty] = new AiDialsConfig
                 {
-                    ThinkSeconds = Float(hands, "ThinkSeconds", c, errors, min: 0.05f, max: 10),
-                    ActionsPerMinute = Int(hands, "ActionsPerMinute", c, errors, min: 1, max: 6000),
-                    ReactionSeconds = Float(hands, "ReactionSeconds", c, errors, min: 0, max: 60),
-                    Mistakes = Float(hands, "Mistakes", c, errors, min: 0, max: 1),
+                    Speed = Float(node, "Speed", c, errors, min: float.MinValue, max: float.MaxValue),
+                    Mistakes = Float(node, "Mistakes", c, errors, min: float.MinValue, max: float.MaxValue),
                 };
             }
             foreach (AiDifficulty d in new[] { AiDifficulty.Easy, AiDifficulty.Normal, AiDifficulty.Hard })
-                if (!config.Handicaps.ContainsKey(d)) errors.Add($"Ai: missing <Difficulty name=\"{d}\">.");
+                if (!config.Dials.ContainsKey(d)) errors.Add($"Ai: missing <Difficulty name=\"{d}\">.");
 
             foreach (XmlNode node in ai.SelectNodes("Style"))
             {
@@ -615,6 +611,9 @@ namespace Config
                 config.Brain.ThreatRadius = Float(brain, "ThreatRadius", c, errors, min: 1, max: 256);
                 config.Brain.ArmyMemorySeconds = Float(brain, "ArmyMemorySeconds", c, errors, min: 1, max: 3600);
                 config.Brain.EventMemorySeconds = Float(brain, "EventMemorySeconds", c, errors, min: 1, max: 3600);
+                config.Brain.Speed = ParseSpeed(Require(brain, "Speed", errors), errors);
+                if (config.Brain.Speed.ThinkSeconds != null && config.Brain.Speed.ThinkSeconds.Min < 0.05f)
+                    errors.Add("Ai Brain Speed ThinkSeconds: <Min> below one sim tick (0.05).");
             }
 
             XmlNode reach = Require(ai, "Reach", errors);
@@ -1052,6 +1051,29 @@ namespace Config
         /// <summary>An optional number (0 when the element is missing) in [min, max].</summary>
         private static float OptionalFloat(XmlNode parent, string name, string ctx, List<string> errors, float min, float max) =>
             parent.SelectSingleNode(name) == null ? 0f : Float(parent, name, ctx, errors, min, max);
+
+        /// <summary>The &lt;Brain&gt;&lt;Speed&gt; curves (v0.21.3 §3.1).</summary>
+        private static AiSpeedConfig ParseSpeed(XmlNode node, List<string> errors)
+        {
+            SpeedCurve Fallback() => new SpeedCurve { At0 = 1, At1 = 1, Min = 0, Max = 1 };
+            if (node == null) return new AiSpeedConfig { ThinkSeconds = Fallback(), ActionsPerMinute = Fallback(), ReactionSeconds = Fallback(), PlanSteps = Fallback() };
+            SpeedCurve Curve(string name)
+            {
+                XmlNode n = Require(node, name, errors);
+                if (n == null) return Fallback();
+                string c = $"Ai Brain Speed {name}";
+                var curve = new SpeedCurve
+                {
+                    At0 = Float(n, "At0", c, errors, min: 1e-4f, max: 1e6f),
+                    At1 = Float(n, "At1", c, errors, min: 1e-4f, max: 1e6f),
+                    Min = Float(n, "Min", c, errors, min: 0f, max: 1e6f),
+                    Max = Float(n, "Max", c, errors, min: 0f, max: 1e6f),
+                };
+                if (curve.Min > curve.Max) errors.Add($"{c}: <Min> is above <Max>.");
+                return curve;
+            }
+            return new AiSpeedConfig { ThinkSeconds = Curve("ThinkSeconds"), ActionsPerMinute = Curve("ActionsPerMinute"), ReactionSeconds = Curve("ReactionSeconds"), PlanSteps = Curve("PlanSteps") };
+        }
 
         private static XmlNode Require(XmlNode parent, string name, List<string> errors)
         {

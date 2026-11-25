@@ -244,34 +244,11 @@
        (docs/superpowers/specs/2026-10-23-v0.14-ai-opponents-design.md). Starting values, tuned with tools/ai-bench.sh. -->
   <Ai>
     <Callsigns>Valkyrie, Phantom, Viper, Wraith, Reaper, Kestrel, Ironclad, Specter, Vector, Apex, Flashpoint, Zero, Stryker, Ricochet, Surge, Cipher, Basilisk, Wyvern, Phoenix, Titan, Onyx, Cinder, Eclipse, Vanguard, Vex, Kairo, Nyx, Jinx, Zed, Kryo, Sable, Hex, Null, Syntax, Static, Proxy, Glitch, Daemon, Overclock, Deadpixel, Nightfall, Frostbite, Killswitch, Shadowplay, Grimlock, Voidwalker, Ashborn, Coldsnap, Rift, Havoc, Venom, Raze, Scythe, Outlaw, Fury, Nemesis</Callsigns>
-  <!-- AI overhaul (2026-10-30): one policy (<Policy>, below) that every difficulty plays. A difficulty differs only in its
-         speed and its mistakes (owner, 2026-11-24): ThinkSeconds, ActionsPerMinute and ReactionSeconds are how fast it
-         thinks, acts and reacts; Mistakes (0..1) is how often it slips (a key decision, a misjudged fight, a skipped
-         micro step). Hard is the policy at full speed with no mistakes. -->
-    <Difficulty name="Easy">
-      <Hands>  <!-- how fast it plays and how often it slips -->
-        <ThinkSeconds>1.0</ThinkSeconds>
-        <ActionsPerMinute>30</ActionsPerMinute>
-        <ReactionSeconds>6.0</ReactionSeconds>
-        <Mistakes>0.25</Mistakes>
-      </Hands>
-    </Difficulty>
-    <Difficulty name="Normal">
-      <Hands>  <!-- how fast it plays and how often it slips -->
-        <ThinkSeconds>0.5</ThinkSeconds>
-        <ActionsPerMinute>80</ActionsPerMinute>
-        <ReactionSeconds>2.0</ReactionSeconds>
-        <Mistakes>0.1</Mistakes>
-      </Hands>
-    </Difficulty>
-    <Difficulty name="Hard">
-      <Hands>  <!-- how fast it plays and how often it slips -->
-        <ThinkSeconds>0.25</ThinkSeconds>
-        <ActionsPerMinute>300</ActionsPerMinute>
-        <ReactionSeconds>0.5</ReactionSeconds>
-        <Mistakes>0</Mistakes>
-      </Hands>
-    </Difficulty>
+  <!-- v0.21.3: a difficulty is two dials, any number each: Speed (think interval, actions, reaction and planning
+         effort, through <Brain><Speed>) and Mistakes (how often it is wrong; negative counts as 0). -->
+    <Difficulty name="Easy"><Speed>0</Speed><Mistakes>0.25</Mistakes></Difficulty>
+    <Difficulty name="Normal"><Speed>0.5</Speed><Mistakes>0.1</Mistakes></Difficulty>
+    <Difficulty name="Hard"><Speed>1</Speed><Mistakes>0</Mistakes></Difficulty>
     <!-- BuildOrder: buildings to place and units to queue, in order, after the HQ (several: one is picked per match). ArmyMix: unit weights before counters.
          Producers: producer buildings kept (the HQ aside). Turrets, Jammers and Bombs: per defended spot. -->
     <Style name="Rusher">  <!-- early Barracks, Scouts and Tanks, attacks early and often, expands late -->
@@ -413,6 +390,12 @@
       <ThreatRadius>14</ThreatRadius>               <!-- tiles from its buildings where a seen enemy is a threat -->
       <ArmyMemorySeconds>180</ArmyMemorySeconds>    <!-- a last-seen enemy army is remembered this long -->
       <EventMemorySeconds>30</EventMemorySeconds>   <!-- alerts and threats stay on the blackboard this long -->
+      <Speed>  <!-- v0.21.3 §3.1: value = clamp(At0 x (At1/At0)^speed, Min, Max) -->
+        <ThinkSeconds><At0>1.0</At0><At1>0.25</At1><Min>0.05</Min><Max>10</Max></ThinkSeconds>
+        <ActionsPerMinute><At0>30</At0><At1>300</At1><Min>1</Min><Max>3000</Max></ActionsPerMinute>
+        <ReactionSeconds><At0>6</At0><At1>0.5</At1><Min>0</Min><Max>60</Max></ReactionSeconds>
+        <PlanSteps><At0>8</At0><At1>64</At1><Min>1</Min><Max>256</Max></PlanSteps>
+      </Speed>
     </Brain>
     <Reach>  <!-- v0.21 Warpath: the reach map (floor components over the known tiles, joined by player walls) and breaches -->
       <TilesPerThink>262144</TilesPerThink>   <!-- a relabel after the terrain changes labels this many tiles a think (a 1024 map in four) -->

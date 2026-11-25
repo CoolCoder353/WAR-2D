@@ -4,25 +4,32 @@ namespace Config
 {
     /// <summary>
     /// Resolves a difficulty: the one policy, played at the difficulty's speed and with its mistakes. Difficulties differ
-    /// only in <c>ThinkSeconds</c>, <c>ActionsPerMinute</c>, <c>ReactionSeconds</c> and <c>Mistakes</c> (owner,
-    /// 2026-11-24); everything else comes from the policy and the commander, the same for every difficulty.
+    /// only in two dials, Speed (resolved to <c>ThinkSeconds</c>, <c>ActionsPerMinute</c>, <c>ReactionSeconds</c> and
+    /// <c>PlanSteps</c>) and Mistakes (v0.21.3 §3); everything else comes from the policy and the commander, the same for every difficulty.
     /// </summary>
     public static class AiPolicy
     {
         /// <summary>The fields of <see cref="AiDifficultyConfig"/> a difficulty may set; every other field is the policy's.</summary>
-        public static readonly string[] DifficultyFields = { nameof(AiDifficultyConfig.ThinkSeconds), nameof(AiDifficultyConfig.ActionsPerMinute), nameof(AiDifficultyConfig.ReactionSeconds), nameof(AiDifficultyConfig.Mistakes) };
-
-        /// <summary>The settings the managers play by for one difficulty.</summary>
-        public static AiDifficultyConfig Resolve(AiPolicyConfig p, AiHandicapConfig h, AiCommanderConfig m = null)
+        public static readonly string[] DifficultyFields =
         {
+            nameof(AiDifficultyConfig.ThinkSeconds), nameof(AiDifficultyConfig.ActionsPerMinute), nameof(AiDifficultyConfig.ReactionSeconds),
+            nameof(AiDifficultyConfig.PlanSteps), nameof(AiDifficultyConfig.Speed), nameof(AiDifficultyConfig.Mistakes),
+        };
+
+        /// <summary>The settings the managers play by at these dials (v0.21.3 §3): the one policy, at this speed, with these mistakes.</summary>
+        public static AiDifficultyConfig Resolve(AiPolicyConfig p, AiDialsConfig dials, AiBrainConfig brain, AiCommanderConfig m = null)
+        {
+            AiSpeedConfig s = brain.Speed;
             m ??= new AiCommanderConfig { MaxGoals = 6, MaxForces = 4, GoalHorizonSeconds = 240, ForecastSeconds = 90, MaxBuilders = 24, ExpansionBuilders = 2 };
             return new AiDifficultyConfig
             {
-                // The difficulty: speed and mistakes.
-                ThinkSeconds = h.ThinkSeconds,
-                ActionsPerMinute = h.ActionsPerMinute,
-                ReactionSeconds = h.ReactionSeconds,
-                Mistakes = Clamp01(h.Mistakes),
+                // The difficulty: two dials, Speed and Mistakes.
+                Speed = dials.Speed,
+                ThinkSeconds = s.ThinkSeconds.Resolve(dials.Speed),
+                ActionsPerMinute = s.ActionsPerMinute.ResolveInt(dials.Speed),
+                ReactionSeconds = s.ReactionSeconds.Resolve(dials.Speed),
+                PlanSteps = s.PlanSteps.ResolveInt(dials.Speed),
+                Mistakes = dials.Mistakes < 0f ? 0f : dials.Mistakes,
 
                 // The policy, the same for every difficulty.
                 Builders = p.Builders,
@@ -78,9 +85,7 @@ namespace Config
         public static void ResolveAll(AiConfig config)
         {
             config.Difficulties.Clear();
-            foreach (var h in config.Handicaps) config.Difficulties[h.Key] = Resolve(config.Policy, h.Value, config.Commander);
+            foreach (var d in config.Dials) config.Difficulties[d.Key] = Resolve(config.Policy, d.Value, config.Brain, config.Commander);
         }
-
-        private static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
     }
 }

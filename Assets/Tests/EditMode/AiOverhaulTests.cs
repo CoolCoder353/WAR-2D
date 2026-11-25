@@ -77,7 +77,7 @@ public class AiOverhaulTests
                 if (System.Array.IndexOf(AiPolicy.DifficultyFields, f.Name) < 0)
                     Assert.That(f.GetValue(d), Is.EqualTo(f.GetValue(hard)), $"{level}.{f.Name} must be the policy's, as Hard's is");
         }
-        foreach (System.Reflection.FieldInfo f in typeof(AiHandicapConfig).GetFields())
+        foreach (System.Reflection.FieldInfo f in typeof(AiDialsConfig).GetFields())
             Assert.That(AiPolicy.DifficultyFields, Does.Contain(f.Name), $"<Difficulty> may set only speed and mistakes, not {f.Name}");
         AiDifficultyConfig easy = ai.GetDifficulty(AiDifficulty.Easy);
         Assert.That(easy.Mistakes, Is.GreaterThan(hard.Mistakes), "Easy makes more mistakes");

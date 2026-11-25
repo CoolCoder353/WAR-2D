@@ -144,19 +144,6 @@ public sealed class AiBench : MonoBehaviour
             }
         }
 
-        // -benchHands gives the strongest difficulty in the match another preset's speed and mistakes.
-        string handsFrom = PerfMatch.ArgValue("-benchHands");
-        if (!string.IsNullOrEmpty(handsFrom))
-        {
-            AiDifficulty strongest = AiDifficulty.Easy;
-            foreach (AiSeat seat in seats) if (seat.Difficulty > strongest) strongest = seat.Difficulty;
-            AiHandicapConfig h = config.Ai.Handicaps[strongest];
-            if (Enum.TryParse(handsFrom, out AiDifficulty hd) && config.Ai.Handicaps.TryGetValue(hd, out AiHandicapConfig hands))
-            { h.ThinkSeconds = hands.ThinkSeconds; h.ActionsPerMinute = hands.ActionsPerMinute; h.ReactionSeconds = hands.ReactionSeconds; h.Mistakes = hands.Mistakes; }
-            AiPolicy.ResolveAll(config.Ai);
-            result.overrides = $"{strongest}: hands {handsFrom}";
-        }
-
         MatchSettings settings = core.Settings;
         settings.Mode = teams ? MatchMode.Teams : MatchMode.FreeForAll;
         settings.MapSize = result.size;

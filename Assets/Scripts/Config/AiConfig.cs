@@ -70,8 +70,8 @@ namespace Config
         /// each difficulty's handicaps (AI overhaul §2, <see cref="AiPolicy.Resolve"/>).
         /// </summary>
         public Dictionary<AiDifficulty, AiDifficultyConfig> Difficulties = new Dictionary<AiDifficulty, AiDifficultyConfig>();
-        /// <summary>Each difficulty's handicaps, as &lt;Difficulty&gt; lists them (AI overhaul §2.1).</summary>
-        public Dictionary<AiDifficulty, AiHandicapConfig> Handicaps = new Dictionary<AiDifficulty, AiHandicapConfig>();
+        /// <summary>Each difficulty's two dials, as &lt;Difficulty&gt; lists them (v0.21.3 §3).</summary>
+        public Dictionary<AiDifficulty, AiDialsConfig> Dials = new Dictionary<AiDifficulty, AiDialsConfig>();
         /// <summary>The one policy every difficulty plays (Hard unhandicapped; AI overhaul §2).</summary>
         public AiPolicyConfig Policy = new AiPolicyConfig();
         /// <summary>Rusher, Turtle, Expander and Balanced (Random resolves to one of them).</summary>
@@ -129,8 +129,12 @@ namespace Config
         public int ActionsPerMinute;
         /// <summary>Seconds before a new event (an alert, a newly seen army) may be acted on.</summary>
         public float ReactionSeconds;
-        /// <summary>0..1: how often it slips (Hard 0).</summary>
+        /// <summary>Any number >= 0 (a negative dial resolves to 0): how often it slips (Hard 0).</summary>
         public float Mistakes;
+        /// <summary>v0.21.3: the Speed dial it was resolved from.</summary>
+        public float Speed;
+        /// <summary>v0.21.3 §6.1: plan steps a think may spend (methods tried, plans checked).</summary>
+        public int PlanSteps;
         /// <summary>Builders it keeps at its main base.</summary>
         public int Builders;
         /// <summary>Extra Builders per expansion it holds.</summary>
@@ -195,21 +199,19 @@ namespace Config
         public bool MatchupTargeting, PullsBack, KeepsRange, PartialRetreat;
     }
 
-    /// <summary>
-    /// One difficulty (&lt;Difficulty&gt;&lt;Hands&gt;): its speed and its mistakes, the only ways difficulties differ
-    /// (owner, 2026-11-24).
-    /// </summary>
-    public class AiHandicapConfig
+    /// <summary>v0.21.3 §3: a difficulty's two dials. Any finite number works for either.</summary>
+    public class AiDialsConfig
     {
-        /// <summary>Seconds between two thinks.</summary>
-        public float ThinkSeconds;
-        /// <summary>Actions it may take per minute.</summary>
-        public int ActionsPerMinute;
-        /// <summary>Seconds before a new event may be acted on.</summary>
-        public float ReactionSeconds;
-        /// <summary>0..1: how often it slips: a key decision (rolled at most once per <see cref="AiPolicyConfig.SlipSeconds"/>
-        /// per kind), a misjudged estimate, a skipped micro step or a production pick made without the fight model.</summary>
+        /// <summary>How fast it thinks and acts and how much it plans a think (Easy 0, Normal 0.5, Hard 1; any number).</summary>
+        public float Speed;
+        /// <summary>How often it is wrong (Hard 0; any number, negative counts as 0).</summary>
         public float Mistakes;
+    }
+
+    /// <summary>v0.21.3 §3.1: the curves Speed resolves through (&lt;Brain&gt;&lt;Speed&gt;).</summary>
+    public class AiSpeedConfig
+    {
+        public SpeedCurve ThinkSeconds, ActionsPerMinute, ReactionSeconds, PlanSteps;
     }
 
     /// <summary>
@@ -581,6 +583,8 @@ namespace Config
     /// <summary>The brain's own bookkeeping (plan Task 6): the action budget, proposals, threats and memory. The same for every difficulty.</summary>
     public class AiBrainConfig
     {
+        /// <summary>v0.21.3 §3.1: the curves Speed resolves through.</summary>
+        public AiSpeedConfig Speed = new AiSpeedConfig();
         /// <summary>Seconds of its actions per minute the budget may save up (a burst after a quiet spell).</summary>
         public float BudgetBurstSeconds;
         /// <summary>Seconds a proposal the budget couldn't afford waits before it is dropped (managers propose again).</summary>
