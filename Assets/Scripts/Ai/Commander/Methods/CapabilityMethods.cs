@@ -10,13 +10,12 @@ namespace WAR2D.Ai
     /// types the game has (a Digger's or Bomber's blast counts at its damage); AntiHeavy, the best counter to the heaviest
     /// enemy unit type it has seen (the most worthy of its <c>SeenCounters</c> row that it can make; else the most damage
     /// per cost against heavy units); Vision, a Radar and nothing else. Plan: <c>Place</c> the producer (skipped when one
-    /// already stands) → <c>Produce</c> <c>CapabilityFirstUnits</c> of the unit after it. The objective is done when both
+    /// stands or is being built) → <c>Produce</c> <c>CapabilityFirstUnits</c> of the unit after it. The objective is done when both
     /// are. It depends on nothing beyond the objective's parent.
     /// </summary>
     public sealed class CapabilityTech : MethodBase
     {
-        private static readonly BuildingType[] ProducerTypes = { BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop };
-        private static readonly IAssumption[] None = new IAssumption[0];
+                private static readonly IAssumption[] None = new IAssumption[0];
 
         /// <inheritdoc/>
         public override string Name => "Capability.Tech";
@@ -27,10 +26,10 @@ namespace WAR2D.Ai
         /// <inheritdoc/>
         public override IReadOnlyList<IAssumption> Assumptions => None;
 
-        /// <summary>True for a Capability objective with an aim, when there is a unit (or, for Vision, a Radar) to make it with.</summary>
+        /// <summary>True for a Capability objective with an aim, when there is a unit to make it with (for Vision: no Radar stands or is being built).</summary>
         public override bool Applies(AiContext ai, Objective o)
         {
-            if (o.Capability == CapabilityKind.Vision) return ai.State.BuildingOf(BuildingType.Radar) != null;
+            if (o.Capability == CapabilityKind.Vision) return ai.State.BuildingOf(BuildingType.Radar) != null && ai.State.BuildingCount[(int)BuildingType.Radar] == 0;
             return o.Capability != CapabilityKind.None && UnitFor(ai, o) != UnitType.None;
         }
 
@@ -42,6 +41,7 @@ namespace WAR2D.Ai
             BaseLayout layout = ai.Layouts.Home;
             if (o.Capability == CapabilityKind.Vision)
             {
+                if (ai.State.BuildingCount[(int)BuildingType.Radar] > 0) return p; // one stands or is being built
                 Then(p, Place(ai, BuildingType.Radar, FreePlot(ai, layout, PlotKind.Intel, home), 1, TravelSeconds(ai, home)), -1);
                 return p;
             }
@@ -49,7 +49,7 @@ namespace WAR2D.Ai
             if (unit == UnitType.None) return p;
             BuildingType producer = ArmyMakeup.ProducerOf(unit);
             int after = -1;
-            if (ai.State.CompleteCount[(int)producer] == 0)
+            if (ai.State.BuildingCount[(int)producer] == 0) // none standing or being built
             {
                 int2 at = FreePlot(ai, layout, PlotKind.Production, home);
                 after = Then(p, Place(ai, producer, at, 1, TravelSeconds(ai, at)), -1);
@@ -84,9 +84,10 @@ namespace WAR2D.Ai
         {
             UnitType best = UnitType.None;
             float bestRate = 0f;
-            foreach (UnitType t in Producible(ai))
+            foreach (BuildingType prod in ArmyMakeup.ProducerTypes)
+            foreach (UnitType t in SpawnerRules.Produces(prod))
             {
-                UnitConfig c = ai.Game.Units[t];
+                if (!ai.Game.Units.TryGetValue(t, out UnitConfig c)) continue;
                 if (c.UpfrontCost <= 0f) continue;
                 float damage = (c.IsBomber ? c.BlastDamage : c.Damage) * ai.Game.Damage.Multiplier(t, TargetClass.Wall);
                 float rate = damage / c.UpfrontCost;
@@ -119,9 +120,10 @@ namespace WAR2D.Ai
                     if (c.Value > bestWeight && ArmyMakeup.ProducerOf(c.Key) != BuildingType.None && ai.Game.Units.ContainsKey(c.Key)) { bestWeight = c.Value; best = c.Key; }
             if (best != UnitType.None) return best;
             float bestRate = 0f;
-            foreach (UnitType t in Producible(ai))
+            foreach (BuildingType prod in ArmyMakeup.ProducerTypes)
+            foreach (UnitType t in SpawnerRules.Produces(prod))
             {
-                UnitConfig c = ai.Game.Units[t];
+                if (!ai.Game.Units.TryGetValue(t, out UnitConfig c)) continue;
                 if (c.UpfrontCost <= 0f) continue;
                 float rate = FightModel.Rate(ai.Game, t, c, TargetClass.HeavyUnit, ai.Policy) / c.UpfrontCost;
                 if (rate > bestRate) { bestRate = rate; best = t; }
@@ -133,14 +135,6 @@ namespace WAR2D.Ai
         {
             if (n <= 0f || !ai.Game.Units.TryGetValue(t, out UnitConfig c) || c.Armour != TargetClass.HeavyUnit) return;
             if (c.UpfrontCost > worth) { worth = c.UpfrontCost; heaviest = t; }
-        }
-
-        /// <summary>The unit types of the producers' rows that the game config has.</summary>
-        private static IEnumerable<UnitType> Producible(AiContext ai)
-        {
-            foreach (BuildingType p in ProducerTypes)
-                foreach (UnitType t in SpawnerRules.Produces(p))
-                    if (ai.Game.Units.ContainsKey(t)) yield return t;
         }
     }
 }

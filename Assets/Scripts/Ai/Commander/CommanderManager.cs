@@ -167,6 +167,8 @@ namespace WAR2D.Ai
                 Objective o = objectives[i];
                 if (!o.Running) continue;
                 long key = o.Key;
+                // The parent the objective had before this round's proposal overwrites it (v0.21.3 §4.3).
+                bool orphan = o.Kind == ObjectiveKind.Army && o.Parent != 0 && !ParentRunning(o.Parent);
                 o.Seen = proposed.TryGetValue(key, out Objective p);
                 if (o.Seen)
                 {
@@ -174,7 +176,7 @@ namespace WAR2D.Ai
                     proposed.Remove(key);
                 }
                 bool complete = o.Plan != null && o.Plan.Complete;
-                if (o.Kind == ObjectiveKind.Army && o.Parent != 0 && !ParentRunning(o.Parent))
+                if (orphan || (o.Kind == ObjectiveKind.Army && o.Parent != 0 && !ParentRunning(o.Parent)))
                 {
                     // v0.21.3 §4.3: an Army asked for by a parent ends when its parent isn't running.
                     End(ai, o, ObjectiveEnd.NoLongerNeeded);

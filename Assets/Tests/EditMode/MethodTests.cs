@@ -100,7 +100,7 @@ public class MethodTests
         new Objective { Id = 8, Kind = ObjectiveKind.Capability, Ambition = AmbitionKind.Eliminate, Capability = k, At = (int2)math.floor(ai.State.Home), Value = 1f, State = ObjectiveState.Running };
 
     /// <summary>Marks producers as finished (the state is rebuilt from the view on the next think, which these tests don't run).</summary>
-    private static void HaveProducers(AiContext ai, params BuildingType[] types) { foreach (BuildingType t in types) ai.State.CompleteCount[(int)t] = 1; }
+    private static void HaveProducers(AiContext ai, params BuildingType[] types) { foreach (BuildingType t in types) { ai.State.CompleteCount[(int)t] = 1; ai.State.BuildingCount[(int)t] = 1; } }
 
     [Test]
     public void TheStandardLibraryHasTheTakeRegionAndHoldLaneMethodsEachListedInTheConfig()
@@ -444,6 +444,40 @@ public class MethodTests
 
         HaveProducers(ai, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop);
         Assert.That(m.Applies(ai, Army(ai, 100f, ai.Now + 240)), Is.False, "plenty of production for a small army");
+    }
+
+    [Test]
+    public void ArmyExpandProductionOnlyProducesWhatItsProducersWillMake()
+    {
+        var (_, ai) = Brain();
+        ai.Style.ArmyMix = new Dictionary<UnitType, float> { { UnitType.Tank, 1f }, { UnitType.Heavy, 4f }, { UnitType.Digger, 1f }, { UnitType.Bomber, 1f } };
+        HaveProducers(ai, BuildingType.Barracks);
+        Objective o = Army(ai, 100000f, ai.Now + 60);
+        IMethod m = Method(ai, "Army.ExpandProduction");
+        Assert.That(m.Applies(ai, o), Is.True);
+        Plan p = m.Build(ai, o);
+        Assert.That(p.Steps[0].Kind, Is.EqualTo(StepKind.Place));
+        Assert.That(p.Steps[0].Building, Is.EqualTo(BuildingType.HeavyFactory), "the Heavies carry the most strength per producer");
+        Assert.That(p.Steps.Skip(1).Any(s => s.Needs.Producer == BuildingType.HeavyFactory), Is.True);
+        foreach (Step s in p.Steps.Skip(1))
+            Assert.That(s.Needs.Producer, Is.Not.EqualTo(BuildingType.SiegeWorkshop), "no Siege workshop stands or is placed: no step may need one");
+
+        // A Heavy factory already being built is not placed again.
+        ai.State.BuildingCount[(int)BuildingType.HeavyFactory] = 1;
+        Plan q = m.Build(ai, o);
+        Assert.That(q.Steps.Any(s => s.Kind == StepKind.Place), Is.False, "one is under construction");
+    }
+
+    [Test]
+    public void CapabilityTechDoesNotPlaceAProducerThatIsBeingBuilt()
+    {
+        var (_, ai) = Brain();
+        ai.State.BuildingCount[(int)BuildingType.SiegeWorkshop] = 1; // a blueprint: not complete
+        Plan b = Method(ai, "Capability.Tech").Build(ai, Capability(ai, CapabilityKind.Breach));
+        Assert.That(Shape(b), Is.EqualTo("Produce"));
+        Assert.That(b.Steps[0].After, Is.EqualTo(-1));
+        ai.State.BuildingCount[(int)BuildingType.Radar] = 1;
+        Assert.That(Method(ai, "Capability.Tech").Applies(ai, Capability(ai, CapabilityKind.Vision)), Is.False, "a Radar is already being built");
     }
 
     [Test]

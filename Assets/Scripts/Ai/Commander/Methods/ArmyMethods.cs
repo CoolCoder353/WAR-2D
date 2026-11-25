@@ -14,7 +14,11 @@ namespace WAR2D.Ai
     /// </summary>
     public static class ArmyMakeup
     {
-        private static readonly BuildingType[] ProducerTypes = { BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop };
+        /// <summary>The producer buildings that make army units.</summary>
+        public static readonly BuildingType[] ProducerTypes = { BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop };
+
+        private static readonly UnitType[] SiegeTypes = { UnitType.Artillery, UnitType.Bomber, UnitType.Digger };
+        [System.ThreadStatic] private static float[] mixScratch, counterScratch, buildingScratch;
 
         /// <summary>The length of the share arrays (indexed by <see cref="UnitType"/> value).</summary>
         public static readonly int Types = System.Enum.GetValues(typeof(UnitType)).Length + 1;
@@ -84,7 +88,7 @@ namespace WAR2D.Ai
 
             // v0.21 part 3 §11: turrets stopped its last attack there: its siege types weigh more.
             if (state.SiegeWanted)
-                foreach (UnitType t in new[] { UnitType.Artillery, UnitType.Bomber, UnitType.Digger })
+                foreach (UnitType t in SiegeTypes)
                     if ((int)t < mix.Length) mix[(int)t] *= 1.5f;
             // The strategy's bias (AI overhaul §4.3), only on types the mix already has (a style's roster is kept).
             float biased = 0f;
@@ -111,19 +115,22 @@ namespace WAR2D.Ai
         /// The units an army of <paramref name="strength"/> against <paramref name="owner"/> is made of: one entry per unit
         /// type (in type order) with the count that carries its share of the mix (<see cref="Shares"/>); each count rounds up,
         /// so the strengths of the counts sum to at least <paramref name="strength"/>. Types with no producer (Builders) and
-        /// no worth are left out; with <paramref name="producibleOnly"/> so are types whose producer it hasn't finished yet,
-        /// and the rest carry the strength. Empty when nothing qualifies.
+        /// no worth are left out; with <paramref name="producibleOnly"/> so are types whose producer it hasn't finished yet
+        /// (except <paramref name="extra"/>, a producer about to stand), and the rest carry the strength. Fills and returns
+        /// <paramref name="into"/> (a new list when null); empty when nothing qualifies.
         /// </summary>
-        public static List<(UnitType type, int count)> For(AiContext ai, int owner, float strength, bool producibleOnly = false)
+        public static List<(UnitType type, int count)> For(AiContext ai, int owner, float strength, List<(UnitType type, int count)> into = null,
+            bool producibleOnly = false, BuildingType extra = BuildingType.None)
         {
-            var result = new List<(UnitType, int)>(4);
+            List<(UnitType type, int count)> result = into ?? new List<(UnitType type, int count)>(4);
+            result.Clear();
             if (!(strength > 0f)) return result;
-            var mix = new float[Types];
-            Shares(ai, owner, mix, new float[Types], new float[Types]);
+            float[] mix = mixScratch ??= new float[Types];
+            Shares(ai, owner, mix, counterScratch ??= new float[Types], buildingScratch ??= new float[Types]);
             float total = 0f;
             for (int t = 0; t < mix.Length; t++)
             {
-                if (!Eligible(ai, (UnitType)t, producibleOnly)) mix[t] = 0f;
+                if (!Eligible(ai, (UnitType)t, producibleOnly, extra)) mix[t] = 0f;
                 total += mix[t];
             }
             if (total <= 0f) return result;
@@ -131,17 +138,17 @@ namespace WAR2D.Ai
             {
                 if (mix[t] <= 0f) continue;
                 float value = StrengthEstimate.Value(ai.Game, (UnitType)t);
-                int n = (int)math.ceil(mix[t] / total * strength / value);
+                int n = (int)math.ceil(mix[t] / total * strength / value - 1e-4f);
                 if (n > 0) result.Add(((UnitType)t, n));
             }
             return result;
         }
 
-        private static bool Eligible(AiContext ai, UnitType t, bool producibleOnly)
+        private static bool Eligible(AiContext ai, UnitType t, bool producibleOnly, BuildingType extra)
         {
             if (t == UnitType.None || t == UnitType.Builder || StrengthEstimate.Value(ai.Game, t) <= 0f) return false;
             BuildingType p = ProducerOf(t);
-            return p != BuildingType.None && (!producibleOnly || ai.State.CompleteCount[(int)p] > 0);
+            return p != BuildingType.None && (!producibleOnly || p == extra || ai.State.CompleteCount[(int)p] > 0);
         }
     }
 
@@ -194,17 +201,19 @@ namespace WAR2D.Ai
     /// </summary>
     public sealed class ArmyProduce : ArmyMethod
     {
+        private readonly List<(UnitType type, int count)> makeup = new List<(UnitType type, int count)>(4);
+
         /// <inheritdoc/>
         public override string Name => "Army.Produce";
 
         /// <inheritdoc/>
-        public override bool Applies(AiContext ai, Objective o) => ArmyMakeup.For(ai, o.Owner, o.Strength, producibleOnly: true).Count > 0;
+        public override bool Applies(AiContext ai, Objective o) => ArmyMakeup.For(ai, o.Owner, o.Strength, makeup, producibleOnly: true).Count > 0;
 
         /// <inheritdoc/>
         public override Plan Build(AiContext ai, Objective o)
         {
             var p = new Plan(this);
-            foreach ((UnitType type, int count) in ArmyMakeup.For(ai, o.Owner, o.Strength, producibleOnly: true))
+            foreach ((UnitType type, int count) in ArmyMakeup.For(ai, o.Owner, o.Strength, makeup, producibleOnly: true))
                 Then(p, ProduceStep(ai, o, type, count), -1);
             return p;
         }
@@ -220,13 +229,15 @@ namespace WAR2D.Ai
     /// </summary>
     public sealed class ArmyExpandProduction : ArmyMethod
     {
+        private readonly List<(UnitType type, int count)> makeup = new List<(UnitType type, int count)>(4);
+
         /// <inheritdoc/>
         public override string Name => "Army.ExpandProduction";
 
         /// <inheritdoc/>
         public override bool Applies(AiContext ai, Objective o)
         {
-            List<(UnitType type, int count)> makeup = ArmyMakeup.For(ai, o.Owner, o.Strength);
+            ArmyMakeup.For(ai, o.Owner, o.Strength, makeup);
             return makeup.Count > 0 && Capacity(ai, o, makeup) < o.Strength;
         }
 
@@ -234,18 +245,24 @@ namespace WAR2D.Ai
         public override Plan Build(AiContext ai, Objective o)
         {
             var p = new Plan(this);
-            List<(UnitType type, int count)> makeup = ArmyMakeup.For(ai, o.Owner, o.Strength);
+            ArmyMakeup.For(ai, o.Owner, o.Strength, makeup);
             BuildingType producer = Needed(ai, makeup);
             if (producer == BuildingType.None) return p;
-            int2 home = (int2)math.floor(ai.State.Home);
-            int2 at = FreePlot(ai, ai.Layouts.Home, PlotKind.Production, home);
-            int place = Then(p, Place(ai, producer, at, 1, TravelSeconds(ai, at)), -1);
+            // Only types whose producer stands or is the one placed (or already being built) get a Produce step.
+            ArmyMakeup.For(ai, o.Owner, o.Strength, makeup, producibleOnly: true, extra: producer);
+            int place = -1;
+            if (ai.State.BuildingCount[(int)producer] <= ai.State.CompleteCount[(int)producer])
+            {
+                int2 home = (int2)math.floor(ai.State.Home);
+                int2 at = FreePlot(ai, ai.Layouts.Home, PlotKind.Production, home);
+                place = Then(p, Place(ai, producer, at, 1, TravelSeconds(ai, at)), -1);
+            }
             foreach ((UnitType type, int count) in makeup)
                 Then(p, ProduceStep(ai, o, type, count, ArmyMakeup.ProducerOf(type) == producer ? 1 : 0), place);
             return p;
         }
 
-        /// <summary>The producer the makeup needs most: the most strength to make over (1 + its finished producers of that type).</summary>
+        /// <summary>The producer the makeup needs most: the most strength to make over (1 + its producers of that type, finished or being built).</summary>
         private static BuildingType Needed(AiContext ai, List<(UnitType type, int count)> makeup)
         {
             BuildingType best = BuildingType.None;
@@ -256,7 +273,7 @@ namespace WAR2D.Ai
                 float load = 0f;
                 foreach ((UnitType t2, int n2) in makeup)
                     if (ArmyMakeup.ProducerOf(t2) == p) load += StrengthEstimate.Value(ai.Game, t2) * n2;
-                load /= 1 + ai.State.CompleteCount[(int)p];
+                load /= 1 + ai.State.BuildingCount[(int)p]; // one being built counts as covering (not as capacity)
                 if (load > bestLoad) { bestLoad = load; best = p; }
             }
             return best;
@@ -271,7 +288,7 @@ namespace WAR2D.Ai
         {
             float window = (float)math.min(math.max(0.0, o.By - ai.Now), ai.Config.Commander.GoalHorizonSeconds);
             float capacity = 0f;
-            foreach (BuildingType producer in new[] { BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop })
+            foreach (BuildingType producer in ArmyMakeup.ProducerTypes)
             {
                 float strength = 0f, seconds = 0f;
                 foreach ((UnitType type, int count) in makeup)
