@@ -370,6 +370,48 @@ public class MethodTests
     }
 
     [Test]
+    public void TakeRegionQuickRunsToDoneWithTheRealBuilderExecutor()
+    {
+        // v0.21.3 §6.4 (Task 5.1): the commander and the real Builder executor (ClaimBuilders, Place Miner), Quick only.
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        var builder = new BuilderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, builder);
+        world.Brain.SetDials(1f, 0f);
+        var quick = new MethodLibrary();
+        quick.Add(new TakeRegionQuick());
+        c.Methods = quick;
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        for (int i = 0; i < 2; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)world.Sites[0] + new float2(4f + i, 0f));
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        int region = -1;
+        c.Ambitions = new FakeAmbitions
+        {
+            Do = (ai, cm) =>
+            {
+                if (region < 0) region = NearestFreeRegion(ai);
+                cm.Propose(ObjectiveKind.TakeRegion, AmbitionKind.Prosper, 1f, ai.View.Regions[region].Centre, region);
+            },
+        };
+        double start = world.Time;
+        while (world.Time - start < 120.0 && c.Finished == 0) world.Run(1.0);
+
+        Assert.That(region, Is.GreaterThanOrEqualTo(0), "a region was proposed");
+        Objective o = c.All.FirstOrDefault(x => x.Kind == ObjectiveKind.TakeRegion);
+        Assert.That(o, Is.Not.Null, "the Take region objective started");
+        string steps = o.Plan == null ? "no plan" : string.Join(", ", o.Plan.Steps.Select(s => $"{s.Kind} {s.Building} {s.State} (fails {s.Fails})"));
+        Assert.That(c.Finished, Is.EqualTo(1), $"done within 120 s of sandbox time ({o.State} {o.End}; {steps})");
+        Assert.That(o.End, Is.EqualTo(ObjectiveEnd.Done));
+        Assert.That(o.Plan.Method.Name, Is.EqualTo("TakeRegion.Quick"));
+        AiRegion r = world.Regions[region];
+        Assert.That(world.Buildings.Any(b => b.OwnerId == world.Ai && b.Type == BuildingType.Miner && b.Progress >= 100
+            && math.cmax(math.abs((float2)b.Anchor - (float2)r.Centre)) <= r.Radius + 4f), Is.True, "a finished Miner of its own stands in the region");
+        Assert.That(world.Brain.Context.State.ClaimedBuilders.Count, Is.Zero, "its Builders are let go once the objective is done");
+    }
+
+    [Test]
     public void ArmyProduceMakesOneStepPerTypeOfTheMakeupAtOnce()
     {
         var (_, ai) = Brain();

@@ -6,21 +6,16 @@ using WAR2D.AiView;
 namespace WAR2D.Ai
 {
     /// <summary>
-    /// Builder (spec §5.3, plan Task 7). Adds its own wants once the opening is done: the style's producers (one new one
-    /// at a time), a Radar (when the style or its scouting wants one), and defences at the spots it defends (<c>DefendsChokepoints</c>, the policy's:
-    /// chokepoints on the lanes out of its start region towards known enemies, from the map's plan; others: its front,
-    /// beside its base): Gun turrets, Jammers and bombs by style (Jammers and bombs scaled by <c>SpecialUse</c>), an
-    /// extra turret against massed light units (Normal, Hard), and a wall line with a gap for its own army (styles that
-    /// wall, at chokepoints). Then it serves every manager's building requests, highest priority first: claims the money
-    /// (saving up for opening steps), runs the placement search (spread over thinks) and proposes the placement. It sends
-    /// idle Builders to its blueprints and wall blueprints, and to repair damaged buildings out of danger.
+    /// Builder (spec §5.3, plan Task 7; v0.21.3 §6.4: an executor). It decides nothing to build of its own: it carries out
+    /// the commander's <c>Place</c> steps (a building on the step's plot, else another free plot of its kind in the
+    /// objective's layout, else a placement search round the step's tile; a wall line with its part-3 retries, rests and
+    /// looks) and <c>ClaimBuilders</c> steps (Builders claimed and walked to a place). Its reflexes: idle Builders go to its
+    /// blueprints and wall blueprints (an <c>Idle</c> mistake leaves a newly idle Builder unnoticed for a few seconds),
+    /// Builders repair damaged buildings and walls out of danger, and stuck or unreachable blueprints are cancelled.
     /// </summary>
-    public sealed class BuilderManager : IAiManager, IAiSections
+    public sealed class BuilderManager : IAiManager, IAiSections, IStepExecutor
     {
-        private readonly Dictionary<int, PlacementSearch> searches = new Dictionary<int, PlacementSearch>();
-        private readonly Dictionary<int, double> failedUntil = new Dictionary<int, double>();
         private readonly Dictionary<int, double> assignedAt = new Dictionary<int, double>();
-        private readonly HashSet<int> requestKeys = new HashSet<int>();
         private readonly List<int> stale = new List<int>();
         private readonly List<int> ids = new List<int>(8);
         private readonly List<int2> wallTiles = new List<int2>(64);
@@ -95,7 +90,6 @@ namespace WAR2D.Ai
         private const double WallRestSeconds = 120.0;
         /// <summary>Unbuilt wall blueprints it removed from lines it no longer wants (dev reads).</summary>
         public int WallsRemoved { get; private set; }
-        private static readonly System.Comparison<BuildRequest> HighestFirst = (a, b) => b.Priority.CompareTo(a.Priority);
         private double nextSpots;
         /// <summary>Milliseconds spent in each part of its think so far (dev reads, perf).</summary>
         public readonly Dictionary<string, double> PartMs = new Dictionary<string, double>();
@@ -154,7 +148,11 @@ namespace WAR2D.Ai
             ai.WallOutcome = onWallOutcome;
             width = view.Width;
             now = ai.Now;
+            // v0.21.3 §6.4: the commander runs first, so the Place steps of the next think search with a fresh budget.
+            placeTries = ai.Config.Play.PlacementTriesPerThink;
             if (view.State != GameState.Playing || !state.HasHq) return;
+            FilterIdle(ai);
+            idleFilteredAt = ai.Now;
             state.BaseRegions.Clear();
             int homeRegion = state.RegionAt(state.Home);
             if (homeRegion >= 0) state.BaseRegions.Add(homeRegion);
@@ -162,18 +160,16 @@ namespace WAR2D.Ai
             ai.Board.Axes.Observe(ai, state.BaseRegions);
             if (ai.Now >= nextSpots) { FindDefenceSpots(ai, view, state); nextSpots = ai.Now + ai.Config.Play.ReplanSeconds; }
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ai.Layouts.Update(ai); Part("layouts", _t); } // v0.21 part 2 §7.1: its bases' plots and corridors
-            EarlyTurrets(ai, state);
-            HomeTurrets(ai, state);
-            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); WantBuildings(ai, view, state); Part("wants", _t); }
-            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ExpansionPackages.Want(ai, this, view, state); Part("packages", _t); }
+            ExpansionPackages.Track(ai, state); // readouts only (claim and first-turret times)
+            PruneClaims(ai, state);
             HoldLookers(ai, view, state);
-            // v0.21 part 3 §13: its wall lines finished and kept (missing tiles placed, unwanted blueprints removed), before requests claim the money.
+            // v0.21 part 3 §13: the wall lines its wall steps want this think finished and kept (missing tiles placed,
+            // unwanted blueprints removed). v0.21.3: a line is wanted only by a running wall step (RunWall).
             if (ai.Now >= nextWallCheck) { { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); KeepWalls(ai, view, state); Part("walls", _t); } nextWallCheck = ai.Now + ai.Config.Warpath.WallCheckSeconds; }
             wantedWalls.Clear();
-            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ai.Timeline.Plan(ai); Part("timeline", _t); } // v0.21 part 2 §6: the wants that can start soon become requests
-            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ServeRequests(ai, state); Part("serve", _t); }
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); CancelStuck(ai, view, state); Part("stuck", _t); }
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); AssignBuilders(ai, view, state); Part("assign", _t); }
+            PruneJobs(ai);
         }
 
         /// <summary>
@@ -324,203 +320,6 @@ namespace WAR2D.Ai
             }
         }
 
-        // ---- what it wants ----
-
-        /// <summary>Its difficulty's early Gun turrets, in front of its HQ towards the enemy (where its army gathers), from <c>EarlyTurretSeconds</c>.</summary>
-        private static void EarlyTurrets(AiContext ai, AiState state)
-        {
-            AiPlayConfig play = ai.Config.Play;
-            // A rush expected (AI overhaul §4.3): more of them, sooner and first.
-            int wanted = ai.Difficulty.EarlyTurrets + state.ExtraTurrets;
-            if (wanted <= 0 || (state.PlayingSeconds < play.EarlyTurretSeconds && !state.RushExpected)) return;
-            int have = state.CountNear(BuildingType.GunTurret, state.Home, play.BaseRadius);
-            if (have >= wanted) return;
-            // v0.21 part 2: a want on the timeline (its top lane's plot when laid out, else in front of its HQ).
-            int2 near = LaneNear(ai, state, 0, Front(state, 0, play.GatherDistance * 0.5f));
-            state.Want(WantCategory.Defence, BuildingType.GunTurret, near, play.DefenceSpread, 1f - (float)have / wanted, AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, 100),
-                lane: HomeLane(ai, 0), urgency: state.RushExpected ? 1f : 0.25f);
-        }
-
-        /// <summary>
-        /// Its style's HQ ring (playtest 2026-10-30: a Turtle's turrets all stood at its chokepoints, so an attack from another
-        /// side met none): <c>HomeTurrets</c> Gun turrets spaced evenly round its HQ, the first towards the enemy, one missing
-        /// one at a time, from <c>EarlyTurretSeconds</c> and once it has a producer.
-        /// </summary>
-        private static void HomeTurrets(AiContext ai, AiState state)
-        {
-            AiPlayConfig play = ai.Config.Play;
-            int wanted = ai.Style.HomeTurrets;
-            if (wanted <= 0 || state.PlayingSeconds < play.EarlyTurretSeconds || !HasProducer(state)) return;
-            float2 towards = math.normalizesafe(ThreatPoint(ai, ai.View, state) - state.Home, new float2(1f, 0f));
-            float start = math.atan2(towards.y, towards.x);
-            float reach = state.SizeOf(BuildingType.Base).x + play.DefenceSpread * 0.5f;
-            for (int k = 0; k < wanted; k++)
-            {
-                float a = start + k * 2f * math.PI / wanted;
-                float2 spot = state.Home + new float2(math.cos(a), math.sin(a)) * reach;
-                if (state.CountNear(BuildingType.GunTurret, spot, play.DefenceSpread * 0.5f + 1f) > 0) continue;
-                state.Want(WantCategory.Defence, BuildingType.GunTurret, (int2)math.floor(spot), play.DefenceSpread * 0.5f, 0.6f, AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, 200 + k));
-                return;
-            }
-        }
-
-        /// <summary>True once it has finished a unit producer.</summary>
-        private static bool HasProducer(AiState state) =>
-            state.CompleteCount[(int)BuildingType.Barracks] + state.CompleteCount[(int)BuildingType.HeavyFactory] + state.CompleteCount[(int)BuildingType.SiegeWorkshop] > 0;
-
-        /// <summary>
-        /// v0.21 part 2 §8.1: where a home lane's defences go: the home layout's exit for the lane (at its base's edge, where
-        /// the lane leaves it), else <paramref name="fallback"/> (no layout yet).
-        /// </summary>
-        internal static int2 LaneNear(AiContext ai, AiState state, int spot, int2 fallback)
-        {
-            BaseLayout home = ai.Layouts.Home;
-            int lane = HomeLane(ai, spot);
-            if (home == null || lane < 0 || lane >= home.DefencePoints.Count) return fallback;
-            foreach (Plot p in home.Plots) if (p.Kind == PlotKind.Defence && p.Lane == lane && !p.Dropped && !state.Placement.IsUsed(p.Anchor)) return p.Anchor;
-            return home.DefencePoints[lane];
-        }
-
-        /// <summary>The home lane a defended spot is (-1: a spot of another base, defended where it is).</summary>
-        private static int HomeLane(AiContext ai, int spot) =>
-            spot >= 0 && spot < ai.Layouts.HomeLaneOfSpot.Count ? ai.Layouts.HomeLaneOfSpot[spot] : -1;
-
-        /// <summary>v0.21 part 2 §8.1: a home lane's defence point (stable between layouts; turrets are counted round it), else <paramref name="fallback"/>.</summary>
-        internal static int2 LanePoint(AiContext ai, int spot, int2 fallback)
-        {
-            BaseLayout home = ai.Layouts.Home;
-            int lane = HomeLane(ai, spot);
-            return home != null && lane >= 0 && lane < home.DefencePoints.Count ? home.DefencePoints[lane] : fallback;
-        }
-
-        private static readonly BuildingType[] ProducerOrder = { BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop };
-
-        private void WantBuildings(AiContext ai, TeamView view, AiState state)
-        {
-            AiPlayConfig play = ai.Config.Play;
-            int2 hq = state.Hq.Anchor;
-            // Producers: one at a time (no producer blueprint standing), the type furthest below the style's count.
-            bool producerBuilding = false;
-            int producers = 0;
-            foreach (BuildingType t in ProducerOrder)
-            {
-                if (state.BuildingCount[(int)t] > state.CompleteCount[(int)t]) producerBuilding = true;
-                producers += state.BuildingCount[(int)t];
-            }
-            if (!state.OpeningDone)
-            {
-                // v0.21 part 2 §5 (Open, in place of the build orders): its style's first producer once half its Miners are placed.
-                int miners = state.BuildingCount[(int)BuildingType.Miner];
-                if (producers == 0 && miners * 2 >= ai.Style.Miners)
-                    state.Want(WantCategory.Production, ai.Style.FirstProducer, hq, play.BaseRadius, 1f, AiKeys.Of(AiKeys.Place, (int)ai.Style.FirstProducer, 1000), play.BuildingGap, urgency: 0.5f);
-            }
-            else
-            {
-                // Another producer only once its income carries one more (a producer's upkeep is many units' worth), unless
-                // money is piling up (AI overhaul §3.3): then up to its extra producers beyond the style's, if its upkeep
-                // allows another unit's worth too.
-                bool affordable = ai.Difficulty.IncomePerProducer <= 0f || state.Income >= ai.Difficulty.IncomePerProducer * producers;
-                int extra = 0;
-                if (state.Banked && state.MayAddUpkeep(state.UpkeepOf(UnitType.Tank)))
-                {
-                    affordable = true;
-                    extra = ai.Difficulty.ExtraProducers;
-                }
-                if (!producerBuilding && affordable)
-                {
-                    BuildingType next = BuildingType.None;
-                    float lowest = 1f;
-                    int styleProducers = 0;
-                    foreach (BuildingType t in ProducerOrder)
-                        if (ai.Style.Producers.TryGetValue(t, out int w) && w > 0) styleProducers += w;
-                    foreach (BuildingType t in ProducerOrder)
-                    {
-                        if (!ai.Style.Producers.TryGetValue(t, out int wanted) || wanted <= 0) continue;
-                        // Banking: each type's share of the extra producers, by the style's weight.
-                        float target = wanted + (styleProducers > 0 ? extra * wanted / (float)styleProducers : 0f);
-                        float share = state.BuildingCount[(int)t] / target;
-                        if (share < lowest) { lowest = share; next = t; }
-                    }
-                    // Tech: a type it has none of comes first.
-                    // v0.21 part 3: a running Tech goal's producer comes first.
-                    if (state.TechProducer != BuildingType.None && state.BuildingCount[(int)state.TechProducer] == 0) { next = state.TechProducer; lowest = 0f; }
-                    if (next != BuildingType.None)
-                        state.Want(WantCategory.Production, next, hq, play.BaseRadius, 1f - lowest, AiKeys.Of(AiKeys.Place, (int)next), play.BuildingGap);
-                }
-            }
-            if (!HasProducer(state)) return;
-            bool hold = state.Holding;
-            if (!state.OpeningDone && !hold) return;
-
-            if ((ai.Style.Radar || ai.Difficulty.Scouting == AiScouting.RegularWithRadar) && state.BuildingCount[(int)BuildingType.Radar] == 0)
-                state.Want(WantCategory.Intel, BuildingType.Radar, Front(state, 0, play.DefenceSpread), play.BaseRadius / 2f, 1f, AiKeys.Of(AiKeys.Place, (int)BuildingType.Radar), play.BuildingGap);
-            // v0.21 §5: a Radar style watches its second most threatened lane too (early warning).
-            else if (ai.Style.Radar && ai.Difficulty.Scouting == AiScouting.RegularWithRadar && state.DefenceSpots.Count > 1 && state.BuildingCount[(int)BuildingType.Radar] < 2
-                && state.CountNear(BuildingType.Radar, state.DefenceSpots[1], play.BaseRadius) == 0)
-                state.Want(WantCategory.Intel, BuildingType.Radar, Front(state, 1, play.DefenceSpread), play.BaseRadius / 2f, 0.5f, AiKeys.Of(AiKeys.Place, (int)BuildingType.Radar, 1), play.BuildingGap);
-
-            // Defences: per lane, one missing piece at a time (cheap first), once its army has had its start (sooner for a
-            // style with a DefenceStart under 1, at once in Hold or Recover). v0.21 part 2 §8: they are timeline wants on the
-            // home layout's lane plots (at its base's edge where the lane leaves it), so they get money and a Builder kept for
-            // them; the old blueprint limit is gone.
-            if (state.PlayingSeconds < play.DefenceAfterSeconds * ai.Style.DefenceStart && !hold) return;
-            int turrets = ai.Style.Turrets + (LightEnemies(ai) ? 1 : 0);
-            int jammers = (int)math.round(ai.Style.Jammers * ai.Difficulty.SpecialUse);
-            int bombs = (int)math.round(ai.Style.Mines * ai.Difficulty.SpecialUse) + (state.Fortify ? ai.Config.Warpath.FortifyMines : 0);
-            // v0.21 §4.2: every style walls its top WallLanes lanes (Easy only a style that walls).
-            bool walls = ai.Style.Walls || ai.Difficulty.Breaches;
-            float urgency = hold ? 1f : 0f;
-            for (int s = 0; s < state.DefenceSpots.Count; s++)
-            {
-                // v0.21 part 3 §12.3: a lane an ally nearer it fortifies is theirs.
-                if (state.CoveredSpots.Contains(s)) continue;
-                float2 spot = state.DefenceSpots[s], dir = state.DefenceDirs[s];
-                // v0.21 §5: a lane less threatened than the top one gets its share of the defences (at least one turret).
-                float weight = s < state.DefenceWeights.Count ? state.DefenceWeights[s] : 1f;
-                int spotTurrets = turrets > 0 ? math.max(1, (int)math.round(turrets * weight)) : 0;
-                int spotBombs = (int)math.round(bombs * math.max(0.5f, weight));
-                float spread = play.DefenceSpread;
-                // Where this lane is defended: its plot at the base's edge (a style that holds its chokes keeps its first wall at the choke).
-                int2 at = LaneNear(ai, state, s, (int2)math.floor(spot));
-                float2 where = (float2)LanePoint(ai, s, (int2)math.floor(spot)) + 0.5f;
-                float ahead = ai.Config.Warpath.WallAhead;
-                float2 front = where + dir * (ahead + 2f + spread * 0.5f), back = where - dir * spread * 0.5f;
-                int have = state.CountNear(BuildingType.GunTurret, where, spread + 4f);
-                // v0.21 part 3 §4: a lane short of its turrets is a Fortify goal (its score by the lane's threat).
-                if (have < spotTurrets)
-                    ai.Goals.Propose(GoalKind.Fortify, at, 1.1f + 0.7f * weight + (hold ? 0.5f : 0f), 90f, state.RegionAt(where), HomeLane(ai, s),
-                        detail: $"{have}/{spotTurrets} turrets on lane {s}");
-                if (have < spotTurrets)
-                {
-                    state.Want(WantCategory.Defence, BuildingType.GunTurret, at, spread, (1f - (float)have / spotTurrets) * math.max(0.4f, weight),
-                        AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, s), lane: HomeLane(ai, s), urgency: urgency);
-                    // 2026-11-24: a wall line already started stays wanted while the lane is short of a turret (one lost, or one more against light enemies).
-                    if (walls && s < ai.Style.WallLanes)
-                    {
-                        BaseLayout layout = ai.Layouts.Home;
-                        int l = HomeLane(ai, s);
-                        WallLine started = layout != null && l >= 0 && l < layout.Walls.Count ? layout.Walls[l] : null;
-                        if (started != null && Started(ai.View, started)) WantWall(ai, layout, started);
-                    }
-                    continue;
-                }
-                // v0.21 part 3 §13: once its turret stands, the lane's wall line from its layout (rock to rock at its narrowest
-                // cross-section in reach), on a lane threatened enough; a lane short of it is a Fortify goal too.
-                if (walls && s < ai.Style.WallLanes && weight >= ai.Config.Commander.WallThreat)
-                {
-                    BaseLayout home = ai.Layouts.Home;
-                    int lane = HomeLane(ai, s);
-                    WallLine line = home != null && lane >= 0 && lane < home.Walls.Count ? home.Walls[lane] : null;
-                    if (line != null && WantWall(ai, home, line) > 0)
-                        ai.Goals.Propose(GoalKind.Fortify, line.Centre, 1.1f + 0.5f * weight + (hold ? 0.5f : 0f), 90f, state.RegionAt(where), lane, detail: $"wall on lane {s} unfinished");
-                }
-                if (state.CountNear(BuildingType.Mine, front, spread) < spotBombs)
-                    state.Want(WantCategory.Defence, BuildingType.Mine, (int2)math.floor(front), spread, 0.4f, AiKeys.Of(AiKeys.Place, (int)BuildingType.Mine, s));
-                else if (state.CountNear(BuildingType.Jammer, back, spread + 2f) < jammers)
-                    state.Want(WantCategory.Defence, BuildingType.Jammer, (int2)math.floor(back), spread, 0.4f, AiKeys.Of(AiKeys.Place, (int)BuildingType.Jammer, s), play.BuildingGap);
-            }
-        }
-
         /// <summary>
         /// 2026-11-24: wall blueprints that waited <c>WallBuilderWaitSeconds</c> get a Builder ahead of building blueprints
         /// (two every <c>AssignSeconds</c>). A blueprint Builders were sent to <see cref="WallSendLimit"/> times that never
@@ -568,46 +367,20 @@ namespace WAR2D.Ai
 
         private static bool IsDefence(BuildingType t) => t == BuildingType.GunTurret || t == BuildingType.Mine || t == BuildingType.Jammer;
 
-
-        /// <summary>A point in front of its HQ (towards its first defended spot or gathering point), <paramref name="distance"/> tiles out.</summary>
-        private static int2 Front(AiState state, int spot, float distance)
-        {
-            float2 to = state.DefenceSpots.Count > spot ? state.DefenceSpots[spot] : state.HasGatherPoint ? (float2)state.GatherPoint : state.Home;
-            float2 d = to - state.Home;
-            float len = math.length(d);
-            return (int2)math.floor(len > 0.01f ? state.Home + d / len * math.min(distance, len) : state.Home);
-        }
-
-        /// <summary>True when most enemy units it remembers are light (massed Scouts, Tanks...): an extra turret per spot.</summary>
-        private static bool LightEnemies(AiContext ai)
-        {
-            if (ai.Difficulty.CounterWeight <= 0f) return false;
-            float light = 0f, all = 0f;
-            foreach (EnemyModel model in ai.Board.Models.Values)
-            {
-                if (!ai.View.IsEnemy(model.Owner)) continue;
-                foreach (KeyValuePair<UnitType, float> seen in ai.Beliefs.MakeupOf(model.Owner)) // v0.21.3 §7: as believed
-                {
-                    if (seen.Value <= 0f || seen.Key == UnitType.Builder) continue;
-                    all += seen.Value;
-                    UnitConfig c = ai.State.UnitOf(seen.Key);
-                    if (c != null && c.Armour == TargetClass.LightUnit) light += seen.Value;
-                }
-            }
-            return all > 0 && light >= all * ai.Config.Play.LightTurretShare;
-        }
-
         /// <summary>
         /// v0.21 part 3 §13: wants a layout's wall line this round; returns its tiles not yet a wall (0: finished).
         /// <see cref="KeepWalls"/> places what is missing.
         /// </summary>
-        internal int WantWall(AiContext ai, BaseLayout layout, WallLine line)
+        internal int WantWall(AiContext ai, BaseLayout layout, WallLine line) => WantWall(ai, layout, line, out _);
+
+        /// <summary>As <see cref="WantWall(AiContext, BaseLayout, WallLine)"/>; <paramref name="key"/> is the key the line is wanted under.</summary>
+        internal int WantWall(AiContext ai, BaseLayout layout, WallLine line, out long key)
         {
             // A line already started (a blueprint or a wall on it) stays where it is when the layout is redrawn.
             long lane = ((long)(layout.Region + 1) << 8) | (uint)(line.Lane & 0xFF);
             if (laneLines.TryGetValue(lane, out WallLine kept) && kept != line && Started(ai.View, kept)) line = kept;
             else laneLines[lane] = line;
-            long key = WallKey(layout, line);
+            key = WallKey(layout, line);
             wantedWalls[key] = line;
             lastWanted[key] = (line, ai.Now);
             int missing = 0;
@@ -871,7 +644,7 @@ namespace WAR2D.Ai
         public string Describe(AiContext ai, List<string> into)
         {
             into.Add(ai.State.StaffText.Length > 0 ? ai.State.StaffText : $"{ai.State.Builders.Count} Builders");
-            into.Add($"{ai.State.IdleBuilders.Count} idle, {ai.State.ClaimedBuilders.Count} claimed by expansions");
+            into.Add($"{ai.State.IdleBuilders.Count} idle, {ai.State.ClaimedBuilders.Count} claimed (expansions and plans)");
             into.Add($"walls: {WallsFinished} of {WallsWanted} lines finished, {WallTilesMissing} tile(s) missing, {RebuiltWalls} put back, {WallsRemoved} unwanted removed");
             return "Builders and walls";
         }
@@ -993,88 +766,454 @@ namespace WAR2D.Ai
             return sb.ToString();
         }
 
-        private void ServeRequests(AiContext ai, AiState state)
+        // ---- the executor (v0.21.3 §6.4) ----
+
+        /// <summary>Refusals (or searches that found no spot) before a Place step fails (the commander redoes it, then switches method).</summary>
+        private const int PlaceRefusalsToFail = 3;
+        /// <summary>Seconds a placement job may go without its step being run before it is forgotten.</summary>
+        private const double JobForgetSeconds = 120.0;
+        /// <summary>
+        /// Tiles past a region's radius that claimed Builders may work in, and count as arrived within: the expansion area
+        /// the Economy manager's Expand goals have always used.
+        /// </summary>
+        private const float ClaimMargin = 10f;
+        private const string IdleText = "an idle Builder";
+
+        /// <summary>One Place step's placement: where it was proposed, the blueprint that came of it, its refusals and its search.</summary>
+        private sealed class PlaceJob
         {
-            List<BuildRequest> requests = state.BuildRequests;
-            if (requests.Count > 1) requests.Sort(HighestFirst);
-            int tries = ai.Config.Play.PlacementTriesPerThink;
-            requestKeys.Clear();
-            foreach (BuildRequest r in requests)
+            public BuildingType Type;
+            public int2 Anchor;
+            public bool Proposed;
+            public int BuildingId, Refusals;
+            public double RetryAt = double.NegativeInfinity, LastRun;
+            public PlacementSearch Search;
+        }
+
+        private readonly Dictionary<int, PlaceJob> jobs = new Dictionary<int, PlaceJob>();
+        private readonly Dictionary<int, long> wallSteps = new Dictionary<int, long>(); // wall step handle -> the key its line is wanted under
+        private readonly Dictionary<int, double> claimSentAt = new Dictionary<int, double>();
+        private readonly Dictionary<int, double> noticedAt = new Dictionary<int, double>(); // Builder id -> when its idleness is noticed (Idle mistake)
+        private readonly List<int> cancelIds = new List<int>(1), claimScratch = new List<int>(8);
+        private int placeTries = -1;
+        private double idleFilteredAt = double.NaN;
+
+        /// <summary>Place steps that failed: refused or without a spot <see cref="PlaceRefusalsToFail"/> times, or their blueprint lost (dev reads).</summary>
+        public int PlaceStepsFailed { get; private set; }
+        /// <summary>Placements for Place steps that never showed up: refused, or dropped by the action budget (dev reads).</summary>
+        public int PlaceRefusals { get; private set; }
+        /// <summary>Unstarted blueprints of steps whose plan ended, cancelled (dev reads).</summary>
+        public int PlanEndCancels { get; private set; }
+
+        /// <summary>v0.21.3 §6.4: it carries out Place (buildings and wall lines) and ClaimBuilders steps.</summary>
+        public bool Handles(StepKind kind) => kind == StepKind.Place || kind == StepKind.ClaimBuilders;
+
+        /// <summary>
+        /// Carries a due or running step one think further. ClaimBuilders: <see cref="RunClaim"/>. A wall line (checked
+        /// before any building lookup: <see cref="Step.Wall"/> is no building): <see cref="RunWall"/>. A building:
+        /// <see cref="RunPlace"/>. The step's <see cref="Step.Handle"/> (its placement key) is a hash of the objective's id
+        /// and the step's index in its plan.
+        /// </summary>
+        public StepState Run(AiContext ai, Objective o, Step s)
+        {
+            if (ai.View == null || ai.State == null) return StepState.Running;
+            if (!(ai.Now == idleFilteredAt)) { FilterIdle(ai); idleFilteredAt = ai.Now; }
+            if (placeTries < 0) placeTries = ai.Config.Play.PlacementTriesPerThink;
+            if (s.Handle == 0) s.Handle = HandleOf(o, s);
+            if (s.Kind == StepKind.ClaimBuilders) return RunClaim(ai, o, s);
+            if (s.IsWall) return RunWall(ai, o, s);
+            return RunPlace(ai, o, s);
+        }
+
+        /// <summary>
+        /// Lets go of a step whose plan ended or switched: a claim's Builders are unclaimed; a wall line stops being wanted
+        /// (its unstarted blueprint tiles are removed at the next wall check, unless another step wants the line); a
+        /// building's blueprint that hasn't started is cancelled (<see cref="AiCancelReason.PlanEnded"/>).
+        /// </summary>
+        public void Release(AiContext ai, Objective o, Step s)
+        {
+            if (s.Kind == StepKind.ClaimBuilders)
             {
-                requestKeys.Add(r.Key);
-                if (failedUntil.TryGetValue(r.Key, out double until) && ai.Now < until) { outcomes[3]++; continue; }
-                float cost = state.CostOf(r.Type), upkeep = state.UpkeepOf(r.Type);
-                // A Miner adds no upkeep and pays for itself in seconds: it may use the upkeep reserve (an AI whose upkeep
-                // has caught up with its income would otherwise never afford the Miners that free it).
-                bool earner = r.Type == BuildingType.Miner && upkeep <= 0f;
-                if (earner ? !state.TrySpendEarner(cost) : !state.TrySpendBuilding(cost, upkeep))
+                if (ai.State != null) Unclaim(ai.State, ClaimOf(o));
+                claimSentAt.Remove(s.Handle);
+                o.Committed = false;
+                return;
+            }
+            if (s.IsWall)
+            {
+                if (wallSteps.TryGetValue(s.Handle, out long key)) { wallSteps.Remove(s.Handle); lastWanted.Remove(key); }
+                return;
+            }
+            if (!jobs.TryGetValue(s.Handle, out PlaceJob j)) return;
+            jobs.Remove(s.Handle);
+            if (!j.Proposed || ai.View == null) return;
+            int index = FindOwn(ai.View, ai.Owner, j);
+            if (index < 0 || ai.View.Buildings[index].Progress > 0) return;
+            cancelIds.Clear();
+            cancelIds.Add(ai.View.Buildings[index].Id);
+            ai.Cancel(cancelIds, AiCancelReason.PlanEnded, AiPriority.High, AiKeys.Of(AiKeys.Cancel, 3, cancelIds[0]));
+            PlanEndCancels++;
+        }
+
+        /// <summary>A stable placement key for a step: its objective's id and its index in the plan.</summary>
+        private static int HandleOf(Objective o, Step s)
+        {
+            int index = o.Plan != null ? o.Plan.Steps.IndexOf(s) : -1;
+            return AiKeys.Of(AiKeys.Place, o.Id, 0x100000 | (index & 0xFFFFF));
+        }
+
+        /// <summary>The claim an objective's Builders are held under in <see cref="AiState.ClaimedBuilders"/> (negative: not a goal planner goal).</summary>
+        private static int ClaimOf(Objective o) => -math.max(1, o.Id);
+
+        /// <summary>The area claimed Builders work in, and count as arrived within: the region's radius plus <see cref="ClaimMargin"/>, else the base radius.</summary>
+        private static float ClaimRadius(AiContext ai, Objective o) =>
+            o.Region >= 0 && o.Region < ai.View.Regions.Length ? ai.View.Regions[o.Region].Radius + ClaimMargin : ai.Config.Play.BaseRadius;
+
+        /// <summary>The layout a step's plots come from: the objective's region's (a draft while it isn't held, as its method saw), else the one holding the tile, else home.</summary>
+        private static BaseLayout LayoutOf(AiContext ai, Objective o, int2 at) =>
+            ai.Layouts.OfOrDraft(ai, o.Region) ?? ai.Layouts.At(at) ?? ai.Layouts.Home;
+
+        /// <summary>
+        /// ClaimBuilders: claims <c>Count</c> Builders for the objective (idle ones, nearest first, none looking at a wall
+        /// line) and walks the ones not there yet to the step's tile together. Done when <c>Count</c> of them are within the
+        /// claim area; failed when it has fewer Builders than that and can never queue enough (no HQ, or its difficulty's
+        /// most Builders is fewer); else running (the Builder need queues more). Claimed Builders take no work outside the
+        /// area until the objective ends; while it has any, the objective is committed (§6.1).
+        /// </summary>
+        private StepState RunClaim(AiContext ai, Objective o, Step s)
+        {
+            TeamView view = ai.View;
+            AiState state = ai.State;
+            int claim = ClaimOf(o);
+            float2 centre = (float2)s.At + 0.5f;
+            float area = ClaimRadius(ai, o), area2 = area * area;
+            state.ClaimAreas[claim] = (centre, area);
+            int want = math.max(1, s.Count), have = 0, there = 0;
+            ids.Clear();
+            foreach (int i in state.Builders)
+            {
+                AiUnit u = view.OwnUnits[i];
+                if (!state.ClaimedBuilders.TryGetValue(u.Id, out int c) || c != claim) continue;
+                have++;
+                if (math.distancesq(u.Position, centre) <= area2) there++;
+                else if (!u.HasOrder && u.Work == 0) ids.Add(u.Id);
+            }
+            while (have < want)
+            {
+                int best = -1;
+                float bestD = float.MaxValue;
+                for (int k = 0; k < state.IdleBuilders.Count; k++)
                 {
-                    outcomes[state.Free < cost ? 0 : !state.MayAddUpkeep(upkeep) ? 1 : 2]++;
-                    if (r.Save && state.MayAddUpkeep(upkeep) && state.MayAddBuildingUpkeep(upkeep)) state.Reserve(cost); // saves up: nothing after it is bought
-                    continue;
+                    AiUnit u = view.OwnUnits[state.IdleBuilders[k]];
+                    if (state.ClaimedBuilders.ContainsKey(u.Id) || lookers.ContainsKey(u.Id)) continue;
+                    float d = math.distancesq(u.Position, centre);
+                    if (d < bestD) { bestD = d; best = k; }
                 }
-                // v0.21 part 2 §7.1: its base layout's plot first.
-                if (ai.Layouts.TryPlot(ai, r.Type, r.Near, r.Lane, out int2 plot))
+                if (best < 0) break;
+                AiUnit chosen = view.OwnUnits[state.IdleBuilders[best]];
+                state.ClaimedBuilders[chosen.Id] = claim;
+                state.IdleBuilders.RemoveAt(best);
+                have++;
+                if (math.distancesq(chosen.Position, centre) <= area2) there++;
+                else ids.Add(chosen.Id);
+            }
+            o.Committed = have > 0;
+            if (there >= want) return StepState.Done;
+            if (ids.Count > 0 && (!claimSentAt.TryGetValue(s.Handle, out double sent) || ai.Now - sent >= ai.Config.Play.AssignSeconds))
+            {
+                int2 goal = state.GroundNear(centre, 4);
+                ai.Propose(AiPriority.Normal + 3f, AiAction.OrderUnits(ids, OrderKind.Move, goal), AiKeys.Of(AiKeys.Expand, s.Handle, 77));
+                claimSentAt[s.Handle] = ai.Now;
+                if (ai.Log.Enabled) LogClaim(ai, o, ids.Count, goal);
+            }
+            bool never = !state.HasHq || math.max(ai.Difficulty.Builders, ai.Difficulty.MaxBuilders) < want;
+            if (have < want && state.Builders.Count + state.QueuedCount[(int)UnitType.Builder] < want && never) return StepState.Failed;
+            return StepState.Running;
+        }
+
+        /// <summary>
+        /// A wall line step: the line of the objective's layout whose centre is the step's tile, else the nearest (a redraw
+        /// may move it a little), is wanted this think; <see cref="KeepWalls"/> places what is missing with its retries,
+        /// refusal rests and looks. Done when every tile is a wall; failed when the layout has no wall line.
+        /// </summary>
+        private StepState RunWall(AiContext ai, Objective o, Step s)
+        {
+            BaseLayout layout = LayoutOf(ai, o, s.At);
+            WallLine line = layout?.WallNear(s.At);
+            if (line == null) { wallSteps.Remove(s.Handle); return StepState.Failed; }
+            int missing = WantWall(ai, layout, line, out long key);
+            if (missing > 0) { wallSteps[s.Handle] = key; return StepState.Running; }
+            wallSteps.Remove(s.Handle);
+            return StepState.Done;
+        }
+
+        /// <summary>
+        /// A building step. Once proposed: its blueprint finished is done; its blueprint standing is running (the blueprint
+        /// reflex keeps Builders on it); its blueprint gone (destroyed, cancelled as stuck) fails; a placement that never
+        /// showed up (refused: its ground is kept out of the search a while; or dropped by the budget) is placed again, and
+        /// fails at the <see cref="PlaceRefusalsToFail"/>th. Not yet proposed: <see cref="Place"/>.
+        /// </summary>
+        private StepState RunPlace(AiContext ai, Objective o, Step s)
+        {
+            TeamView view = ai.View;
+            if (!jobs.TryGetValue(s.Handle, out PlaceJob j) || j.Type != s.Building) jobs[s.Handle] = j = new PlaceJob { Type = s.Building };
+            j.LastRun = ai.Now;
+            if (j.Proposed)
+            {
+                int index = FindOwn(view, ai.Owner, j);
+                if (index >= 0)
                 {
-                    searches.Remove(r.Key);
-                    outcomes[6]++;
-                    ai.Propose(r.Priority, AiAction.PlaceBuilding(r.Type, plot, 0f), r.Key);
-                    state.AddPending(r.Type, plot);
-                    ai.Log.Add(ai.Now, AiLogKind.Place, "Builder", r.Key, plot, () => $"{r.Type} on its plot");
-                    continue;
+                    AiBuilding b = view.Buildings[index];
+                    j.BuildingId = b.Id;
+                    if (b.Progress < 100) return StepState.Running;
+                    jobs.Remove(s.Handle);
+                    return StepState.Done;
                 }
-                if (tries <= 0) continue; // paid for, searched next think
-                int radius = (int)math.ceil(r.Radius);
-                searches.TryGetValue(r.Key, out PlacementSearch search);
-                if (!search.Same(r.Type, r.Near, radius, r.Gap)) search = PlacementSearch.Around(r.Type, r.Near, radius, r.Gap);
-                SearchResult result = state.Placement.Search(ref search, ref tries, out int2 anchor, out float rotation);
-                if (result == SearchResult.Searching) { outcomes[4]++; searches[r.Key] = search; continue; }
-                searches.Remove(r.Key);
+                if (j.BuildingId != 0) return Fail(ai, o, s, "its blueprint is gone");
+                if (IsPending(ai.State, j.Type, j.Anchor)) return StepState.Running;
+                j.Proposed = false;
+                PlaceRefusals++;
+                if (++j.Refusals >= PlaceRefusalsToFail) return Fail(ai, o, s, "refused");
+            }
+            if (ai.Now < j.RetryAt) { outcomes[3]++; return StepState.Running; }
+            return Place(ai, o, s, j);
+        }
+
+        /// <summary>
+        /// Pays for the step's building and proposes it at <see cref="AiPriority.Building"/> under the step's handle: on
+        /// <see cref="PlotFor"/> when there is one, else where a placement search round the step's tile finds room (spread
+        /// over thinks within <c>PlacementTriesPerThink</c>). A search that finds nothing gives the money back, sends an
+        /// idle Builder to explore, retries after <c>SearchRetrySeconds</c> and counts as a refusal.
+        /// </summary>
+        private StepState Place(AiContext ai, Objective o, Step s, PlaceJob j)
+        {
+            AiState state = ai.State;
+            BuildingType type = j.Type;
+            float cost = state.CostOf(type), upkeep = state.UpkeepOf(type);
+            // A Miner adds no upkeep and pays for itself in seconds: it may use the upkeep reserve.
+            bool earner = type == BuildingType.Miner && upkeep <= 0f;
+            if (earner ? !state.TrySpendEarner(cost) : !state.TrySpendBuilding(cost, upkeep))
+            {
+                outcomes[state.Free < cost ? 0 : !state.MayAddUpkeep(upkeep) ? 1 : 2]++;
+                return StepState.Running;
+            }
+            float rotation = 0f;
+            if (PlotFor(ai, o, s, type, out int2 anchor))
+            {
+                outcomes[6]++;
+                j.Search = default;
+            }
+            else
+            {
+                if (placeTries <= 0) return StepState.Running; // paid for this think, searched next think
+                int radius = SearchRadius(ai, o, type), gap = GapOf(ai, type);
+                if (!j.Search.Same(type, s.At, radius, gap)) j.Search = PlacementSearch.Around(type, s.At, radius, gap);
+                SearchResult result = state.Placement.Search(ref j.Search, ref placeTries, out anchor, out rotation);
+                if (result == SearchResult.Searching) { outcomes[4]++; return StepState.Running; }
+                j.Search = default;
                 if (result == SearchResult.NotFound)
                 {
                     outcomes[5]++;
                     state.Release(cost, earner ? 0f : upkeep, building: !earner);
-                    failedUntil[r.Key] = ai.Now + ai.Config.Play.SearchRetrySeconds;
-                    // No Miner spot and no gem left to explore there: that area is full (saturation, expansions).
-                    if (!Explore(ai, state, r) && r.Type == BuildingType.Miner) state.SaturatedUntil[r.Key] = ai.Now + ai.Config.Play.SaturatedSeconds;
-                    continue;
+                    j.RetryAt = ai.Now + ai.Config.Play.SearchRetrySeconds;
+                    Explore(ai, state, type, s.At, radius, s.Handle);
+                    if (++j.Refusals >= PlaceRefusalsToFail) return Fail(ai, o, s, "no spot");
+                    return StepState.Running;
                 }
                 outcomes[7]++;
-                ai.Propose(r.Priority, AiAction.PlaceBuilding(r.Type, anchor, rotation), r.Key);
-                state.AddPending(r.Type, anchor);
-                ai.Log.Add(ai.Now, AiLogKind.Place, "Builder", r.Key, anchor, () => $"{r.Type} by search");
             }
-            // Forget searches nobody asks for any more.
-            stale.Clear();
-            foreach (int key in searches.Keys) if (!requestKeys.Contains(key)) stale.Add(key);
-            foreach (int key in stale) searches.Remove(key);
+            ai.Propose(AiPriority.Building, AiAction.PlaceBuilding(type, anchor, rotation), s.Handle);
+            state.AddPending(type, anchor);
+            j.Anchor = anchor;
+            j.Proposed = true;
+            j.BuildingId = 0;
+            if (ai.Log.Enabled) LogPlace(ai, o, type, anchor, s.Handle);
+            return StepState.Running;
+        }
+
+        private StepState Fail(AiContext ai, Objective o, Step s, string why)
+        {
+            jobs.Remove(s.Handle);
+            PlaceStepsFailed++;
+            if (ai.Log.Enabled) LogFail(ai, o, s, why);
+            return StepState.Failed;
+        }
+
+        private static void LogPlace(AiContext ai, Objective o, BuildingType type, int2 at, int key) =>
+            ai.Log.Add(ai.Now, AiLogKind.Place, "Builder", key, at, () => $"{type} for {o}");
+
+        private static void LogFail(AiContext ai, Objective o, Step s, string why) =>
+            ai.Log.Add(ai.Now, AiLogKind.Place, "Builder", s.Handle, s.At, () => $"{s.Building} for {o} failed: {why}");
+
+        private static void LogClaim(AiContext ai, Objective o, int n, int2 goal) =>
+            ai.Log.Add(ai.Now, AiLogKind.Order, "Builder", o.Id, goal, () => $"{n} claimed Builder(s) to {goal.x},{goal.y} for {o}");
+
+        /// <summary>
+        /// The plot a step's building goes on: the step's tile when it is free and passes the placement check, else the
+        /// nearest free plot of its kind in the objective's layout that passes (a plot failing <c>PlotFailLimit</c> times
+        /// is dropped, as <see cref="Layouts.TryPlot"/> does). False for a type without plots (a Miner, a bomb) or none free.
+        /// </summary>
+        private static bool PlotFor(AiContext ai, Objective o, Step s, BuildingType type, out int2 anchor)
+        {
+            anchor = s.At;
+            if (!BaseLayout.KindOf(type, out PlotKind kind)) return false;
+            AiState state = ai.State;
+            Placement placement = state.Placement;
+            if (!placement.IsUsed(s.At) && !state.IsBlocked(s.At) && placement.Check(type, s.At, 0f) == PlacementResult.Ok) return true;
+            BaseLayout layout = LayoutOf(ai, o, s.At);
+            if (layout == null) return false;
+            int2 size = state.SizeOf(type);
+            float best = float.MaxValue;
+            bool found = false;
+            foreach (Plot p in layout.Plots)
+            {
+                if (p.Dropped || p.Kind != kind || !p.Size.Equals(math.max(p.Size, size))) continue;
+                if (placement.IsUsed(p.Anchor) || state.IsBlocked(p.Anchor)) continue;
+                float d = math.distancesq((float2)p.Anchor, (float2)s.At);
+                if (d >= best) continue;
+                if (placement.Check(type, p.Anchor, 0f) != PlacementResult.Ok)
+                {
+                    if (++p.Fails >= ai.Config.Layout.PlotFailLimit) p.Dropped = true;
+                    continue;
+                }
+                best = d;
+                anchor = p.Anchor;
+                found = true;
+            }
+            return found;
+        }
+
+        /// <summary>How far round the step's tile a search looks: a Miner its region (radius + 4), defences <c>DefenceSpread</c>, others half the base radius.</summary>
+        private static int SearchRadius(AiContext ai, Objective o, BuildingType type)
+        {
+            AiPlayConfig play = ai.Config.Play;
+            if (type == BuildingType.Miner)
+                return (int)math.ceil(o.Region >= 0 && o.Region < ai.View.Regions.Length ? ai.View.Regions[o.Region].Radius + 4f : play.BaseRadius);
+            return (int)math.ceil(IsDefence(type) ? play.DefenceSpread : play.BaseRadius * 0.5f);
+        }
+
+        /// <summary>Free tiles kept round it: none for Miners, turrets and bombs (as their wants always had), else <c>BuildingGap</c>.</summary>
+        private static int GapOf(AiContext ai, BuildingType type) =>
+            type == BuildingType.Miner || type == BuildingType.GunTurret || type == BuildingType.Mine ? 0 : ai.Config.Play.BuildingGap;
+
+        /// <summary>The index in the view of the building a job placed (by id once seen, else by type and anchor), or -1.</summary>
+        private static int FindOwn(TeamView view, int owner, PlaceJob j)
+        {
+            for (int i = 0; i < view.Buildings.Count; i++)
+            {
+                AiBuilding b = view.Buildings[i];
+                if (b.OwnerId != owner || b.Ghost) continue;
+                if (j.BuildingId != 0 ? b.Id == j.BuildingId : b.Type == j.Type && b.Anchor.Equals(j.Anchor)) return i;
+            }
+            return -1;
+        }
+
+        private static bool IsPending(AiState state, BuildingType type, int2 anchor)
+        {
+            foreach (PendingBuilding p in state.Pending) if (p.Type == type && p.Anchor.Equals(anchor)) return true;
+            return false;
         }
 
         /// <summary>
-        /// No spot on the ground it has seen: an idle Builder walks to the nearest ground in the request's area its side
-        /// hasn't explored (for a Miner, beside the nearest gem it knows of from the map, as every client does).
+        /// v0.21.3 §3.2 Idle: a Builder newly idle is noticed only after <c>Dice.Seconds(Idle)</c> when an Idle mistake
+        /// rolls (once, when it becomes idle); until then it is off the idle list. Builders held for a look at a wall line are
+        /// off it too. Safe to run more than once a think.
+        /// </summary>
+        private void FilterIdle(AiContext ai)
+        {
+            AiState state = ai.State;
+            TeamView view = ai.View;
+            if (lookers.Count > 0)
+                for (int k = state.IdleBuilders.Count - 1; k >= 0; k--)
+                    if (lookers.ContainsKey(view.OwnUnits[state.IdleBuilders[k]].Id)) state.IdleBuilders.RemoveAt(k);
+            if (ai.Dice.Chance(AiMistake.Idle) <= 0f)
+            {
+                if (noticedAt.Count > 0) noticedAt.Clear();
+                return;
+            }
+            // Builders no longer idle (or gone) are forgotten: the next time one is idle it may be missed again.
+            if (noticedAt.Count > 0)
+            {
+                claimScratch.Clear();
+                foreach (KeyValuePair<int, double> n in noticedAt)
+                {
+                    if (state.UnitIndex.TryGetValue(n.Key, out int i) && i < view.OwnUnits.Count && !view.OwnUnits[i].HasOrder && view.OwnUnits[i].Work == 0) continue;
+                    claimScratch.Add(n.Key);
+                }
+                foreach (int id in claimScratch) noticedAt.Remove(id);
+            }
+            for (int k = state.IdleBuilders.Count - 1; k >= 0; k--)
+            {
+                int id = view.OwnUnits[state.IdleBuilders[k]].Id;
+                if (!noticedAt.TryGetValue(id, out double at))
+                    noticedAt[id] = at = ai.Mistake(AiMistake.Idle, IdleText) ? ai.Now + ai.Dice.Seconds(AiMistake.Idle) : ai.Now;
+                if (ai.Now < at) state.IdleBuilders.RemoveAt(k);
+            }
+        }
+
+        /// <summary>Claims of objectives no longer running are let go (an objective may end with its ClaimBuilders step done).</summary>
+        private void PruneClaims(AiContext ai, AiState state)
+        {
+            claimScratch.Clear();
+            foreach (KeyValuePair<int, (float2 centre, float radius)> a in state.ClaimAreas)
+                if (a.Key < 0 && !ObjectiveRunning(ai, -a.Key)) claimScratch.Add(a.Key);
+            for (int k = 0; k < claimScratch.Count; k++) Unclaim(state, claimScratch[k]);
+        }
+
+        private static bool ObjectiveRunning(AiContext ai, int id)
+        {
+            IReadOnlyList<Objective> all = ai.Commander?.All;
+            if (all == null) return false;
+            for (int i = 0; i < all.Count; i++) if (all[i].Id == id) return all[i].Running;
+            return false;
+        }
+
+        /// <summary>Lets go of every Builder held under a claim, and its area.</summary>
+        private void Unclaim(AiState state, int claim)
+        {
+            stale.Clear();
+            foreach (KeyValuePair<int, int> c in state.ClaimedBuilders) if (c.Value == claim) stale.Add(c.Key);
+            foreach (int id in stale) state.ClaimedBuilders.Remove(id);
+            state.ClaimAreas.Remove(claim);
+        }
+
+        /// <summary>Placement jobs whose step hasn't run for <see cref="JobForgetSeconds"/> (its plan ended unreleased) are forgotten.</summary>
+        private void PruneJobs(AiContext ai)
+        {
+            if (jobs.Count > 0)
+            {
+                stale.Clear();
+                foreach (KeyValuePair<int, PlaceJob> j in jobs) if (ai.Now - j.Value.LastRun > JobForgetSeconds) stale.Add(j.Key);
+                foreach (int key in stale) jobs.Remove(key);
+            }
+            if (claimSentAt.Count > 64) claimSentAt.Clear();
+            if (wallSteps.Count > 64) wallSteps.Clear();
+        }
+
+        /// <summary>
+        /// No spot on the ground it has seen: an idle Builder walks to the nearest ground round <paramref name="near"/> its
+        /// side hasn't explored (for a Miner, beside the nearest gem it knows of from the map, as every client does).
         /// </summary>
         /// <returns>False when there is no unexplored ground (or gem) left in the area to explore.</returns>
-        private bool Explore(AiContext ai, AiState state, in BuildRequest r)
+        private bool Explore(AiContext ai, AiState state, BuildingType type, int2 near, int radius, int key)
         {
             TeamView view = ai.View;
-            int radius = (int)math.ceil(r.Radius);
             int2 goal = default;
             bool found = false;
             for (int ring = 0; ring <= radius && !found; ring++)
                 for (int i = 0, n = ring == 0 ? 1 : 8 * ring; i < n && !found; i++)
                 {
-                    int2 t = r.Near + Placement.RingOffset(ring, i);
+                    int2 t = near + Placement.RingOffset(ring, i);
                     if (state.Placement.Explored(t)) continue;
                     TileType kind = view.TileAt(t);
-                    if (r.Type == BuildingType.Miner ? TileRules.IsGem(kind) : kind == TileType.Ground) { goal = t; found = true; }
+                    if (type == BuildingType.Miner ? TileRules.IsGem(kind) : kind == TileType.Ground) { goal = t; found = true; }
                 }
             if (!found) return false;
             if (state.IdleBuilders.Count == 0) return true;
             Pick(view, state, (float2)goal + 0.5f, 1);
             if (ids.Count == 0) return true;
             goal = state.GroundNear((float2)goal + 0.5f, 3);
-            ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.Move, goal), AiKeys.Of(AiKeys.Expand, r.Key));
+            ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.Move, goal), AiKeys.Of(AiKeys.Expand, key));
             return true;
         }
 

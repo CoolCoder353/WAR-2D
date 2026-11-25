@@ -62,6 +62,24 @@ namespace WAR2D.Ai
         /// <summary>When it was drawn (AI clock).</summary>
         public double DrawnAt;
 
+        /// <summary>
+        /// v0.21.3 §6.4: the wall line whose centre is <paramref name="centre"/>, else the one nearest it (a redraw may move a
+        /// line a little), or null when it has none.
+        /// </summary>
+        public WallLine WallNear(int2 centre)
+        {
+            WallLine best = null;
+            float bestD = float.MaxValue;
+            foreach (WallLine l in Walls)
+            {
+                if (l == null) continue;
+                if (l.Centre.Equals(centre)) return l;
+                float d = math.distancesq((float2)l.Centre, (float2)centre);
+                if (d < bestD) { bestD = d; best = l; }
+            }
+            return best;
+        }
+
         private static readonly int2[] Steps = { new int2(1, 0), new int2(-1, 0), new int2(0, 1), new int2(0, -1) };
 
         /// <summary>The plot of a kind (and lane, for Defence; -1 any) a building type goes on, or Production/Intel/Defence by type.</summary>

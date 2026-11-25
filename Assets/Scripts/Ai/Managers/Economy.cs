@@ -196,10 +196,10 @@ namespace WAR2D.Ai
             foreach (int i in state.Builders) aliveIds.Add(view.OwnUnits[i].Id);
             releaseScratch.Clear();
             foreach (KeyValuePair<int, int> c in state.ClaimedBuilders)
-                if (!aliveIds.Contains(c.Key) || ai.Goals.ById(c.Value) == null) releaseScratch.Add(c.Key);
+                if (!aliveIds.Contains(c.Key) || (c.Value > 0 && ai.Goals.ById(c.Value) == null)) releaseScratch.Add(c.Key); // v0.21.3: negative claims are the commander's objectives (the Builder executor lets them go)
             foreach (int id in releaseScratch) state.ClaimedBuilders.Remove(id);
             releaseScratch.Clear();
-            foreach (int goal in state.ClaimAreas.Keys) if (ai.Goals.ById(goal) == null) releaseScratch.Add(goal);
+            foreach (int goal in state.ClaimAreas.Keys) if (goal > 0 && ai.Goals.ById(goal) == null) releaseScratch.Add(goal);
             foreach (int goal in releaseScratch) { state.ClaimAreas.Remove(goal); expandLosses.Remove(goal); }
         }
 

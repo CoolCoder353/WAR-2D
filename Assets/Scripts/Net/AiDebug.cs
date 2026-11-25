@@ -27,6 +27,8 @@ public enum AiCancelReason : byte
     Upkeep,
     /// <summary>The plan moved on (phase 2 on).</summary>
     Replanned,
+    /// <summary>v0.21.3 §6.4: the commander's plan it was placed for ended or switched method before it started.</summary>
+    PlanEnded,
 }
 
 /// <summary>One decision an AI took, with its reason (dev only).</summary>

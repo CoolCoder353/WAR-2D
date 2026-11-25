@@ -6,10 +6,9 @@ using WAR2D.AiView;
 namespace WAR2D.Ai
 {
     /// <summary>
-    /// Expansion packages (v0.21 part 2 §7.2): a claimed expansion is built as a base, not as Miners alone. The Economy
-    /// manager sends a Builder and wants its Miners; once a Miner of its own stands there, this wants a Gun turret on the expansion layout's top lane plot (towards the enemy it
-    /// knows), a wall line across that lane for a style that walls, and a Radar once money is overflowing. It keeps when
-    /// each expansion was claimed and when its first turret stood, for the readouts.
+    /// Expansion packages (v0.21 part 2 §7.2): a claimed expansion is built as a base, not as Miners alone. v0.21.3 §6.4:
+    /// the Take region methods plan the package now; this keeps when each expansion was claimed and when its first turret
+    /// stood, for the readouts (<see cref="Track"/>). Its old wants (<see cref="Want"/>) stay until Task 6.1.
     /// </summary>
     public static class ExpansionPackages
     {
@@ -21,10 +20,31 @@ namespace WAR2D.Ai
 
         internal static Dictionary<int, Record> Records(AiState state) => records.GetOrCreateValue(state);
 
-        public static void Want(AiContext ai, BuilderManager builder, TeamView view, AiState state)
+        /// <summary>
+        /// v0.21.3 §6.4: the readouts only (no wants): when each claimed region was first seen claimed, and when the first
+        /// turret of each held expansion stood. The Builder manager calls it every think.
+        /// </summary>
+        public static void Track(AiContext ai, AiState state)
         {
+            TeamView view = ai.View;
             Dictionary<int, Record> seen = Records(state);
             foreach (int r in state.Claimed) if (!seen.ContainsKey(r)) seen[r] = new Record { Claimed = ai.Now };
+            foreach (int r in state.HeldExpansions)
+            {
+                if (r < 0 || r >= view.Regions.Length || !seen.TryGetValue(r, out Record rec) || !double.IsNaN(rec.Turret)) continue;
+                AiRegion region = view.Regions[r];
+                if (state.FinishedNear(BuildingType.GunTurret, (float2)region.Centre, region.Radius + 4f) > 0) rec.Turret = ai.Now;
+            }
+        }
+
+        /// <summary>
+        /// Part 2's package wants (a turret, the top lane's wall, a Radar per held expansion). v0.21.3 §6.4: no longer called
+        /// by the game (the Take region methods plan the package); kept for PlannerTests until Task 6.1 deletes it.
+        /// </summary>
+        public static void Want(AiContext ai, BuilderManager builder, TeamView view, AiState state)
+        {
+            Track(ai, state);
+            Dictionary<int, Record> seen = Records(state);
             if (!state.OpeningDone) return;
             AiPlayConfig play = ai.Config.Play;
             bool walls = ai.Style.Walls || ai.Difficulty.Breaches;
