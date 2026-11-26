@@ -347,7 +347,7 @@ public partial class MethodTests
         c.Register(exec);
         world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
         for (int i = 0; i < 2; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)world.Sites[0] + new float2(4f + i, 0f));
-        world.Resources = 5000f;
+        world.Resources = world.Game.Ai.Policy.BankHigh; // no piled-up bank (Forward needs one) and no shortfall (Quick's weight 1)
         world.State = GameState.Playing;
         world.RevealAll();
         int region = -1;
@@ -424,6 +424,8 @@ public partial class MethodTests
         var know = new MethodLibrary();
         know.Add(new KnowScout());
         c.Methods = know;
+        var proposals = new FakeAmbitions(); // from the first think: the real ambitions would start their own Know (a nearer site)
+        c.Ambitions = proposals;
         int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
         AiBuilding hqBuilding = world.Buildings.Single(b => b.Id == hq);
         world.AddBuilding(world.Ai, BuildingType.Barracks, hqBuilding.Anchor + new int2(9, 0));
@@ -433,7 +435,7 @@ public partial class MethodTests
         int2 far = FarSite(world, world.Brain.Context);
         Assert.That(world.Brain.Context.View.FogAt((float2)far + 0.5f), Is.Not.EqualTo(2), "the area is out of sight at the start");
         Assert.That(scouting.Handles(StepKind.Scout), Is.True);
-        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f, far) };
+        proposals.Do = (ai, cm) => cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f, far);
         double start = world.Time;
         while (world.Time - start < 240.0 && c.Finished == 0) world.Run(1.0);
 

@@ -302,7 +302,7 @@ public partial class MethodTests
     [Test]
     public void HoldLaneGuardRunsToDoneWithAGuardForceAtTheDefencePoint()
     {
-        Rig r = Rigged(Execs.Forces, 0, new HoldLaneGuard());
+        Rig r = Rigged(Execs.Forces | Execs.Builder, 0, new HoldLaneGuard()); // the Builder manager draws the home layout (its lanes)
         Tanks(r, 8);
         r.World.Run(5.0);
         var (spot, _) = HoldTop(r.Ai);
@@ -413,7 +413,7 @@ public partial class MethodTests
         bool visited = false;
         ProposeUntilDone(r, ObjectiveKind.Know, (a, cm) => cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f, at));
         Objective o = RunToDone(r, ObjectiveKind.Know, () =>
-            visited |= r.World.Units.Any(u => u.OwnerId == r.World.Ai && math.distance(u.Position, (float2)at + 0.5f) <= 8f));
+            visited |= r.World.Units.Any(u => u.OwnerId == r.World.Ai && math.distance(u.Position, (float2)at + 0.5f) <= r.Ai.Config.Play.ArmyRadius)); // a march has arrived within ArmyRadius
 
         AssertRanDone(o, ObjectiveKind.Know, "Know.Probe");
         Assert.That(visited, Is.True, "a unit of the probe walked to the area");
@@ -597,7 +597,10 @@ public partial class MethodTests
         var orders = r.World.Actions.Select((a, i) => (a, t: r.World.ActionTimes[i])).Where(x => x.a.Kind == AiActionKind.Order && x.a.Order == OrderKind.AttackMove).ToList();
         Assert.That(orders.Any(x => x.t <= breachedAt && Chebyshev(x.a.Tile, at) is 4 or 6), Is.True,
             $"it attack-moved to the wall before it fell (orders {string.Join(" ", orders.Select(x => $"{x.t:0}s@{x.a.Tile}"))})");
-        Assert.That(orders.Any(x => x.t > breachedAt && Chebyshev(x.a.Tile, at) <= 2), Is.True, "and on to the HQ once the wall fell");
+        // The sandbox lets units walk through walls, so the force may be inside the ring (the way open from where it stands) and
+        // sent at the HQ before the stand-in breach: the order that matters is the wall first, then the HQ.
+        double firstAtWall = orders.Where(x => Chebyshev(x.a.Tile, at) is 4 or 6).Min(x => x.t);
+        Assert.That(orders.Any(x => x.t > firstAtWall && Chebyshev(x.a.Tile, at) <= 2), Is.True, "and on to the HQ after the wall");
         Assert.That(r.World.Buildings.Any(b => b.Id == target), Is.False, "their HQ is gone");
         Assert.That(r.C.DoneByKind.GetValueOrDefault(ObjectiveKind.Capability), Is.GreaterThanOrEqualTo(1), "the Breach capability it waited for was made");
         Assert.That(o.Plan.Steps.Any(s => s.Kind == StepKind.Attack && s.Count > 0), Is.True, "it had an Attack on the wall tiles");

@@ -297,9 +297,25 @@ public class AiManagerTests
         ArmyManager army = world.Brain.Manager<ArmyManager>();
         ForceCommander forces = world.Brain.Manager<ForceCommander>();
         var stations = new System.Collections.Generic.List<int2>();
+        var fronts = new System.Collections.Generic.List<(double t, float2 front)>();
         void Watch()
         {
             foreach (ForceGroup f in forces.Groups) if (f.HasStation) stations.Add(f.Station);
+            if (army.Mode == ArmyMode.Attack) fronts.Add((world.Time, army.FrontCentre(world.Brain.Context)));
+        }
+        // v0.21.3: a Main force's reinforcements gather StageDistance behind its own front (towards home) before they join
+        // (ground its own force holds, read from its own units): the rally the attack run gives them.
+        bool BehindItsFront(AiAction a, double at)
+        {
+            AiContext c = world.Brain.Context;
+            float stage = world.Game.Ai.Play.StageDistance;
+            foreach ((double t, float2 front) in fronts)
+            {
+                if (math.abs(t - at) > 2.0) continue;
+                float2 rally = front + math.normalizesafe(c.State.Home - front, float2.zero) * stage;
+                if (math.distance((float2)a.Tile, rally) <= stage + 3f) return true;
+            }
+            return false;
         }
         // Past its first attack time with a big army, it attacks only once its side has seen the enemy HQ (its scouts find it).
         for (int step = 0; step < world.Game.Ai.GetStyle(AiStyle.Rusher).FirstAttackSeconds + 60 && army.Attacks == 0; step++)
@@ -328,8 +344,9 @@ public class AiManagerTests
                 Assert.That(world.ActionTimes[i], Is.GreaterThanOrEqualTo(seen), "never sent at the HQ before its side saw it");
         Assert.That(world.Actions.Any(a => a.Kind == AiActionKind.Order && a.Order == OrderKind.AttackMove && a.Tile.Equals(enemyHq)), Is.True, "attack-moving at its anchor");
         AiContext ai = world.Brain.Context;
-        foreach (AiAction a in world.Actions.Where(a => a.Kind == AiActionKind.Order && a.Order == OrderKind.AttackMove))
+        foreach ((AiAction a, double at) in world.Actions.Select((x, i) => (x, world.ActionTimes[i])).Where(x => x.x.Kind == AiActionKind.Order && x.x.Order == OrderKind.AttackMove))
             Assert.That(world.View.Buildings.Any(b => b.OwnerId == world.Enemy && b.Anchor.Equals(a.Tile))
+                || BehindItsFront(a, at)
                 || math.distance(a.Tile, ai.State.GatherPoint) < 20f
                 || math.distance((float2)a.Tile, ai.State.Home) <= ai.Config.Play.DefendRadius
                 || math.distance(a.Tile, enemyHq) < world.Game.Ai.Play.StageDistance + world.Game.Ai.Play.DefenceSpread + 2f
@@ -356,6 +373,8 @@ public class AiManagerTests
         world.Run(3.0);
         Assert.That(state.ForwardRegions, Is.Empty, "no base out there yet");
         world.AddBuilding(world.Ai, BuildingType.Miner, region.Centre);
+        // v0.21.3 §6.4: held regions are the commander's: the ones its Take region plans took (ended, the Miner standing).
+        state.PlanRegions[index] = 0;
         world.Run(3.0);
         Assert.That(state.HeldExpansions, Does.Contain(index), "a Miner of its own holds the region");
         Assert.That(state.ForwardRegions, Is.Empty, "held, but with no producer it is no forward base");

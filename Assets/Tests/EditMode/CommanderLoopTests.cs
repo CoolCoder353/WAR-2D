@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Config;
 using NUnit.Framework;
 using Unity.Mathematics;
@@ -220,6 +221,7 @@ public class CommanderLoopTests
         world.AddBuilding(world.Enemy, BuildingType.Base, world.Sites[1]);
         for (int i = 0; i < 10; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)world.Sites[0] + new float2(4 + i % 5, 4 + i / 5));
         world.RevealAll();
+        world.SeeAll = true; // its side sees their HQ (RevealAll only explores): an enemy it knows nothing of counts as its equal
         world.Run(6.0);
         AiStyleConfig style = world.Brain.Context.Style;
         float weight = world.Game.Ai.Commander.Ambitions.Eliminate.Base * style.AmbitionLeanOf((int)AmbitionKind.Eliminate) * style.OpeningOf((int)AmbitionKind.Eliminate);
@@ -253,8 +255,12 @@ public class CommanderLoopTests
         world.RevealAll();
         world.Run(5.0);
         float calm = world.Brain.Context.Commander.AmbitionValue(AmbitionKind.Survive);
-        world.AddBuilding(world.Enemy, BuildingType.Base, world.Sites[1]);
-        for (int i = 0; i < 20; i++) world.AddUnit(world.Enemy, UnitType.Tank, (float2)world.Sites[0] + new float2(18 + i % 5, 4 + i / 5));
+        // Its HQ stands at the start option it chose (not always the first site): the enemy comes at that one.
+        float2 home = world.Brain.Context.State.Home;
+        int2 far = world.Sites.OrderByDescending(s => math.distancesq((float2)s, home)).First();
+        world.AddBuilding(world.Enemy, BuildingType.Base, far);
+        for (int i = 0; i < 20; i++) world.AddUnit(world.Enemy, UnitType.Tank, home + new float2(18 + i % 5, 4 + i / 5));
+        world.SeeAll = true; // its side sees them (RevealAll only explores; its HQ alone doesn't see 18 tiles out)
         world.Run(6.0);
         Assert.Greater(world.Brain.Context.Commander.AmbitionValue(AmbitionKind.Survive), calm);
         Assert.True(world.Brain.Context.Commander.Running(ObjectiveKind.Defend) || world.Brain.Context.Commander.Running(ObjectiveKind.HoldLane));
@@ -282,7 +288,10 @@ public class CommanderLoopTests
             world.ThinkNow(); world.Run(2.0);
             world.State = GameState.Playing;
             world.AddBuilding(world.Enemy, BuildingType.Base, world.Sites[1]);
+            // An army of its own, and their HQ in sight: with no army Eliminate is 0 for every style (2r / (1 + r)).
+            for (int i = 0; i < 6; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)world.Sites[0] + new float2(4 + i % 3, 4 + i / 3));
             world.RevealAll();
+            world.SeeAll = true;
             world.Run(10.0);
             return world.Brain.Context.Commander.AmbitionValue(AmbitionKind.Eliminate);
         }
