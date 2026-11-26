@@ -74,6 +74,13 @@ public struct AiDebugLane
     public float Score;
 }
 
+/// <summary>v0.21.3 §10: a footprint the overlay outlines (a planned Place step not yet placed, or a hallucinated building): its low corner, size and a label.</summary>
+public struct AiDebugFootprint
+{
+    public int2 Lo, Size;
+    public string Label;
+}
+
 /// <summary>Everything the F10 overlay and panel show of one AI after its last think (dev only, plain data).</summary>
 public sealed class AiDebugSnapshot
 {
@@ -88,6 +95,10 @@ public sealed class AiDebugSnapshot
     /// <summary>Its layouts' plots (anchor, size, kind name, built on) and corridor tiles (v0.21 part 2 §7.1).</summary>
     public readonly List<(int2 anchor, int2 size, string kind, bool taken)> Plots = new List<(int2, int2, string, bool)>();
     public readonly List<int2> Corridor = new List<int2>();
+    /// <summary>v0.21.3 §10: planned Place steps of running objectives that are not yet placed (outlined).</summary>
+    public readonly List<AiDebugFootprint> Planned = new List<AiDebugFootprint>();
+    /// <summary>v0.21.3 §10: enemy buildings it believes in only through a Stale mistake (drawn hollow, apart from true ghosts).</summary>
+    public readonly List<AiDebugFootprint> Hallucinated = new List<AiDebugFootprint>();
     /// <summary>v0.21 part 3 §14: the panel's sections (the commander's, Builders, Forces, Production, Forecasts, Memory, Allies, Walls), a line at a time.</summary>
     public readonly List<(string section, string line)> Sections = new List<(string, string)>();
 
@@ -95,7 +106,7 @@ public sealed class AiDebugSnapshot
     public void Clear()
     {
         Header = "";
-        Blueprints.Clear(); Marks.Clear(); Lanes.Clear(); Links.Clear(); Rows.Clear(); Plots.Clear(); Corridor.Clear(); Sections.Clear();
+        Blueprints.Clear(); Marks.Clear(); Lanes.Clear(); Links.Clear(); Rows.Clear(); Plots.Clear(); Corridor.Clear(); Planned.Clear(); Hallucinated.Clear(); Sections.Clear();
     }
 }
 

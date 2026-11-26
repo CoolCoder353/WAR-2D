@@ -71,7 +71,7 @@ namespace WAR2D.Dev.Overlays
         private static readonly Color32 Grey = new Color32(170, 170, 170, 255), Yellow = new Color32(255, 220, 40, 255),
             White = new Color32(255, 255, 255, 255), Green = new Color32(60, 220, 90, 255), Red = new Color32(255, 60, 60, 255),
             Blue = new Color32(80, 160, 255, 255), Orange = new Color32(255, 150, 40, 255), Purple = new Color32(190, 110, 255, 255),
-            Teal = new Color32(60, 220, 220, 255), Dim = new Color32(200, 200, 200, 90),
+            Teal = new Color32(60, 220, 220, 255), Magenta = new Color32(255, 80, 220, 255), Dim = new Color32(200, 200, 200, 90),
             PlotProduction = new Color32(80, 150, 255, 140), PlotDefence = new Color32(255, 90, 90, 140), PlotIntel = new Color32(190, 110, 255, 140);
 
         /// <summary>The colour of a blueprint in a state (the panel's legend uses the same).</summary>
@@ -100,6 +100,8 @@ namespace WAR2D.Dev.Overlays
                 Box(canvas, lo, hi, ColourOf(b.State));
                 if (b.State == AiBlueprintState.Cancelled) canvas.Line(lo, hi, Red); // crossed out
             }
+            foreach (AiDebugFootprint f in s.Planned) Box(canvas, f.Lo, f.Lo + f.Size, Yellow); // planned, not yet placed
+            foreach (AiDebugFootprint f in s.Hallucinated) Box(canvas, f.Lo, f.Lo + f.Size, Magenta); // hollow: believed, not so
             foreach (AiDebugLane l in s.Lanes)
                 canvas.Line(l.Spot, l.Spot + l.Dir * (4f + 12f * math.saturate(l.Score)), Orange);
             foreach (AiDebugMark m in s.Marks)
@@ -112,7 +114,7 @@ namespace WAR2D.Dev.Overlays
                 Circle(canvas, m.At, math.max(0.5f, m.Radius), c);
             }
             foreach (var (from, to, kind) in s.Links)
-                canvas.Line(from, to, kind == "raid" ? Orange : kind == "attack" ? Red : kind == "respond" ? Purple : kind == "force" ? Green : kind == "forecast" ? Orange : kind == "wall" ? Grey : kind == "ally" ? Teal : White);
+                canvas.Line(from, to, kind == "raid" ? Orange : kind == "attack" ? Red : kind == "respond" ? Purple : kind == "force" ? Green : kind == "step" ? Yellow : kind == "forecast" ? Orange : kind == "wall" ? Grey : kind == "ally" ? Teal : White);
         }
 
         private static void Box(OverlayCanvas c, int2 lo, int2 hi, Color32 col) => Box(c, (float2)lo, (float2)hi, col);

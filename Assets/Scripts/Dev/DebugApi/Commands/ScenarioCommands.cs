@@ -54,7 +54,7 @@ namespace WAR2D.Dev.DebugApi
                 }
                 return list;
             });
-            r.Add("ailog", DebugRole.Server, "ailog owner [since=seconds] [kind=Cancel|Place|Order|Dropped|...] [limit=100]: an AI's decision log, oldest first (turns its log on; dev only)", a =>
+            r.Add("ailog", DebugRole.Server, "ailog owner [since=seconds] [kind=Cancel|Place|Order|Dropped|Method|Repair|Drop|Mistake|...] [limit=100]: an AI's decision log, oldest first (turns its log on; dev only)", a =>
             {
                 GameCore core = GameCore.Instance ?? throw new DebugError("no GameCore");
                 int owner = DebugArgs.Int(a, "owner");
@@ -63,7 +63,7 @@ namespace WAR2D.Dev.DebugApi
                 AiLogKind? kind = null;
                 if (DebugArgs.Has(a, "kind"))
                 {
-                    if (!System.Enum.TryParse(DebugArgs.Str(a, "kind"), true, out AiLogKind k)) throw new DebugError("kind: Strategy, Plan, Place, Cancel, Dropped, Order, Alarm, Goal, Force, Forecast, Lesson or Ally");
+                    if (!System.Enum.TryParse(DebugArgs.Str(a, "kind"), true, out AiLogKind k)) throw new DebugError("kind: Strategy, Plan, Place, Cancel, Dropped, Order, Alarm, Goal, Force, Forecast, Lesson, Ally, Repair, Method, Drop or Mistake");
                     kind = k;
                 }
                 var lines = new System.Collections.Generic.List<AiLogLine>();

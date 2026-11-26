@@ -38,6 +38,7 @@ namespace WAR2D.Ai
             into.Rows.Add(("expansions", $"{exp.turreted} of {exp.held} held have a turret"));
             if (ai.Alarms != null) into.Rows.Add(("alarms", $"{ai.Alarms.Open.Count} open, {ai.Alarms.Opened} so far"));
             brain.FillSections(into);
+            FillMistakes(ai, into);
 
             if (view == null || !state.HasHq) return;
 
@@ -124,13 +125,67 @@ namespace WAR2D.Ai
             // v0.21.3 §10: the commander's running objectives where they are about (the "goal" mark kind the overlay draws).
             if (ai.Commander != null)
                 foreach (Objective o in ai.Commander.All)
-                    if (o.Running) into.Marks.Add(new AiDebugMark { Kind = "goal", At = (float2)o.At + 0.5f, Radius = 2.5f, Label = $"{o}{(o.Plan != null ? " · " + o.Plan.Method.Name : "")} · {o.Value:0.00}" });
+                    if (o.Running) into.Marks.Add(new AiDebugMark { Kind = "goal", At = (float2)o.At + 0.5f, Radius = 2.5f, Label = $"{o.Kind} · {(o.Plan != null ? o.Plan.Method.Name : "no method")} · {o.Value:0.00}" });
+            FillCommanderMap(ai, state, view, forces, into);
+            foreach (BelievedBuilding b in ai.Beliefs.Buildings)
+                if (b.Stale) into.Hallucinated.Add(new AiDebugFootprint { Lo = Footprint.Start(b.Anchor, state.SizeOf(b.Type)), Size = state.SizeOf(b.Type), Label = b.Type.ToString() });
             float top = 0f;
             foreach (float w in state.DefenceWeights) top = math.max(top, w);
             for (int s = 0; s < state.DefenceSpots.Count && s < state.DefenceDirs.Count; s++)
             {
                 float w = s < state.DefenceWeights.Count ? state.DefenceWeights[s] : 1f;
                 into.Lanes.Add(new AiDebugLane { Spot = state.DefenceSpots[s], Dir = state.DefenceDirs[s], Score = top > 0f ? w / top : 1f });
+            }
+        }
+
+        private static readonly System.Collections.Generic.List<AiLogLine> mistakeLines = new System.Collections.Generic.List<AiLogLine>(64);
+
+        /// <summary>v0.21.3 §10: the panel's Mistakes section: counts by kind this minute and in all, and how many things it believes that aren't so.</summary>
+        private static void FillMistakes(AiContext ai, AiDebugSnapshot into)
+        {
+            const string name = "Mistakes";
+            var minute = new int[System.Enum.GetValues(typeof(Config.AiMistake)).Length];
+            mistakeLines.Clear();
+            ai.Log.Read(ai.Now - 60, AiLogKind.Mistake, 1000, mistakeLines);
+            foreach (AiLogLine l in mistakeLines) if (l.Key >= 0 && l.Key < minute.Length) minute[l.Key]++;
+            var sb = new System.Text.StringBuilder();
+            foreach (Config.AiMistake k in System.Enum.GetValues(typeof(Config.AiMistake)))
+            {
+                int total = ai.Dice.Mistakes(k);
+                if (total == 0) continue;
+                if (sb.Length > 0) sb.Append(", ");
+                sb.Append(k).Append(' ').Append(minute[(int)k]).Append(" this minute / ").Append(total);
+            }
+            into.Sections.Add((name, sb.Length > 0 ? sb.ToString() : "none so far"));
+            into.Sections.Add((name, $"total {ai.Dice.Total}"));
+            int h = ai.Beliefs.Hallucinated;
+            if (h > 0) into.Sections.Add((name, $"believes {h} thing{(h == 1 ? "" : "s")} that aren't so"));
+        }
+
+        /// <summary>v0.21.3 §10: the planned Place steps not yet placed (outlines) and a line from each force to its running step's place.</summary>
+        private static void FillCommanderMap(AiContext ai, AiState state, TeamView view, ForceCommander forces, AiDebugSnapshot into)
+        {
+            if (ai.Commander == null) return;
+            foreach (Objective o in ai.Commander.All)
+            {
+                if (!o.Running || o.Plan == null) continue;
+                foreach (Step s in o.Plan.Steps)
+                {
+                    if (s.Kind == StepKind.Place && !s.IsWall && (s.State == StepState.Waiting || s.State == StepState.Due || s.State == StepState.Failed))
+                    {
+                        int2 size = state.SizeOf(s.Building);
+                        into.Planned.Add(new AiDebugFootprint { Lo = Footprint.Start(s.At, size), Size = size, Label = s.Building.ToString() });
+                    }
+                    else if (s.ForceId != 0 && s.State == StepState.Running && forces != null)
+                        foreach (ForceGroup f in forces.Groups)
+                        {
+                            if (f.Id != s.ForceId) continue;
+                            float2 c = 0f;
+                            int n = 0;
+                            foreach (AiUnit u in view.OwnUnits) if (f.Units.Contains(u.Id)) { c += u.Position; n++; }
+                            if (n > 0) into.Links.Add((c / n, (float2)s.At + 0.5f, "step"));
+                        }
+                }
             }
         }
     }
