@@ -171,4 +171,31 @@ public class StallFixTests
         Assert.That(c.Ends.GetValueOrDefault(ObjectiveEnd.Done), Is.EqualTo(1), "§4.2: a Defend is Done when the attack is beaten");
         Assert.That(c.Ends.GetValueOrDefault(ObjectiveEnd.NoLongerNeeded), Is.Zero);
     }
+
+    // ---- F5: the opening Army ----
+
+    [Test]
+    public void TheOpeningArmyIsAttackArmySizeUnitsOfItsMixsMeanWorth()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher);
+        world.Brain.SetDials(1f, 0f);
+        world.ThinkNow();
+        world.Run(2.0);
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(4.0);
+        AiContext ai = world.Brain.Context;
+        Objective opening = ai.Commander.All.FirstOrDefault(o => o.Kind == ObjectiveKind.Army && o.Producer == ai.Style.FirstProducer);
+        Assert.That(opening, Is.Not.Null, "the opening Army was proposed and started");
+        // The Rusher's Barracks share of its mix: Scout 2, Tank 6, Flamethrower 2 (no enemy known: no counter shift).
+        float weight = 0f, worth = 0f;
+        foreach (UnitType t in SpawnerRules.Produces(BuildingType.Barracks))
+            if (ai.Style.ArmyMix.TryGetValue(t, out float w)) { weight += w; worth += w * StrengthEstimate.Value(world.Game, t); }
+        float mean = worth / weight;
+        Assert.That(mean, Is.GreaterThan(StrengthEstimate.Value(world.Game, UnitType.Scout)), "the test means something: the mix is worth more than a Scout");
+        Assert.That(opening.Strength, Is.EqualTo(mean * ai.Style.AttackArmySize).Within(0.01f));
+        int units = ArmyMakeup.For(ai, 0, opening.Strength, only: BuildingType.Barracks).Sum(x => x.count);
+        Assert.That(units, Is.GreaterThanOrEqualTo(ai.Style.AttackArmySize), "about AttackArmySize units");
+    }
 }
