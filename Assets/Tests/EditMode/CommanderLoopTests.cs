@@ -290,4 +290,75 @@ public class CommanderLoopTests
             return p;
         }
     }
+
+    // ---------- alarms start a Defend (v0.21.3 §6.4, Task 5.5) ----------
+
+    private static (AiSandbox world, CommanderManager c, AlarmManager alarms) AlarmSetup(float mistakes)
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        var alarms = new AlarmManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, alarms);
+        world.Brain.SetDials(1f, mistakes);
+        c.Register(new FakeExecutor { Result = StepState.Running }); // a Defend's plan never completes
+        var lib = new MethodLibrary();
+        lib.Add(new FakeMethod { Name = "D", Kind = ObjectiveKind.Defend });
+        c.Methods = lib;
+        c.Ambitions = new FakeAmbitions(); // proposes nothing: only the alarm can start the Defend
+        world.SeeAll = true;
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.State = GameState.Playing;
+        world.Run(2.0);
+        world.AddUnit(world.Enemy, UnitType.Scout, (float2)world.Sites[0] + new float2(6f, 2f));
+        return (world, c, alarms);
+    }
+
+    /// <summary>Runs until a Defend runs (or the limit); returns the game time it started at, NaN when it never did.</summary>
+    private static double UntilDefend(AiSandbox world, CommanderManager c, double limit)
+    {
+        double end = world.Time + limit;
+        while (world.Time < end)
+        {
+            world.Run(0.05);
+            if (c.Running(ObjectiveKind.Defend)) return world.Time;
+        }
+        return double.NaN;
+    }
+
+    [Test]
+    public void AnAlarmOpeningStartsADefendWithinAThink()
+    {
+        var (world, c, alarms) = AlarmSetup(0f);
+        double opened = double.NaN;
+        double end = world.Time + 30.0;
+        while (world.Time < end && double.IsNaN(opened))
+        {
+            world.Run(0.05);
+            if (alarms.Open.Count > 0) opened = alarms.Open[0].Opened;
+        }
+        Assert.That(opened, Is.Not.NaN, "an alarm opened for the enemy in its base");
+        double started = UntilDefend(world, c, 5.0);
+        Assert.That(started, Is.Not.NaN, "a Defend started");
+        Assert.That(started - opened, Is.LessThanOrEqualTo(world.Brain.ThinkSeconds * 2 + 0.1), "at once, not at the next ambition round");
+        Assert.That(alarms.Open[0].Late, Is.False, "no mistake at Mistakes 0");
+    }
+
+    [Test]
+    public void ALateAlarmStartsItsDefendOnlyAfterTheReactionTime()
+    {
+        var (world, c, alarms) = AlarmSetup(100f);
+        double opened = double.NaN;
+        double end = world.Time + 30.0;
+        while (world.Time < end && double.IsNaN(opened))
+        {
+            world.Run(0.05);
+            if (alarms.Open.Count > 0) opened = alarms.Open[0].Opened;
+        }
+        Assert.That(opened, Is.Not.NaN, "an alarm opened");
+        Assert.That(alarms.Open[0].Late, Is.True, "Mistakes 100: the Late mistake always hits");
+        float reaction = world.Brain.Context.Board.ReactionSeconds;
+        double started = UntilDefend(world, c, reaction + 30.0);
+        Assert.That(started, Is.Not.NaN, "the Defend starts in the end");
+        Assert.That(started, Is.GreaterThanOrEqualTo(opened + reaction - 1e-6), "no earlier than ReactionSeconds after the alarm");
+    }
 }

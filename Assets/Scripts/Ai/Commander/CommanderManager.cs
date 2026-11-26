@@ -102,6 +102,9 @@ namespace WAR2D.Ai
             return o;
         }
 
+        /// <summary>Runs the next think's ambition round at once (an alarm's Defend starts without waiting for the round).</summary>
+        internal void Wake() => nextAmbitions = double.NegativeInfinity;
+
         /// <summary>This round's proposals so far (tests: what a method's Build asked for).</summary>
         internal IReadOnlyCollection<Objective> Proposals => proposed.Values;
 

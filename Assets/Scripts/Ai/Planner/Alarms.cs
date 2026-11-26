@@ -15,6 +15,11 @@ namespace WAR2D.Ai
     /// Responders attack-move to the alarm and go back to the gathering point when it closes. Builders near an open alarm
     /// step back towards home (they repair once it closes). Readouts: seconds from an alarm to its response order and to
     /// the first responder within reach.
+    /// v0.21.3 §6.4: an alarm that opens proposes a Defend for its base (Survive's value, Survive's key, so the two merge)
+    /// and wakes the commander, so the Defend starts at once instead of at the next ambition round. The Late mistake
+    /// (rolled once per alarm) holds the Defend back for <c>ReactionSeconds + Dice.Seconds(Late)</c> after it opened;
+    /// the guard response below stays an immediate reflex (free fighting units: the home guard). The response readout is
+    /// the time to the Defend's first running step, the arrival readout a force of the Defend (or a responder) at the base.
     /// </summary>
     public sealed class AlarmManager : IAiManager
     {
@@ -24,7 +29,10 @@ namespace WAR2D.Ai
             public int Id;
             public float2 At;
             public double Opened, LastSeen, RespondedAt = double.NaN, ArrivedAt = double.NaN, LastOrder = double.NegativeInfinity;
-            public bool Home;
+            /// <summary>When the commander is told (Opened, or later after a Late mistake), the Defend's first running step (NaN: not yet), and its objective's id (0 none).</summary>
+            public double ActAt, DefendRunAt = double.NaN;
+            public int DefendId;
+            public bool Home, Late, Proposed;
             public readonly HashSet<int> Responders = new HashSet<int>();
         }
 
@@ -59,6 +67,19 @@ namespace WAR2D.Ai
             return false;
         }
 
+        /// <summary>
+        /// False while an open alarm near <paramref name="at"/> is being acted on late (the Late mistake: its Defend waits
+        /// for <c>ActAt</c>); Survive's own Defend for an attacked base asks, so the mistake isn't undone by it.
+        /// </summary>
+        public static bool Acts(AiContext ai, float2 at)
+        {
+            AlarmManager m = ai.Alarms;
+            if (m == null) return true;
+            float merge = ai.Config.Defence.AlarmRadius * 1.5f;
+            foreach (Alarm a in m.alarms) if (math.distancesq(a.At, at) <= merge * merge) return ai.Now >= a.ActAt;
+            return true;
+        }
+
         public void Think(AiContext ai)
         {
             TeamView view = ai.View;
@@ -66,10 +87,13 @@ namespace WAR2D.Ai
             ai.Alarms = this;
             if (view.State != GameState.Playing || !state.HasHq) { Clear(ai, state); return; }
             AiDefenceConfig cfg = ai.Config.Defence;
+            // The Defends of the alarms open (every think: a proposal stands until the next ambition round's choose).
+            ProposeDefends(ai, view, state);
             // Perf (the gate's AI part): it looks once a second, not every think; a new alarm is answered at once.
             if (ai.Now < nextLook) return;
             nextLook = ai.Now + LookSeconds;
             Observe(ai, view, state, cfg);
+            ProposeDefends(ai, view, state);
 
             // Close quiet alarms; send their responders home.
             for (int k = alarms.Count - 1; k >= 0; k--)
@@ -85,15 +109,12 @@ namespace WAR2D.Ai
             foreach (Alarm a in alarms)
             {
                 a.Responders.RemoveWhere(id => Index(view, id) < 0 || state.InAttack.Contains(id) || state.Raiders.Contains(id) || state.Scouts.Contains(id) || state.Tasked.Contains(id));
-                if (double.IsNaN(a.ArrivedAt))
-                    foreach (int id in a.Responders)
-                        if (math.distancesq(view.OwnUnits[Index(view, id)].Position, a.At) <= cfg.AlarmRadius * cfg.AlarmRadius)
-                        {
-                            a.ArrivedAt = ai.Now;
-                            ArrivalSum += a.ArrivedAt - a.Opened;
-                            Arrivals++;
-                            break;
-                        }
+                if (double.IsNaN(a.ArrivedAt) && (ResponderArrived(view, a, cfg) || DefendForceArrived(ai, view, a, cfg)))
+                {
+                    a.ArrivedAt = ai.Now;
+                    ArrivalSum += a.ArrivedAt - a.Opened;
+                    Arrivals++;
+                }
             }
             state.Responding.Clear();
             foreach (Alarm a in alarms) foreach (int id in a.Responders) state.Responding.Add(id);
@@ -145,6 +166,9 @@ namespace WAR2D.Ai
                 Id = nextId++, At = at, Opened = ai.Now, LastSeen = ai.Now,
                 Home = math.distancesq(at, state.Home) <= ai.Config.Play.BaseRadius * ai.Config.Play.BaseRadius * 1.5f,
             };
+            // Late (v0.21.3 §3.2): rolled once for this alarm; on a hit the commander hears of it after the reaction time and the lasting delay.
+            alarm.ActAt = alarm.Opened;
+            if (ai.Mistake(AiMistake.Late, "an alarm acted on late", windowed: false)) { alarm.Late = true; alarm.ActAt += ai.Board.ReactionSeconds + ai.Dice.Seconds(AiMistake.Late); }
             alarms.Add(alarm);
             Opened++;
             ai.Log.Add(ai.Now, AiLogKind.Alarm, "Alarms", alarm.Id, (int2)math.floor(at), () => $"alarm {alarm.Id} opened{(alarm.Home ? " at home (the army's)" : "")}");
@@ -186,11 +210,81 @@ namespace WAR2D.Ai
             if (double.IsNaN(a.RespondedAt))
             {
                 a.RespondedAt = ai.Now;
-                ResponseSum += a.RespondedAt - a.Opened;
-                Responses++;
                 ai.Log.Add(ai.Now, AiLogKind.Alarm, "Alarms", a.Id, (int2)math.floor(a.At), () => $"alarm {a.Id}: {a.Responders.Count} sent{(big ? " (the army: a big force)" : "")}");
             }
             Reorder(ai, view, state, a);
+        }
+
+        private void ProposeDefends(AiContext ai, TeamView view, AiState state)
+        {
+            if (alarms.Count == 0) return;
+            CommanderManager commander = ai.Commander;
+            float value = ai.Config.Commander.Ambitions.Survive.DefendValue;
+            if (!(value > 0f) || !float.IsFinite(value)) return;
+            foreach (Alarm a in alarms)
+            {
+                if (ai.Now < a.ActAt) continue;
+                int region = state.RegionAt(a.At);
+                int2 at = (int2)math.floor(a.At);
+                commander.Propose(ObjectiveKind.Defend, AmbitionKind.Survive, value, at, region, detail: $"alarm {a.Id}{LaneText(ai, a)}");
+                if (!a.Proposed)
+                {
+                    a.Proposed = true;
+                    commander.Wake();
+                    ai.Log.Add(ai.Now, AiLogKind.Alarm, "Alarms", a.Id, at, () => $"alarm {a.Id}: Defend proposed{(a.Late ? " (late)" : "")}");
+                }
+                Objective d = commander.Find(ObjectiveKind.Defend, region);
+                if (d == null) continue;
+                a.DefendId = d.Id;
+                if (double.IsNaN(a.DefendRunAt) && d.Plan != null)
+                    foreach (Step s in d.Plan.Steps)
+                        if (s.State == StepState.Running || s.Done)
+                        {
+                            a.DefendRunAt = ai.Now;
+                            ResponseSum += ai.Now - a.Opened;
+                            Responses++;
+                            break;
+                        }
+            }
+        }
+
+        /// <summary>", lane N" for the threat axis nearest an alarm (the lane its enemies come in by), or empty.</summary>
+        private static string LaneText(AiContext ai, Alarm a)
+        {
+            List<ThreatAxes.Axis> axes = ai.Board.Axes.Axes;
+            int best = -1;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < axes.Count; i++)
+            {
+                float d = math.distancesq(axes[i].Spot, a.At);
+                if (d < bestD) { bestD = d; best = i; }
+            }
+            return best < 0 ? "" : $", lane {axes[best].Lane}";
+        }
+
+        private static bool ResponderArrived(TeamView view, Alarm a, AiDefenceConfig cfg)
+        {
+            foreach (int id in a.Responders)
+                if (math.distancesq(view.OwnUnits[Index(view, id)].Position, a.At) <= cfg.AlarmRadius * cfg.AlarmRadius) return true;
+            return false;
+        }
+
+        /// <summary>True when a unit of the force the alarm's Defend formed is within the alarm radius of it.</summary>
+        private static bool DefendForceArrived(AiContext ai, TeamView view, Alarm a, AiDefenceConfig cfg)
+        {
+            if (a.DefendId == 0) return false;
+            ForceCommander forces = ai.Brain?.Manager<ForceCommander>();
+            if (forces == null) return false;
+            foreach (ForceGroup f in forces.Groups)
+            {
+                if (f.Objective != a.DefendId) continue;
+                foreach (int id in f.Units)
+                {
+                    int i = Index(view, id);
+                    if (i >= 0 && math.distancesq(view.OwnUnits[i].Position, a.At) <= cfg.AlarmRadius * cfg.AlarmRadius) return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>Attack-moves its responders that aren't already heading there.</summary>

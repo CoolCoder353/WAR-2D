@@ -161,6 +161,8 @@ namespace WAR2D.Ai
             {
                 Threat th = e.Value;
                 if (!ai.Board.IsActionable(th) || now - th.LastSeen > ai.Config.Defence.AlarmQuietSeconds) continue;
+                // An alarm acted on late (the Late mistake) isn't answered by Survive's own proposal either.
+                if (!AlarmManager.Acts(ai, (float2)th.Near + 0.5f)) continue;
                 int region = state.RegionAt(th.Near);
                 if (region != home && !state.BaseRegions.Contains(region)) continue;
                 int k = -1;

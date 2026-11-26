@@ -344,8 +344,8 @@ public class CommanderTests
         AllyManager allies = world.Brain.Manager<AllyManager>();
         ForceCommander forces = world.Brain.Manager<ForceCommander>();
         for (int t = 0; t < 30 && allies.HelpSent == 0; t++) { world.RevealAll(); world.Run(1.0); }
-        Assert.That(allies.HelpSent, Is.GreaterThan(0), $"it answers its ally's call (allies {string.Join(",", allies.Allies)}, alarms {ai.Alarms?.Open.Count}, view team {ai.View.Team})");
-        Assert.That(forces.Formed.GetValueOrDefault(ForceKind.Help), Is.GreaterThan(0), "a Help force formed");
+        Assert.That(allies.HelpSent, Is.GreaterThan(0), $"Support starts a Defend for its ally (allies {string.Join(",", allies.Allies)}, alarms {ai.Alarms?.Open.Count}, view team {ai.View.Team})");
+        Assert.That(ai.Commander.All.Any(o => o.Kind == ObjectiveKind.Defend && o.Ally && o.Owner == mate), Is.True, "an ally's Defend objective");
         Assert.That(ai.State.Holding, Is.False, "an ally's Defend doesn't put its own defences first");
     }
 

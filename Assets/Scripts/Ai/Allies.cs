@@ -56,26 +56,20 @@ namespace WAR2D.Ai
     }
 
     /// <summary>
-    /// Allies (v0.21 part 3 §12): teammates, and players who share their vision with it while it doesn't attack them. It
-    /// posts its intentions on the <see cref="TeamBoard"/> and acts on its allies':
-    /// <list type="bullet">
-    /// <item><b>Defending allies</b> (every difficulty): an ally's base it sees attacked (or an allied AI's call for help),
-    /// which the ally would lose alone, gets a Help force when its own bases aren't threatened; the allied AI nearest it
-    /// answers first; its guard stays home.</item>
-    /// <item><b>Dividing the map</b> (<c>Allied</c>): it doesn't expand into a region an ally claimed or mines; a lane into
-    /// both bases is fortified by the ally nearer it.</item>
-    /// <item><b>Joint attacks</b> (<c>Allied</c>): it joins an allied AI's push with a Join force timed to arrive with it,
-    /// prefers the enemy its allies fight, and joins a human ally's army it sees heading for a known enemy base.</item>
-    /// </list>
+    /// Allies (v0.21 part 3 §12; v0.21.3 §6.4): teammates, and players who share their vision with it while it doesn't attack
+    /// them. It posts its intentions on the <see cref="TeamBoard"/> (its home, the regions it claims, its running Destroy
+    /// base with the time it arrives, its defended lanes, the help it asks for, its attack lessons) and reads its allies':
+    /// claims (a region both claim stays with the lower owner; none of its own into an ally's), the lanes an ally nearer
+    /// them fortifies, and their attack lessons. It sends no force of its own: helping an ally and joining its push are
+    /// the Support ambition's objectives (a Defend for the ally, a joint Destroy base), which read the board; the readouts
+    /// count those objectives.
     /// </summary>
     public sealed class AllyManager : IAiManager, IAiSections
     {
         private readonly List<int> allies = new List<int>(8);
-        private readonly Dictionary<int, (double since, float2 from, int targetOwner)> heading = new Dictionary<int, (double, float2, int)>();
-        private readonly Dictionary<int2, double> helped = new Dictionary<int2, double>();
-        private readonly List<int> ids = new List<int>(32);
+        private readonly HashSet<int> counted = new HashSet<int>();
 
-        /// <summary>Help forces asked, joint pushes joined (allied AI / human), and claim conflicts seen (dev reads).</summary>
+        /// <summary>Support's Defends for an ally started, its joint Destroy bases started (JoinedHuman stays 0: Support joins allied AIs' posts only), and claim conflicts seen (dev reads).</summary>
         public int HelpSent { get; private set; }
         public int JoinedAi { get; private set; }
         public int JoinedHuman { get; private set; }
@@ -87,8 +81,6 @@ namespace WAR2D.Ai
         {
             TeamView view = ai.View;
             AiState state = ai.State;
-            state.AllyLive ??= f => Live(ai, f);
-            state.AllyReady ??= f => Ready(ai, f);
             if (view.State != GameState.Playing || !state.HasHq) return;
             FindAllies(view, ai.Owner);
             Post(ai, view, state);
@@ -97,11 +89,28 @@ namespace WAR2D.Ai
             state.AllyTargetOwner = -1;
             if (allies.Count == 0) return;
             ReadClaims(ai, view, state);
-            DefendAllies(ai, view, state);
+            CountSupport(ai);
             if (ai.Difficulty.Allied)
             {
                 SplitLanes(ai, state);
-                JoinPushes(ai, view, state);
+                foreach (int ally in allies)
+                {
+                    TeamPost p = TeamBoard.Read(ally, ai.Now);
+                    if (p != null && p.Pushing) { state.AllyTargetOwner = p.PushOwner; break; }
+                }
+            }
+        }
+
+        /// <summary>Counts the Support objectives that started (an ally's Defend, a joint Destroy base), once each.</summary>
+        private void CountSupport(AiContext ai)
+        {
+            foreach (Objective o in ai.Commander.All)
+            {
+                if (double.IsNaN(o.Started) || counted.Contains(o.Id)) continue;
+                if (o.Kind == ObjectiveKind.Defend && o.Ally) HelpSent++;
+                else if (o.Kind == ObjectiveKind.DestroyBase && o.Joint) JoinedAi++;
+                else continue;
+                counted.Add(o.Id);
             }
         }
 
@@ -123,16 +132,10 @@ namespace WAR2D.Ai
             post.Home = state.Home;
             post.Claims.Clear();
             post.Claims.AddRange(state.Claimed);
-            ArmyManager army = ai.Brain?.Manager<ArmyManager>();
-            post.Pushing = army != null && army.Mode == ArmyMode.Attack;
-            if (post.Pushing)
-            {
-                post.PushTarget = army.Target;
-                post.PushOwner = army.TargetOwner;
-                post.PushStrength = AiForces.Own(ai, army.Group as ICollection<int>).Value;
-                float speed = 5f;
-                post.PushArrival = ai.Now + math.distance(army.FrontCentre(ai), (float2)army.Target + 0.5f) / speed;
-            }
+            PublishPush(ai, post);
+            // Its claims also hold the regions its running Take region objectives are after.
+            foreach (Objective o in ai.Commander.All)
+                if (o.Running && o.Kind == ObjectiveKind.TakeRegion && o.Region >= 0 && !post.Claims.Contains(o.Region)) post.Claims.Add(o.Region);
             post.DefenceSpots.Clear();
             post.DefenceSpots.AddRange(state.DefenceSpots);
             post.Help.Clear();
@@ -148,6 +151,49 @@ namespace WAR2D.Ai
             if (armyMgr != null) armyMgr.Memory.Export(post.Lessons);
         }
 
+        /// <summary>
+        /// Its running Destroy base (not a joint one: allies join the original push) once its force goes: the target's owner
+        /// and tile, the strength of its force, and when it arrives (the gathering Move's start plus the walk to the first
+        /// Attack on the target, from the steps' own times).
+        /// </summary>
+        private static void PublishPush(AiContext ai, TeamPost post)
+        {
+            post.Pushing = false;
+            foreach (Objective o in ai.Commander.All)
+            {
+                if (!o.Running || o.Kind != ObjectiveKind.DestroyBase || o.Joint || o.Plan == null) continue;
+                var steps = o.Plan.Steps;
+                int move = -1, attack = -1;
+                for (int i = 0; i < steps.Count && attack < 0; i++)
+                {
+                    if (steps[i].Kind == StepKind.Move && move < 0) move = i;
+                    else if (steps[i].Kind == StepKind.Attack && move >= 0 && steps[i].At.Equals(o.At)) attack = i;
+                }
+                if (move < 0 || attack < 0) continue;
+                Step first = steps[move];
+                if (first.State != StepState.Running && !first.Done) continue;
+                double arrival;
+                if (steps[attack].State == StepState.Running || steps[attack].Done) arrival = steps[attack].Start + steps[attack].Needs.Seconds;
+                else
+                {
+                    arrival = first.Start;
+                    for (int i = move; i <= attack; i++) arrival += steps[i].Needs.Seconds;
+                }
+                if (double.IsNaN(arrival) || double.IsInfinity(arrival)) continue;
+                float strength = o.Strength;
+                ForceCommander forces = ai.Brain?.Manager<ForceCommander>();
+                if (forces != null)
+                    foreach (ForceGroup f in forces.Groups)
+                        if (f.Objective == o.Id) { strength = AiForces.Own(ai, f.Units).Value; break; }
+                post.Pushing = true;
+                post.PushTarget = o.At;
+                post.PushOwner = o.Owner;
+                post.PushStrength = strength;
+                post.PushArrival = arrival;
+                return;
+            }
+        }
+
         /// <summary>Regions allied AIs claimed, and regions a human ally mines (seen through shared vision).</summary>
         private void ReadClaims(AiContext ai, TeamView view, AiState state)
         {
@@ -158,12 +204,8 @@ namespace WAR2D.Ai
                 foreach (int r in p.Claims)
                 {
                     // Both claim it: the lower owner keeps it, and this one lets an unbuilt claim go. Counted once per pair.
-                    if (state.Claimed.Contains(r) && ally < ai.Owner)
-                    {
-                        if (conflicts.Add(((long)ally << 32) | (uint)r)) ClaimConflicts++;
-                        Goal g = ai.Goals.Find(GoalKind.Expand, r);
-                        if (g != null && g.Running && g.Step == 0) ai.Goals.Drop(g, GoalDrop.Assumption, "an allied AI claims its region", ai.Policy.AvoidSeconds);
-                    }
+                    // (A Take region objective there breaks on its "region free" assumption.)
+                    if (state.Claimed.Contains(r) && ally < ai.Owner && conflicts.Add(((long)ally << 32) | (uint)r)) ClaimConflicts++;
                     if (ai.Difficulty.Allied) state.AllyClaims.Add(r);
                 }
             }
@@ -178,80 +220,6 @@ namespace WAR2D.Ai
                 int r = state.RegionAt(state.CentreOf(b));
                 if (r >= 0) state.AllyClaims.Add(r);
             }
-        }
-
-        /// <summary>
-        /// Every difficulty: an ally's base it sees under attack (enemies within the alarm radius of an ally's building, or a
-        /// call for help on the board), which the ally loses alone, gets a Help force, if its own bases are safe and it is the
-        /// allied AI nearest that base.
-        /// </summary>
-        private void DefendAllies(AiContext ai, TeamView view, AiState state)
-        {
-            // Its own home attacked now (an open home alarm): it stays (its guard and army are needed there).
-            if (ai.Alarms != null) foreach (AlarmManager.Alarm a in ai.Alarms.Open) if (a.Home) return;
-            float r = ai.Config.Defence.AlarmRadius;
-            foreach (int ally in allies)
-            {
-                // Where the ally is hit: its call on the board, else what shared vision shows.
-                spots.Clear();
-                TeamPost p = TeamBoard.Read(ally, ai.Now);
-                if (p != null) foreach (var (at, need) in p.Help) spots.Add((at, need));
-                foreach (AiBuilding b in view.Buildings)
-                {
-                    if (b.Ghost || b.OwnerId != ally) continue;
-                    float2 at = state.CentreOf(b);
-                    Force theirs = AiForces.EnemyNear(ai, at, r);
-                    if (theirs.Empty) continue;
-                    Force mine = AllyForce(ai, view, ally, at, r * 2f);
-                    if (AiForces.Advantage(ai, mine, theirs) >= 1f) continue;
-                    spots.Add((at, theirs.Value * ai.Config.Defence.ResponseAdvantage - mine.Value));
-                    break;
-                }
-                foreach (var (at, need) in spots)
-                {
-                    int2 tile = (int2)math.floor(at);
-                    if (NearHelp(tile)) continue;
-                    if (!NearestAlly(ai, ally, at)) continue;
-                    helped[tile] = ai.Now;
-                    state.ForceAsks.Add(new ForceAsk { Kind = ForceKind.Help, Target = tile, TargetOwner = ally, Strength = math.max(1f, need), Stage = at });
-                    ai.Goals.Propose(GoalKind.Defend, tile, 2f, 0f, state.RegionAt(at), owner: ally, detail: $"ally {ally} attacked", ally: true);
-                    HelpSent++;
-                    float shown = need;
-                    ai.Log.Add(ai.Now, AiLogKind.Ally, "Allies", ally, tile, () => $"help for ally {ally} at {tile.x},{tile.y} ({shown:0} more needed)");
-                    break;
-                }
-            }
-        }
-
-        private readonly List<(float2 at, float need)> spots = new List<(float2, float)>(4);
-
-        private bool NearHelp(int2 tile)
-        {
-            foreach (KeyValuePair<int2, double> h in helped) if (math.distancesq((float2)h.Key, (float2)tile) < 400f) return true;
-            return false;
-        }
-
-        /// <summary>True when no other allied AI that posts its home is nearer the spot (the nearest answers first).</summary>
-        private bool NearestAlly(AiContext ai, int helpedAlly, float2 at)
-        {
-            float mine = math.distance(ai.State.Home, at);
-            foreach (int other in allies)
-            {
-                if (other == helpedAlly) continue;
-                TeamPost p = TeamBoard.Read(other, ai.Now);
-                if (p != null && math.distance(p.Home, at) < mine) return false;
-            }
-            return true;
-        }
-
-        /// <summary>An ally's units it sees near a point (shared vision), as a force.</summary>
-        private static Force AllyForce(AiContext ai, TeamView view, int ally, float2 at, float radius)
-        {
-            var f = new Force();
-            foreach (AiUnit u in view.OtherUnits)
-                if (u.OwnerId == ally && u.Type != UnitType.Builder && math.distancesq(u.Position, at) <= radius * radius)
-                    FightModel.AddUnit(ref f, ai.Game, u.Type, u.MaxHealth > 0f ? u.Health / u.MaxHealth : 1f, ai.Policy);
-            return f;
         }
 
         /// <summary>A defended spot of its own that an allied AI also defends, nearer to the ally's home than to its own: the ally fortifies it.</summary>
@@ -272,122 +240,13 @@ namespace WAR2D.Ai
             }
         }
 
-        /// <summary>
-        /// Joint attacks: an allied AI's push it can add to (it isn't attacking itself, its bases are safe) gets a Join force
-        /// timed to arrive with it; its own next attack prefers the enemy its allies fight; a human ally's army it sees
-        /// heading for a known enemy base for <c>JoinSeconds</c>, strong enough, is joined.
-        /// </summary>
-        private void JoinPushes(AiContext ai, TeamView view, AiState state)
-        {
-            ArmyManager army = ai.Brain?.Manager<ArmyManager>();
-            bool free = army == null || army.Mode != ArmyMode.Attack;
-            float own = AiForces.Own(ai).Value;
-            foreach (int ally in allies)
-            {
-                TeamPost p = TeamBoard.Read(ally, ai.Now);
-                if (p != null && p.Pushing)
-                {
-                    if (state.AllyTargetOwner < 0) state.AllyTargetOwner = p.PushOwner;
-                    if (free && !state.Holding && !Joining(ai, p.PushTarget))
-                    {
-                        state.ForceAsks.Add(new ForceAsk { Kind = ForceKind.Join, Target = p.PushTarget, TargetOwner = p.PushOwner, Strength = math.max(1f, p.PushStrength * 0.5f), Stage = state.Home });
-                        JoinedAi++;
-                        TeamPost shown = p;
-                        ai.Log.Add(ai.Now, AiLogKind.Ally, "Allies", ally, p.PushTarget, () => $"joins ally {ally}'s push at {shown.PushTarget.x},{shown.PushTarget.y}");
-                    }
-                    continue;
-                }
-                // A human ally (no post): its army heading for a known enemy base.
-                if (p != null) continue;
-                float2 centre = 0f;
-                int n = 0;
-                var f = new Force();
-                foreach (AiUnit u in view.OtherUnits)
-                {
-                    if (u.OwnerId != ally || u.Type == UnitType.Builder) continue;
-                    centre += u.Position;
-                    n++;
-                    FightModel.AddUnit(ref f, ai.Game, u.Type, u.MaxHealth > 0f ? u.Health / u.MaxHealth : 1f, ai.Policy);
-                }
-                if (n < 3 || f.Value < own * ai.Config.Commander.JoinStrength) { heading.Remove(ally); continue; }
-                centre /= n;
-                EnemyBase target = default;
-                float best = float.MaxValue;
-                bool any = false;
-                foreach (EnemyBase b in ai.Board.EnemyBases.Values)
-                {
-                    float d = math.distance((float2)b.Anchor, centre);
-                    if (d < best) { best = d; target = b; any = true; }
-                }
-                if (!any) continue;
-                if (!heading.TryGetValue(ally, out var h) || h.targetOwner != target.OwnerId) { heading[ally] = (ai.Now, centre, target.OwnerId); continue; }
-                // Closer than when it started heading there, for long enough.
-                bool closing = math.distance(centre, (float2)target.Anchor) < math.distance(h.from, (float2)target.Anchor) - 8f;
-                if (!closing || ai.Now - h.since < ai.Config.Commander.JoinSeconds) continue;
-                if (free && !state.Holding && !Joining(ai, target.Anchor))
-                {
-                    state.ForceAsks.Add(new ForceAsk { Kind = ForceKind.Join, Target = target.Anchor, TargetOwner = target.OwnerId, Strength = math.max(1f, f.Value * 0.5f), Stage = state.Home });
-                    JoinedHuman++;
-                    EnemyBase shown = target;
-                    ai.Log.Add(ai.Now, AiLogKind.Ally, "Allies", ally, target.Anchor, () => $"joins ally {ally}'s army heading for {shown.Anchor.x},{shown.Anchor.y}");
-                }
-                if (state.AllyTargetOwner < 0) state.AllyTargetOwner = target.OwnerId;
-            }
-        }
-
-        private static bool Joining(AiContext ai, int2 target)
-        {
-            ForceCommander forces = ai.Brain?.Manager<ForceCommander>();
-            if (forces == null) return false;
-            foreach (ForceGroup f in forces.Groups) if (f.Kind == ForceKind.Join && math.distancesq((float2)f.Target, (float2)target) < 400f) return true;
-            return false;
-        }
-
-        /// <summary>Whether a Help or Join force's task still stands.</summary>
-        private bool Live(AiContext ai, ForceGroup f)
-        {
-            if (f.Kind == ForceKind.Help)
-            {
-                if (!helped.TryGetValue(f.Target, out double at)) return false;
-                Force theirs = AiForces.EnemyNear(ai, (float2)f.Target + 0.5f, ai.Config.Defence.AlarmRadius * 1.5f);
-                if (!theirs.Empty) { helped[f.Target] = ai.Now; return true; }
-                return ai.Now - at < 20.0;
-            }
-            // Join: an allied AI still pushes there, or a human ally's army still heads there.
-            foreach (int ally in allies)
-            {
-                TeamPost p = TeamBoard.Read(ally, ai.Now);
-                if (p != null && p.Pushing && math.distancesq((float2)p.PushTarget, (float2)f.Target) < 900f) return true;
-                if (p == null && heading.ContainsKey(ally)) return true;
-            }
-            return false;
-        }
-
-        /// <summary>A Join force goes when its walk is no longer than the allied push's arrival plus the slack.</summary>
-        private bool Ready(AiContext ai, ForceGroup f)
-        {
-            if (f.Kind != ForceKind.Join) return true;
-            foreach (int ally in allies)
-            {
-                TeamPost p = TeamBoard.Read(ally, ai.Now);
-                if (p == null || !p.Pushing) continue;
-                float walk = 0f;
-                int n = 0;
-                float2 c = 0f;
-                foreach (AiUnit u in ai.View.OwnUnits) if (f.Units.Contains(u.Id)) { c += u.Position; n++; }
-                if (n > 0) walk = math.distance(c / n, (float2)f.Target + 0.5f) / 5f;
-                return ai.Now + walk >= p.PushArrival - ai.Config.Commander.PincerSlack;
-            }
-            return true;
-        }
-
         /// <summary>v0.21 part 3 §14: the panel's Allies section.</summary>
         public string Describe(AiContext ai, List<string> into)
         {
             if (allies.Count == 0) { into.Add("none"); return "Allies"; }
             into.Add($"allies {string.Join(", ", allies)}{(ai.Difficulty.Allied ? "" : " (defends them only)")}");
             into.Add($"regions they claim: {string.Join(", ", ai.State.AllyClaims)}; lanes they cover: {ai.State.CoveredSpots.Count}");
-            into.Add($"help sent {HelpSent}, joined {JoinedAi} allied pushes and {JoinedHuman} human armies, claim conflicts {ClaimConflicts}");
+            into.Add($"help for allies {HelpSent}, joint pushes {JoinedAi}, claim conflicts {ClaimConflicts}");
             return "Allies";
         }
     }
