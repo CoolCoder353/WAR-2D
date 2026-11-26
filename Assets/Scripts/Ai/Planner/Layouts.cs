@@ -95,11 +95,10 @@ namespace WAR2D.Ai
             nextUpdate = ai.Now + UpdateSeconds;
 
 
-            // Which bases it lays out: home, then claimed (explored), held and forward regions.
+            // Which bases it lays out: home, then claimed (explored) and held regions (forward bases are held regions, v0.21.3).
             wanted.Clear();
             foreach (int r in state.Claimed) if (!wanted.Contains(r) && r >= 0 && r < view.Regions.Length && state.Placement.Explored(view.Regions[r].Centre)) wanted.Add(r);
             foreach (int r in state.HeldExpansions) if (!wanted.Contains(r)) wanted.Add(r);
-            foreach (int r in state.ForwardRegions) if (!wanted.Contains(r)) wanted.Add(r);
             int homeRegion = state.RegionAt(state.Home);
             wanted.Remove(homeRegion);
 

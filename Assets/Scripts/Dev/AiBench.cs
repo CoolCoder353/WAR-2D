@@ -41,7 +41,7 @@ public sealed class AiBench : MonoBehaviour
         public List<string> timeline = new List<string>();
         /// <summary>The army's last decisions (attacks, staging, retreats, recalls).</summary>
         public string[] armyLog;
-        /// <summary>AI overhaul: the style it ended on, its switches, its attacks' trades, its last caution, raids, slips and kill ledger.</summary>
+        /// <summary>AI overhaul: the style it ended on, its style switches (none since v0.21.3), its attacks' trades, its last caution, raids, slips and kill ledger.</summary>
         public string finalStyle;
         public string[] switches, trades;
         public float caution = 1f, killed, lost;
@@ -276,7 +276,6 @@ public sealed class AiBench : MonoBehaviour
         r.conceded = status.TryGetValue("conceded", out object c) && c is bool conceded && conceded;
         if (status.TryGetValue("armyLog", out object log) && log is string[] lines) r.armyLog = lines;
         if (status.TryGetValue("style", out object st)) r.finalStyle = st as string;
-        if (status.TryGetValue("switches", out object sw) && sw is string[] switches) r.switches = switches;
         if (status.TryGetValue("trades", out object tr) && tr is string[] trades) r.trades = trades;
         if (status.TryGetValue("caution", out object ca)) r.caution = Convert.ToSingle(ca);
         if (status.TryGetValue("raids", out object ra)) r.raids = Convert.ToInt32(ra);
@@ -305,7 +304,10 @@ public sealed class AiBench : MonoBehaviour
         if (played >= r.nextMinute * 60f && seat.Player.state == PlayerState.Playing)
         {
             int Count(string key) => status.TryGetValue("buildings", out object bs) && bs is Dictionary<string, int> d && d.TryGetValue(key, out int n) ? n : 0;
-            r.timeline.Add($"{r.nextMinute}m res {seat.Player.Resources:F0} inc {Convert.ToSingle(status["incomeEst"]):F0} upk {Convert.ToSingle(status["upkeepEst"]):F0} army {army} bld {buildings} min {Count("Miner")} bar {Count("Barracks")} hf {Count("HeavyFactory")} sw {Count("SiegeWorkshop")} tur {Count("GunTurret")} exp {status["expansions"]} bp {status["blueprints"]} idle {status["idleBuilders"]} req {status["requests"]} eb {status["knownEnemyBases"]} sc {status["scout"]} {status["army"]} free {Convert.ToSingle(status["free"]):F0} rq [{status["requestList"]}]");
+            // Every key read here is one AiBrain.Status() produces; a missing one reads as 0 or "-" rather than failing the seat.
+            object Key(string key) => status.TryGetValue(key, out object v) && v != null ? v : "-";
+            float Number(string key) => status.TryGetValue(key, out object v) && v != null ? Convert.ToSingle(v) : 0f;
+            r.timeline.Add($"{r.nextMinute}m res {seat.Player.Resources:F0} inc {Number("incomeEst"):F0} upk {Number("upkeepEst"):F0} army {army} bld {buildings} min {Count("Miner")} bar {Count("Barracks")} hf {Count("HeavyFactory")} sw {Count("SiegeWorkshop")} tur {Count("GunTurret")} exp {Key("expansions")} bp {Key("blueprints")} idle {Key("idleBuilders")} eb {Key("knownEnemyBases")} sc {Key("scout")} {Key("army")} free {Number("free"):F0} rq [{Key("requestList")}]");
             r.nextMinute++;
         }
     }

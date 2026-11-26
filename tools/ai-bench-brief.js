@@ -134,7 +134,7 @@ function summarise(games) {
       unpaidSeconds: mean(seats.map((x) => x.unpaidSeconds || 0)),
       peakArmy: mean(seats.map((x) => x.peakArmy || 0)),
       firstAttackMinutes: mean(seats.filter((x) => x.firstAttackSeconds >= 0).map((x) => x.firstAttackSeconds / 60)),
-      // AI overhaul fields (absent in older results): attacks' trades, caution, raids, style switches.
+      // AI overhaul fields (absent in older results): attacks' trades, caution, raids, style switches (none since v0.21.3).
       caution: mean(seats.filter((x) => x.caution != null).map((x) => x.caution)),
       tradeRatio: (() => { const k = seats.reduce((n, x) => n + (x.killed || 0), 0), l = seats.reduce((n, x) => n + (x.lost || 0), 0); return l > 0 ? k / l : NaN; })(),
       raids: mean(seats.map((x) => x.raids || 0)),
@@ -165,23 +165,25 @@ function summarise(games) {
     const p3 = games.flatMap((g) => g.seats.filter((x) => x.difficulty === d && x.part3).map((x) => ({ ...x.part3, minutes: Math.max(1, (g.matchSeconds || 60) / 60) })));
     if (p3.length) {
       const sum = (k) => p3.reduce((n, x) => n + (Number(x[k]) || 0), 0);
+      // v0.21.3: the commander's objectives (older results: part 3's goals, under their old keys).
+      const sumOf = (k, old) => p3.reduce((n, x) => n + (Number(x[k] ?? x[old]) || 0), 0);
       const drops = {};
-      for (const x of p3) for (const [k, v] of Object.entries(x.goalDrops || {})) drops[k] = (drops[k] || 0) + v;
+      for (const x of p3) for (const [k, v] of Object.entries(x.objectiveEnds || x.goalDrops || {})) if (k !== 'Done' && k !== 'None') drops[k] = (drops[k] || 0) + v;
       const formed = {};
       for (const x of p3) for (const [k, v] of Object.entries(x.forcesFormed || {})) formed[k] = (formed[k] || 0) + v;
       byDifficulty[d].part3 = {
-        seats: p3.length, goalsStarted: sum('goalsStarted') / p3.length, goalsDone: sum('goalsDone') / p3.length, goalsDropped: sum('goalsDropped') / p3.length,
-        deadlineShare: sum('goalsStarted') > 0 ? (drops.Deadline || 0) / sum('goalsStarted') : NaN,
+        seats: p3.length, goalsStarted: sumOf('objectivesStarted', 'goalsStarted') / p3.length, goalsDone: sumOf('objectivesDone', 'goalsDone') / p3.length, goalsDropped: sumOf('objectivesDropped', 'goalsDropped') / p3.length,
+        deadlineShare: sumOf('objectivesStarted', 'goalsStarted') > 0 ? (drops.Deadline || 0) / sumOf('objectivesStarted', 'goalsStarted') : NaN,
         topDrops: Object.entries(drops).sort((a, b) => b[1] - a[1]).slice(0, 3),
         builders: mean(p3.map((x) => x.builders || 0)), builderTarget: mean(p3.map((x) => x.builderTarget || 0)),
         expStarted: sum('expansionsStarted'), expBuilt: sum('expansionsBuilt'), expDropped: sum('expansionsDropped'),
         // 2026-11-24: of the expansions that resolved (built or dropped), the share built; the same for seats still standing; still going at the end; lost after building.
-        expLost: sum('expansionsLost'), expRunning: sum('expansionGoalsRunning'),
+        expLost: sum('expansionsLost'), expRunning: sumOf('takeRegionsRunning', 'expansionGoalsRunning'),
         expStandBuilt: p3.filter((x) => !x.eliminated).reduce((n, x) => n + (x.expansionsBuilt || 0), 0), expStandDropped: p3.filter((x) => !x.eliminated).reduce((n, x) => n + (x.expansionsDropped || 0), 0),
         expHeldNow: sum('expansionsHeldNow') / p3.length, expMiners: sum('expansionMiners') / p3.length, fwdNow: sum('forwardBasesNow') / p3.length, fwdProducers: sum('forwardProducers') / p3.length,
         startToPackage: median(p3.filter((x) => x.startToPackage >= 0).map((x) => x.startToPackage)),
         wallsWanted: sum('wallsWanted'), wallsFinished: sum('wallsFinished'), wallsRemoved: sum('wallsRemoved') / p3.length, wallTilesMissing: sum('wallTilesMissing'), wallTilesUnbuilt: sum('wallTilesUnbuilt'), wallTilesBlocked: sum('wallTilesBlocked'), wallsOverdue: sum('wallsOverdue'), wallsOverduePeak: sum('wallsOverduePeak') / p3.length, wallTilesRetried: sum('wallTilesRetried') / p3.length, wallOrdersDropped: sum('wallOrdersDropped') / p3.length, wallBlueprintsRested: sum('wallBlueprintsRested') / p3.length, wallTilesRefused: sum('wallTilesRefused') / p3.length, wallTilesUnseen: sum('wallTilesUnseen'), wallLooks: sum('wallLooks') / p3.length, wallBuildersEarly: sum('wallBuildersEarly') / p3.length, wallsKeptByGrace: sum('wallsKeptByGrace'),
-        formed: Object.entries(formed).map(([k, v]) => `${k} ${(v / p3.length).toFixed(1)}`).join(', '), pincersTimed: sum('pincersTimed') / p3.length,
+        formed: Object.entries(formed).map(([k, v]) => `${k} ${(v / p3.length).toFixed(1)}`).join(', '),
         forecastsMade: sum('forecastsMade'), forecastHits: sum('forecastHits'), forecastAttacks: sum('forecastAttacks'), forecastLead: median(p3.filter((x) => x.forecastLead >= 0).map((x) => x.forecastLead)),
         controlPerMinute: mean(p3.map((x) => (x.controlActions || 0) / x.minutes)), modelPicks: sum('modelPicks') / p3.length,
         repeatFailures: sum('repeatFailures') / p3.length,
@@ -230,7 +232,7 @@ function formatBrief(s) {
   const at10 = diff.filter(([, x]) => x.at10);
   if (at10.length) out.push(`  At 10 min (mean): ${at10.map(([d, { at10: t }]) => `${d} bank ${Math.round(t.res)}, income ${Math.round(t.inc)}/s, upkeep ${Math.round(t.upk)}/s, army ${Math.round(t.army)}`).join(' · ')}`);
   if (diff.length) out.push(`  Mean highest balance: ${diff.map(([d, x]) => `${d} ${Math.round(x.highestBalance)}`).join(' · ')}; unpaid s: ${diff.map(([d, x]) => `${d} ${Math.round(x.unpaidSeconds)}`).join(' · ')}`);
-  if (diff.some(([, x]) => !Number.isNaN(x.tradeRatio))) out.push(`  Killed/lost: ${diff.map(([d, x]) => `${d} ${Number.isNaN(x.tradeRatio) ? '–' : x.tradeRatio.toFixed(2)}`).join(' · ')}; caution: ${diff.map(([d, x]) => `${d} ${Number.isNaN(x.caution) ? '–' : x.caution.toFixed(2)}`).join(' · ')}; raids/seat: ${diff.map(([d, x]) => `${d} ${x.raids.toFixed(1)}`).join(' · ')}; style switches: ${diff.map(([d, x]) => `${d} ${x.switches}`).join(' · ')}`);
+  if (diff.some(([, x]) => !Number.isNaN(x.tradeRatio))) out.push(`  Killed/lost: ${diff.map(([d, x]) => `${d} ${Number.isNaN(x.tradeRatio) ? '–' : x.tradeRatio.toFixed(2)}`).join(' · ')}; caution: ${diff.map(([d, x]) => `${d} ${Number.isNaN(x.caution) ? '–' : x.caution.toFixed(2)}`).join(' · ')}; raids/seat: ${diff.map(([d, x]) => `${d} ${x.raids.toFixed(1)}`).join(' · ')}`);
   if (diff.some(([, x]) => x.hasV021)) out.push(`  Idle army min/seat: ${diff.map(([d, x]) => `${d} ${x.idleMinutes.toFixed(1)}`).join(' · ')}; give-ups/seat: ${diff.map(([d, x]) => `${d} ${x.giveUps.toFixed(1)}`).join(' · ')}`);
   const f0 = (v) => (Number.isFinite(v) ? v.toFixed(0) : '–');
   if (diff.some(([, x]) => x.hasPlanner)) out.push(`  Planner: held expansions with a turret ${diff.map(([d, x]) => `${d} ${Number.isFinite(x.expTurretShare) ? (x.expTurretShare * 100).toFixed(0) + '%' : '–'}`).join(' · ')}; claim to turret (median s) ${diff.map(([d, x]) => `${d} ${f0(x.claimToTurret)}`).join(' · ')}`);
@@ -239,10 +241,10 @@ function formatBrief(s) {
   const p3 = diff.filter(([, x]) => x.part3);
   const pc = (v) => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : '–');
   if (p3.length) {
-    out.push(`  Goals/seat: ${p3.map(([d, { part3: x }]) => `${d} ${x.goalsStarted.toFixed(1)} started, ${x.goalsDone.toFixed(1)} done, ${x.goalsDropped.toFixed(1)} dropped (deadline ${pc(x.deadlineShare)}; ${x.topDrops.map(([k, v]) => `${k} ${v}`).join(', ')})`).join(' · ')}`);
+    out.push(`  Objectives/seat: ${p3.map(([d, { part3: x }]) => `${d} ${x.goalsStarted.toFixed(1)} started, ${x.goalsDone.toFixed(1)} done, ${x.goalsDropped.toFixed(1)} dropped (deadline ${pc(x.deadlineShare)}; ${x.topDrops.map(([k, v]) => `${k} ${v}`).join(', ')})`).join(' · ')}`);
     out.push(`  Builders (mean last): ${p3.map(([d, { part3: x }]) => `${d} ${x.builders.toFixed(1)} of ${x.builderTarget.toFixed(1)}`).join(' · ')}; expansions built/started ${p3.map(([d, { part3: x }]) => `${d} ${x.expBuilt}/${x.expStarted} (${pc(x.expStarted ? x.expBuilt / x.expStarted : NaN)}, dropped ${x.expDropped}, ${f0(x.startToPackage)} s; built of resolved ${pc(x.expBuilt + x.expDropped ? x.expBuilt / (x.expBuilt + x.expDropped) : NaN)}, seats standing ${pc(x.expStandBuilt + x.expStandDropped ? x.expStandBuilt / (x.expStandBuilt + x.expStandDropped) : NaN)}, going at the end ${x.expRunning || 0}, lost ${x.expLost || 0})`).join(' · ')}; at the end/seat: held, their Miners, forward bases, their producers ${p3.map(([d, { part3: x }]) => `${d} ${(x.expHeldNow ?? 0).toFixed(1)}, ${(x.expMiners ?? 0).toFixed(1)}, ${(x.fwdNow ?? 0).toFixed(1)}, ${(x.fwdProducers ?? 0).toFixed(1)}`).join(' · ')}`);
     out.push(`  Walls finished/wanted (last): ${p3.map(([d, { part3: x }]) => `${d} ${x.wallsFinished}/${x.wallsWanted} (${pc(x.wallsWanted ? x.wallsFinished / x.wallsWanted : NaN)}), removed/seat ${x.wallsRemoved.toFixed(1)}, tiles missing ${x.wallTilesMissing} (unbuilt ${x.wallTilesUnbuilt || 0}, blocked ${x.wallTilesBlocked || 0}), overdue (>3 min) ${x.wallsOverdue || 0}, peak overdue/seat ${(x.wallsOverduePeak || 0).toFixed(1)}; tiles/seat retried ${(x.wallTilesRetried || 0).toFixed(0)}, refused ${(x.wallTilesRefused || 0).toFixed(0)}, orders dropped ${(x.wallOrdersDropped || 0).toFixed(0)}, blueprints rested ${(x.wallBlueprintsRested || 0).toFixed(1)}; unseen at the end ${x.wallTilesUnseen || 0}; looks/seat ${(x.wallLooks || 0).toFixed(1)}, early Builders/seat ${(x.wallBuildersEarly || 0).toFixed(1)}, lines kept by grace ${x.wallsKeptByGrace || 0}`).join(' · ')}`);
-    out.push(`  Forces formed/seat: ${p3.map(([d, { part3: x }]) => `${d} ${x.formed || 'none'}, pincers timed ${x.pincersTimed.toFixed(1)}`).join(' · ')}`);
+    out.push(`  Forces formed/seat: ${p3.map(([d, { part3: x }]) => `${d} ${x.formed || 'none'}`).join(' · ')}`);
     out.push(`  Forecasts hit/made, hit/attacks: ${p3.map(([d, { part3: x }]) => `${d} ${x.forecastHits}/${x.forecastsMade}, of attacks ${x.forecastHits}/${x.forecastAttacks || 0} (lead ${f0(x.forecastLead)} s)`).join(' · ')}; unit control/min ${p3.map(([d, { part3: x }]) => `${d} ${x.controlPerMinute.toFixed(1)}`).join(' · ')}; model picks/seat ${p3.map(([d, { part3: x }]) => `${d} ${x.modelPicks.toFixed(0)}`).join(' · ')}; repeat failures/seat ${p3.map(([d, { part3: x }]) => `${d} ${x.repeatFailures.toFixed(1)}`).join(' · ')}`);
     out.push(`  Army and orders/seat: stragglers let go ${p3.map(([d, { part3: x }]) => `${d} ${(x.stragglers ?? 0).toFixed(0)}`).join(' · ')}; bleeding retreats ${p3.map(([d, { part3: x }]) => `${d} ${(x.bleedRetreats ?? 0).toFixed(1)}`).join(' · ')}; repeat orders skipped (units) ${p3.map(([d, { part3: x }]) => `${d} ${(x.repeatSkipped ?? 0).toFixed(0)}`).join(' · ')}; forecasts trusted at the end ${p3.map(([d, { part3: x }]) => `${d} ${pc(x.forecastTrusted)}`).join(' · ')}`);
     out.push(`  Think ms (mean a think, top 4): ${p3.map(([d, { part3: x }]) => `${d} ${(x.managerMs || []).map(([k, v]) => `${k} ${v.toFixed(3)}`).join(', ')}`).join(' · ')}`);

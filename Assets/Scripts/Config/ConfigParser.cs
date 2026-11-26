@@ -540,8 +540,8 @@ namespace Config
                 }
                 if (config.Styles.ContainsKey(style)) { errors.Add($"Ai: style {style} is listed twice."); continue; }
                 string c = $"Ai style {style}";
-                if (node.SelectSingleNode("BuildOrder") != null) errors.Add($"{c}: <BuildOrder> is gone (v0.21 part 2): the planner builds from <FirstProducer> and <Lean>.");
-                Removed(node, c, errors, "ForwardProducers");
+                if (node.SelectSingleNode("BuildOrder") != null) errors.Add($"{c}: <BuildOrder> is gone (v0.21 part 2): the commander plans its building from its objectives, its first producer from <FirstProducer>.");
+                Removed(node, c, errors, "ForwardProducers", "Raids");
                 BuildingType first = Named(node, "FirstProducer", c, errors, BuildingType.Barracks);
                 if (!SpawnerRules.IsProducer(first) || first == BuildingType.Base) errors.Add($"{c}: <FirstProducer> {first} is not a producer (Barracks, HeavyFactory or SiegeWorkshop).");
                 AiStyleConfig styleConfig = new AiStyleConfig
@@ -565,7 +565,6 @@ namespace Config
                     Walls = Flag(node, "Walls", c, errors),
                     Radar = Flag(node, "Radar", c, errors),
                     HoldsChokes = Flag(node, "HoldsChokes", c, errors),
-                    Raids = Flag(node, "Raids", c, errors),
                     IdlePatienceSeconds = Float(node, "IdlePatienceSeconds", c, errors, min: 1, max: 7200),
                     IdleFloor = Float(node, "IdleFloor", c, errors, min: 0, max: 1),
                     PostShare = Float(node, "PostShare", c, errors, min: 0, max: 1),

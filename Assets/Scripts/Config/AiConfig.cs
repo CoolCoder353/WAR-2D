@@ -415,8 +415,6 @@ namespace Config
         public bool Radar;
         /// <summary>True when its army holds its chokepoint (Hold) while it isn't attacking (Turtle).</summary>
         public bool HoldsChokes;
-        /// <summary>True when it sends raiders at enemy Miners and expansions (AI overhaul §3.5).</summary>
-        public bool Raids;
         /// <summary>
         /// v0.21 §6.1: seconds of idling (its army gathered, big enough and allowed to attack, but not attacking) over which
         /// the advantage it wants falls to <see cref="IdleFloor"/> of itself.

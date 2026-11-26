@@ -182,6 +182,8 @@ namespace WAR2D.Ai
                 ["ambitions"] = AmbitionValues(), ["objectives"] = ObjectiveLines(),
                 ["planSteps"] = Difficulty.PlanSteps, ["planStepsSpent"] = Context.Commander?.StepsSpentLastThink ?? 0,
                 ["mistakes"] = MistakeCounts(), ["speed"] = Difficulty.Speed,
+                // §10: the resolved Speed numbers.
+                ["thinkSeconds"] = Difficulty.ThinkSeconds, ["actionsPerMinute"] = Difficulty.ActionsPerMinute, ["reactionSeconds"] = Difficulty.ReactionSeconds,
                 ["layouts"] = Context.Layouts.All.Count, ["layoutsDrawn"] = Context.Layouts.Drawn,
                 ["expansionsTurreted"] = ExpansionPackages.Readout(Context).turreted, ["expansionsHeld"] = ExpansionPackages.Readout(Context).held,
                 ["claimToTurret"] = Round(ExpansionPackages.Readout(Context).claimToTurret),

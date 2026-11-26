@@ -90,8 +90,10 @@ public class AiPlayModeTests
         bool OneOut() => easy.Player.state == PlayerState.Eliminated || normal.Player.state == PlayerState.Eliminated;
         yield return PlayModeMatch.WaitUntil(() => easyArmy.Attacks + normalArmy.Attacks > 0 || OneOut() || core.CurrentState == GameState.GameOver, 200f, () => Describe(easy) + " | " + Describe(normal));
         Assert.That(easyArmy.Attacks + normalArmy.Attacks > 0 || OneOut(), Is.True, "and eventually one of them attacks");
-        // v0.21 part 3: their commanders ran.
-        AiBrain normalBrain = (AiBrain)normal.Brain;
+        // v0.21.3: both are played by their commanders, in real networked seats.
+        AiBrain easyBrain = (AiBrain)easy.Brain, normalBrain = (AiBrain)normal.Brain;
+        Assert.That(easyBrain.Context.Commander.Started, Is.GreaterThan(0), "Easy's commander started objectives");
+        Assert.That(normalBrain.Context.Commander.Started, Is.GreaterThan(0), "Normal's commander started objectives");
         Assert.That(normalBrain.Status()["part3"], Is.InstanceOf<System.Collections.Generic.Dictionary<string, object>>(), "aistate has the commander's readouts");
     }
 

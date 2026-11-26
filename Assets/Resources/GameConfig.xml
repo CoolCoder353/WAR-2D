@@ -273,7 +273,6 @@
       <Walls>0</Walls>
       <Radar>0</Radar>
       <HoldsChokes>0</HoldsChokes>
-      <Raids>1</Raids>
       <IdlePatienceSeconds>60</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
       <IdleFloor>0.6</IdleFloor>
       <PostShare>0.1</PostShare>            <!-- v0.21: the most of its army it keeps at posts -->
@@ -301,7 +300,6 @@
       <Walls>1</Walls>
       <Radar>1</Radar>
       <HoldsChokes>1</HoldsChokes>
-      <Raids>0</Raids>
       <IdlePatienceSeconds>300</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
       <IdleFloor>0.9</IdleFloor>
       <PostShare>0.1</PostShare>            <!-- v0.21: the most of its army it keeps at posts -->
@@ -329,7 +327,6 @@
       <Walls>0</Walls>
       <Radar>1</Radar>
       <HoldsChokes>0</HoldsChokes>
-      <Raids>0</Raids>
       <IdlePatienceSeconds>180</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
       <IdleFloor>0.8</IdleFloor>
       <PostShare>0.3</PostShare>            <!-- v0.21: the most of its army it keeps at posts -->
@@ -356,7 +353,6 @@
       <Walls>0</Walls>
       <Radar>1</Radar>
       <HoldsChokes>0</HoldsChokes>
-      <Raids>1</Raids>
       <IdlePatienceSeconds>120</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
       <IdleFloor>0.75</IdleFloor>
       <PostShare>0.2</PostShare>            <!-- v0.21: the most of its army it keeps at posts -->
