@@ -460,7 +460,7 @@
       <KiteMargin>1.5</KiteMargin>             <!-- tiles of range over the nearest enemy from which a unit keeps its range -->
       <KiteSeconds>1.5</KiteSeconds>           <!-- most often a force steps back -->
       <CutOffSeconds>8</CutOffSeconds>         <!-- units further than this from their force's body fight on rather than run -->
-      <ForecastConfidence>0.4</ForecastConfidence> <!-- under this it scouts instead of acting on a forecast -->
+      <ForecastConfidence>0.4</ForecastConfidence> <!-- a forecast under this is not acted on -->
       <FailedRaise>1.3</FailedRaise>           <!-- each failed attack at a target and lane raises the advantage it needs there by this -->
       <OtherLaneBonus>0.3</OtherLaneBonus>     <!-- share off the path cost of another lane into a target that failed -->
       <GiveUpAttempts>3</GiveUpAttempts>       <!-- failures at a target before it gives up on it for AvoidSeconds -->

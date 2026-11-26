@@ -20,12 +20,17 @@ namespace WAR2D.Ai
         private int peakBuilders;
         private readonly HashSet<int> aliveIds = new HashSet<int>();
         private readonly List<int> releaseScratch = new List<int>(8);
-        /// <summary>Dev reads (AiBrain's readouts): regions packaged (a Take region plan's Miner and turret standing) are counted in <see cref="ExpansionsBuilt"/>; the others stay 0 (the commander fills what it takes, there is no start or drop here).</summary>
+        /// <summary>Dev reads (AiBrain's readouts), counted from the commander's Take region objectives: started, packaged (Miner and turret standing) and dropped (ended not Done).</summary>
         public int ExpansionsStarted, ExpansionsBuilt, ExpansionsDropped;
-        /// <summary>2026-11-24: built expansions later wiped out (their claim let go).</summary>
+        /// <summary>built expansions later wiped out (un-packaged, so they may be taken again).</summary>
         public int ExpansionsLost;
         public double StartToPackageSum;
         private readonly HashSet<int> counted = new HashSet<int>();
+        private readonly List<int> packagedScratch = new List<int>(4);
+        /// <summary>A Take region objective being followed: when it started, and whether its first Miner stood yet.</summary>
+        private struct Take { public double Started; public int Region; public bool Mined; }
+        private readonly Dictionary<int, Take> takes = new Dictionary<int, Take>();
+        private readonly List<int> takeScratch = new List<int>(4), takeKeys = new List<int>(4);
 
         /// <summary>The regions the commander's plans have claimed (region indices; <see cref="AiState.Claimed"/>, as of its last think).</summary>
         public IReadOnlyList<int> Claimed => claimedView;
@@ -70,6 +75,21 @@ namespace WAR2D.Ai
                 (bool mining, int turrets) = Package(ai, view, region);
                 if (mining && turrets > 0 && state.PackagedExpansions.Add(index) && counted.Add(index)) ExpansionsBuilt++;
             }
+            // A packaged region no longer claimed, or with no Miner standing, is lost: un-packaged (it may be taken again).
+            packagedScratch.Clear();
+            foreach (int index in state.PackagedExpansions)
+            {
+                bool standing = index >= 0 && index < view.Regions.Length && state.Claimed.Contains(index)
+                    && state.CountNear(BuildingType.Miner, view.Regions[index].Centre, view.Regions[index].Radius + 4f) > 0;
+                if (!standing) packagedScratch.Add(index);
+            }
+            foreach (int index in packagedScratch)
+            {
+                state.PackagedExpansions.Remove(index);
+                counted.Remove(index);
+                ExpansionsLost++;
+            }
+            CountTakes(ai, state);
             Held = state.HeldExpansions.Count;
 
             // v0.21 part 3 §5: the Builders its work needs (the timeline's count from last think), a lost one replaced first.
@@ -99,6 +119,44 @@ namespace WAR2D.Ai
                     state.Want(WantCategory.Expansion, BuildingType.Miner, region.Centre, region.Radius + 4f,
                         there < ai.Style.MinersPerExpansion ? 1f - 0.5f * there / math.max(1, ai.Style.MinersPerExpansion) : 0.5f, key, urgency: state.Deficit ? 3f : 0f);
             }
+        }
+
+        /// <summary>
+        /// The readouts' counts, from the commander's Take region objectives: started (one began running), dropped (one ended
+        /// not Done) and the seconds from start to its Miner finished (<see cref="StartToPackageSum"/>, over those counted in
+        /// <see cref="ExpansionsBuilt"/>' sense: a Miner stood).
+        /// </summary>
+        private void CountTakes(AiContext ai, AiState state)
+        {
+            IReadOnlyList<Objective> all = ai.Commander?.All;
+            if (all == null) return;
+            for (int i = 0; i < all.Count; i++)
+            {
+                Objective o = all[i];
+                if (o.Kind != ObjectiveKind.TakeRegion) continue;
+                if (o.Running && !takes.ContainsKey(o.Id)) { takes[o.Id] = new Take { Started = double.IsNaN(o.Started) ? ai.Now : o.Started, Region = o.Region }; ExpansionsStarted++; }
+            }
+            takeScratch.Clear();
+            takeKeys.Clear();
+            foreach (int id in takes.Keys) takeKeys.Add(id);
+            foreach (int id in takeKeys)
+            {
+                Objective o = null;
+                for (int i = 0; i < all.Count; i++) if (all[i].Id == id) { o = all[i]; break; }
+                Take t = takes[id];
+                if (!t.Mined && t.Region >= 0 && t.Region < ai.View.Regions.Length && state.HeldExpansions.Contains(t.Region))
+                {
+                    t.Mined = true;
+                    StartToPackageSum += ai.Now - t.Started;
+                    takes[id] = t;
+                }
+                if (o == null || !o.Running)
+                {
+                    if (o != null && o.End != ObjectiveEnd.Done) ExpansionsDropped++;
+                    takeScratch.Add(id);
+                }
+            }
+            foreach (int id in takeScratch) takes.Remove(id);
         }
 
         /// <summary>Claims of Builders that died, and of old goal planner goals that ended, are let go (the commander's are the Builder executor's).</summary>

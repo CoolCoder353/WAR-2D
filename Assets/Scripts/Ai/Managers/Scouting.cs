@@ -73,15 +73,20 @@ namespace WAR2D.Ai
                 if (double.IsNaN(s.Start)) s.Start = ai.Now;
             }
             float2 at = (float2)s.At + 0.5f;
-            if (ai.Board.LastSeenAt(s.At) > r.Started || view.FogAt(at) == 2)
+            if (ai.Board.LastSeenAt(s.At) > o.Started || view.FogAt(at) == 2)
             {
                 runs.Remove(s.Handle);
                 s.Finish = ai.Now;
                 return StepState.Done;
             }
+            UnitConfig config = state.UnitOf(UnitType.Scout);
+            float speed = config != null && config.MoveSpeed > 0f ? config.MoveSpeed : 4f;
+            float budget = ai.Config.Play.ScoutStopSeconds + math.distance(state.Home, at) / speed;
             int index = r.Scout != 0 ? IndexOf(view, r.Scout) : -1;
             if (index < 0)
             {
+                // No Scout has come (none to be had, or it keeps dying): the same budget from home.
+                if (ai.Now - r.Started > budget) return Fail(ai, s, r);
                 r.Scout = 0;
                 index = PickScout(view, state, at, s.Handle);
                 if (index < 0)
@@ -96,15 +101,7 @@ namespace WAR2D.Ai
             }
             AiUnit u = view.OwnUnits[index];
             state.Scouts.Add(u.Id);
-            UnitConfig config = state.UnitOf(u.Type);
-            float speed = config != null && config.MoveSpeed > 0f ? config.MoveSpeed : 4f;
-            if (ai.Now - r.Started > math.distance(u.Position, at) / speed + ai.Config.Play.ScoutStopSeconds + math.distance(state.Home, at) / speed)
-            {
-                runs.Remove(s.Handle);
-                ScoutStepsFailed++;
-                ai.Log.Add(ai.Now, AiLogKind.Order, "Scouting", s.Handle, s.At, () => $"scout {s.At.x},{s.At.y}: not reached in time, step failed");
-                return StepState.Failed;
-            }
+            if (ai.Now - r.Started > math.distance(u.Position, at) / speed + budget) return Fail(ai, s, r);
             bool same = r.Ordered.Equals(s.At);
             if (!(same && (u.HasOrder || ai.Now - r.OrderedAt < ai.Config.Play.AssignSeconds)))
             {
@@ -115,6 +112,16 @@ namespace WAR2D.Ai
                 r.OrderedAt = ai.Now;
             }
             return StepState.Running;
+        }
+
+        private StepState Fail(AiContext ai, Step s, StepRun r)
+        {
+            runs.Remove(s.Handle);
+            ScoutStepsFailed++;
+            int handle = s.Handle;
+            int2 at = s.At;
+            ai.Log.Add(ai.Now, AiLogKind.Order, "Scouting", handle, at, () => $"scout {at.x},{at.y}: not reached in time, step failed");
+            return StepState.Failed;
         }
 
         /// <summary>Lets go of a step: its Scout is free again (it stands where it is).</summary>

@@ -448,6 +448,37 @@ public class MethodTests
     }
 
     [Test]
+    public void APackagedRegionWhoseMinersAreDestroyedIsUnpackagedAndCountedLost()
+    {
+        // The Economy registers a plan's region as packaged once its Miner and turret stand, and lets it go when they are gone
+        // (Prosper skips packaged regions, so it may propose the region again).
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, new EconomyManager());
+        world.Brain.SetDials(1f, 0f);
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.ThinkNow();
+        AiContext ai = world.Brain.Context;
+        int region = NearestFreeRegion(ai);
+        int2 centre = ai.View.Regions[region].Centre;
+        int miner = world.AddBuilding(world.Ai, BuildingType.Miner, centre);
+        world.AddBuilding(world.Ai, BuildingType.GunTurret, centre + new int2(3, 0));
+        ai.State.PlanRegions[region] = 0;
+        var eco = world.Brain.Manager<EconomyManager>();
+        world.Run(2.0);
+        Assert.That(ai.State.PackagedExpansions.Contains(region), Is.True, "Miner and turret stand: packaged");
+        Assert.That(eco.ExpansionsBuilt, Is.EqualTo(1));
+        Assert.That(eco.ExpansionsLost, Is.Zero);
+
+        world.Buildings.RemoveAll(b => b.Id == miner);
+        world.Run(2.0);
+        Assert.That(ai.State.PackagedExpansions.Contains(region), Is.False, "its Miner is gone: no longer packaged, so Prosper may propose it");
+        Assert.That(eco.ExpansionsLost, Is.EqualTo(1));
+    }
+
+    [Test]
     public void ACommittedTakeRegionWhoseMinerCantBeAffordedEndsAtItsDeadlineAfterCommitMaxSeconds()
     {
         // v0.21.3 §6.1 (Task 5.1 fix): commitment keeps an objective past its deadline only for CommitMaxSeconds after it started.

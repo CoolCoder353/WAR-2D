@@ -279,8 +279,6 @@ namespace WAR2D.Ai
         public float2 ForecastSpot;
         public double ForecastUntil = double.NegativeInfinity;
         public float ForecastStrength;
-        /// <summary>v0.21 part 3 §10: an unsure forecast wants a scouting run now.</summary>
-        public bool RescoutWanted;
         /// <summary>v0.21 part 3 §9: unit-control actions it proposed so far (dev reads).</summary>
         public int ControlActions;
         /// <summary>v0.21 part 3 §12: forces the ally manager asks the force commander for this think (help, a joint push).</summary>

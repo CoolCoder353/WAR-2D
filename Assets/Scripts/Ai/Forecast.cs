@@ -121,7 +121,6 @@ namespace WAR2D.Ai
 
         private void Forecast(AiContext ai, TeamView view, AiState state)
         {
-            AiCommanderConfig cfg = ai.Config.Commander;
             forecasts.Clear();
             Force own = AiForces.Own(ai);
             float memory = ai.Config.Brain.ArmyMemorySeconds * ai.Difficulty.ArmyMemoryScale;
@@ -171,7 +170,6 @@ namespace WAR2D.Ai
                     ai.Log.Add(ai.Now, AiLogKind.Forecast, "Forecast", f.Owner, (int2)math.floor(f.Spot),
                         () => $"{shown.Owner} expected in {shown.When - ai.Now:0} s by lane {shown.Lane}, {shown.Strength:0} strong, {shown.Confidence:0.00} sure");
                 }
-                if (f.Confidence < cfg.ForecastConfidence) state.RescoutWanted = true;
             }
             // Forecasts whose window passed with no attack: logged, the next estimate goes on.
             foreach (KeyValuePair<int, double> w in new List<KeyValuePair<int, double>>(windowEnds))
