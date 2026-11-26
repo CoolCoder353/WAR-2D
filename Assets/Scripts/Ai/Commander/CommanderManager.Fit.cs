@@ -170,14 +170,16 @@ namespace WAR2D.Ai
             for (int i = 0; i < plan.Steps.Count; i++)
             {
                 Step s = plan.Steps[i];
-                if (!s.Done && s.State != StepState.Running) { s.Start = double.NaN; s.Finish = double.NaN; }
+                if (!s.Done && s.State != StepState.Running) { s.Start = double.NaN; s.Finish = double.NaN; s.Reserved = false; }
             }
         }
 
         /// <summary>
         /// Reserves a plan's steps not yet done, in order: each at the earliest time after the step it follows. A running
         /// step's money is spent: it holds only its Builders, producer and strength for what is left of its estimate. A
-        /// planned Miner adds its income from its finish. Returns the last finish, or NaN when a step doesn't fit.
+        /// planned Miner adds its income from its finish. A step that can't start inside the horizon is estimated only (after
+        /// the step it follows) and doesn't count against the fit. Returns the last finish (estimates included), or NaN when
+        /// a step that starts inside the horizon doesn't fit.
         /// </summary>
         private double Reserve(AiContext ai, Plan plan, bool apply)
         {
@@ -203,10 +205,20 @@ namespace WAR2D.Ai
                     last = math.max(last, end);
                     continue;
                 }
+                if (!projection.Within(notBefore))
+                {
+                    // Starts past the horizon: estimated after the step it follows, unchecked and unreserved (not a fit
+                    // failure); a later think reserves it once it comes inside.
+                    double estimate = notBefore + s.Needs.Seconds;
+                    if (apply) { s.Start = notBefore; s.Finish = estimate; s.Reserved = false; }
+                    finishes[i] = estimate;
+                    last = math.max(last, estimate);
+                    continue;
+                }
                 double start = projection.TryReserve(s.Needs, notBefore);
                 if (double.IsNaN(start)) return double.NaN;
                 double finish = start + s.Needs.Seconds;
-                if (apply) { s.Start = start; s.Finish = finish; }
+                if (apply) { s.Start = start; s.Finish = finish; s.Reserved = true; }
                 if (s.Kind == StepKind.Place && s.Building == BuildingType.Miner) projection.AddIncome(finish, ai.Game.Resources.MiningRate);
                 else if (s.Kind == StepKind.Place && SpawnerRules.IsProducer(s.Building) && s.Building != BuildingType.Base) projection.AddProducer(finish, s.Building);
                 finishes[i] = finish;

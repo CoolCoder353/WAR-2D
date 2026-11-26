@@ -28,6 +28,7 @@ public class CommanderLoopTests
         public float W = 1f;
         public int Steps = 2;
         public float Money = 0f;
+        public float Seconds = 5f;
         public readonly Flag Flag = new Flag();
         public ObjectiveKind Kind = ObjectiveKind.Know;
         public ObjectiveKind For => Kind;
@@ -36,7 +37,7 @@ public class CommanderLoopTests
         public Plan Build(AiContext ai, Objective o)
         {
             var p = new Plan(this);
-            for (int i = 0; i < Steps; i++) p.Add(new Step { Kind = StepKind.Scout, After = i - 1, Needs = new Needs { Money = Money, Seconds = 5f }, ShareKey = 100 + i, Text = $"step {i}" });
+            for (int i = 0; i < Steps; i++) p.Add(new Step { Kind = StepKind.Scout, After = i - 1, Needs = new Needs { Money = Money, Seconds = Seconds }, ShareKey = 100 + i, Text = $"step {i}" });
             return p;
         }
         public IReadOnlyList<IAssumption> Assumptions => new IAssumption[] { Flag };
@@ -163,6 +164,42 @@ public class CommanderLoopTests
         world.Run(6.0);
         Assert.AreEqual(0, exec.Runs);
         Assert.Greater(c.Projection.Failures, 0);
+    }
+
+    [Test]
+    public void APlanLongerThanTheHorizonStarts()
+    {
+        var (world, c, exec, a, _) = Setup();
+        exec.Result = StepState.Running;
+        a.Steps = 3; a.Seconds = 120f; // 360 s against a 240 s horizon
+        world.Run(1.0);
+        Objective o = c.Find(ObjectiveKind.Know);
+        Assert.NotNull(o);
+        Assert.NotNull(o.Plan, "a plan whose last step starts past the horizon still fits");
+        Assert.AreEqual("A", o.Plan.Method.Name);
+        Assert.AreEqual(StepState.Running, o.Plan.Steps[0].State, "its first step was dispatched");
+        Assert.Greater(exec.Runs, 0);
+        Assert.AreEqual(0, c.Projection.Failures, "a step past the horizon is not a fit failure");
+        Assert.That(o.Deadline - o.Started, Is.GreaterThan(360.0), "the deadline counts the estimated last step");
+    }
+
+    [Test]
+    public void AStepPastTheHorizonIsEstimatedThenReserved()
+    {
+        var (world, c, exec, a, _) = Setup();
+        exec.Result = StepState.Running;
+        a.Steps = 3; a.Seconds = 120f;
+        world.Run(1.0);
+        Plan plan = c.Find(ObjectiveKind.Know).Plan;
+        Step second = plan.Steps[1], third = plan.Steps[2];
+        Assert.True(second.Reserved, "the second step starts inside the horizon");
+        Assert.False(third.Reserved, "the third starts past it: estimated only");
+        Assert.AreEqual(second.Finish, third.Start, 1e-6, "estimated right after the step it follows");
+        Assert.AreEqual(third.Start + 120.0, third.Finish, 1e-6);
+        world.Run(20.0); // its start comes inside the horizon
+        Assert.True(third.Reserved, "reserved once it falls inside the horizon");
+        Assert.AreEqual(StepState.Running, plan.Steps[0].State);
+        Assert.AreSame(plan, c.Find(ObjectiveKind.Know).Plan);
     }
 
     // ---- v0.21.3 Task 3.4: ambitions (need phase 4's methods: Task 4.9 removes the ignores) ----

@@ -99,9 +99,16 @@ namespace WAR2D.Ai
                 if (_now + b * (double)BucketSeconds >= at - 1e-6) arr[b] += BucketSeconds;
         }
 
+        /// <summary>True when a step that may start no sooner than <paramref name="notBefore"/> can start inside the horizon (its first bucket is in it).</summary>
+        public bool Within(double notBefore) =>
+            notBefore < _now + Buckets * (double)BucketSeconds && FirstBucket(notBefore) < Buckets;
+
+        private int FirstBucket(double notBefore) => Math.Max(0, (int)Math.Ceiling((notBefore - _now) / BucketSeconds - 1e-6));
+
         /// <summary>
         /// Reserves a step's needs at the earliest time at or after <paramref name="notBefore"/> where every bucket it spans
-        /// has them; returns the start time, or NaN when it doesn't fit inside the horizon. <c>Needs.Strength &gt; 0</c> is
+        /// inside the horizon has them (a step that runs past the horizon holds only the buckets inside it); returns the
+        /// start time, or NaN when it can't start inside the horizon. <c>Needs.Strength &gt; 0</c> is
         /// strength held while the step runs; <c>Strength &lt; 0</c> is strength the step adds from its finish on.
         /// <c>Needs.Producer</c> (unless None) consumes <c>Needs.Seconds</c> producer-seconds over the span.
         /// </summary>
@@ -114,8 +121,7 @@ namespace WAR2D.Ai
                 return double.NaN;
             }
             int span = Math.Max(1, (int)Math.Ceiling(needs.Seconds / BucketSeconds - 1e-6));
-            int first = (int)Math.Ceiling((notBefore - _now) / BucketSeconds - 1e-6);
-            if (first < 0) first = 0;
+            int first = FirstBucket(notBefore);
 
             bool usesProducer = needs.Producer != BuildingType.None && needs.Seconds > 0f;
             float[] prod = null;
@@ -126,24 +132,25 @@ namespace WAR2D.Ai
             }
             float perBucketProd = usesProducer ? needs.Seconds / span : 0f;
 
-            for (int b = first; b + span <= Buckets; b++)
+            for (int b = first; b < Buckets; b++)
             {
-                if (!Fits(needs, b, span, prod, perBucketProd)) continue;
-                Commit(needs, b, span, prod, perBucketProd);
+                int len = Math.Min(span, Buckets - b);
+                if (!Fits(needs, b, len, prod, perBucketProd)) continue;
+                Commit(needs, b, span, len, prod, perBucketProd);
                 return _now + b * (double)BucketSeconds;
             }
             _failures++;
             return double.NaN;
         }
 
-        private bool Fits(in Needs needs, int b, int span, float[] prod, float perBucketProd)
+        private bool Fits(in Needs needs, int b, int len, float[] prod, float perBucketProd)
         {
             if (needs.Money > 0f)
             {
                 for (int i = b; i < Buckets; i++)
                     if (_money[i] < needs.Money) return false;
             }
-            for (int i = b; i < b + span; i++)
+            for (int i = b; i < b + len; i++)
             {
                 if (needs.Builders > 0 && _builders[i] < needs.Builders) return false;
                 if (prod != null && prod[i] + 1e-4f < perBucketProd) return false;
@@ -152,12 +159,12 @@ namespace WAR2D.Ai
             return true;
         }
 
-        private void Commit(in Needs needs, int b, int span, float[] prod, float perBucketProd)
+        private void Commit(in Needs needs, int b, int span, int len, float[] prod, float perBucketProd)
         {
             if (needs.Money > 0f)
                 for (int i = b; i < Buckets; i++) _money[i] -= needs.Money;
             float work = needs.BuilderSeconds / span;
-            for (int i = b; i < b + span; i++)
+            for (int i = b; i < b + len; i++)
             {
                 if (needs.Builders > 0) _builders[i] -= needs.Builders;
                 if (prod != null) prod[i] -= perBucketProd;

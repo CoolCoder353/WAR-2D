@@ -45,6 +45,17 @@ public class ProjectionTests
     }
 
     [Test]
+    public void AStepRunningPastTheHorizonHoldsTheBucketsInsideIt()
+    {
+        Projection p = Fresh(bank: 10000f, builders: 1);
+        Assert.AreEqual(200, p.TryReserve(new Needs { Builders = 1, Seconds = 60f }, 200), 1e-6); // 200–260 against a 240 s horizon
+        Assert.AreEqual(0, p.BuildersAt(230));
+        Assert.AreEqual(0, p.Failures);
+        Assert.False(p.Within(240));
+        Assert.True(p.Within(230));
+    }
+
+    [Test]
     public void BeyondTheHorizonDoesNotFit()
     {
         Projection p = Fresh(bank: 0f, income: 1f);

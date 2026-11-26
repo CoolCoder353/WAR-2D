@@ -375,7 +375,7 @@ namespace WAR2D.Ai
                 if (o.Plan == null) continue;
                 foreach (Step s in o.Plan.Steps)
                 {
-                    string when = double.IsNaN(s.Start) ? "unfitted" : $"{s.Start - now:0}–{s.Finish - now:0} s";
+                    string when = double.IsNaN(s.Start) ? "unfitted" : $"{s.Start - now:0}–{s.Finish - now:0} s{(s.Reserved || s.State == StepState.Running ? "" : " (estimated)")}";
                     into.Add($"  {s.Kind} {s.Text}: {s.State}, {when}");
                 }
             }

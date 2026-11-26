@@ -50,6 +50,11 @@ namespace WAR2D.Ai
         public int Fails;
         /// <summary>A short text for the log.</summary>
         public string Text = "";
+        /// <summary>
+        /// True when the last fit reserved its needs in the projection; false when its start fell past the horizon and its
+        /// Start and Finish are only estimated after the step it follows (it is reserved once it comes inside).
+        /// </summary>
+        public bool Reserved;
         /// <summary>True when the step is done.</summary>
         public bool Done => State == StepState.Done;
     }
