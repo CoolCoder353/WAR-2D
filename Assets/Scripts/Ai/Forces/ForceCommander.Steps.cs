@@ -30,7 +30,11 @@ namespace WAR2D.Ai
     public sealed partial class ForceCommander
     {
         private readonly Dictionary<int, March> marches = new Dictionary<int, March>();
-        private readonly List<(int id, float d, bool fast)> candidates = new List<(int, float, bool)>(128);
+        /// <summary>Free units a FormForce may take: id, distance² to its spot, to the gathering point, fast, value.</summary>
+        private readonly List<(int id, float d, float g, bool fast, float v)> candidates = new List<(int, float, float, bool, float)>(128);
+        private static readonly System.Comparison<(int id, float d, float g, bool fast, float v)> NearSpot = (a, b) => a.d.CompareTo(b.d);
+        private static readonly System.Comparison<(int id, float d, float g, bool fast, float v)> NearGather = (a, b) => a.g.CompareTo(b.g);
+        private static readonly System.Predicate<(int id, float d, float g, bool fast, float v)> Slow = x => !x.fast;
         private readonly List<int> dropped = new List<int>(32);
         private int nextMarch = 1;
         private double refreshed = double.NaN;
@@ -68,6 +72,12 @@ namespace WAR2D.Ai
             marches.Remove(s.Handle);
             Untake(ForceIdOf(o, s), o.Id);
         }
+
+        /// <summary>
+        /// The one proposal key of a force's whole-force orders (its Moves, its attack's stage, march and engage orders, a
+        /// retreat, its release), so the latest order replaces a waiting one, as part 3's single Army key did.
+        /// </summary>
+        internal static int OrderKey(ForceGroup f) => AiKeys.Of(AiKeys.Army, 7000 + f.Id);
 
         // ---- lookups (the Army manager and the assumptions use these too) ----
 
@@ -172,6 +182,8 @@ namespace WAR2D.Ai
             if (index < 0) { why = "its plan no longer has it"; return true; }
             Step form = plan.Steps[index];
             if (f.Units.Count == 0 && form.Done) { why = "no units left"; return true; }
+            // A force carried over a method switch (KeepDone) becomes the new method's kind (a Raid's force for a Post).
+            f.Kind = KindFor(owner, form);
             bool later = false, used = false;
             for (int i = index + 1; i < plan.Steps.Count; i++)
             {
@@ -196,6 +208,7 @@ namespace WAR2D.Ai
                     Since = ai.Now, Stage = ForceStage.Gather, Stage2 = (float2)s.At + 0.5f,
                 };
                 f.Squad = FreeSquad();
+                f.Text = "forming";
                 forces.Add(f);
                 s.Handle = f.Id;
                 Formed.TryGetValue(f.Kind, out int n);
@@ -209,17 +222,25 @@ namespace WAR2D.Ai
             f.Strength = AiForces.Own(ai, f.Units).Value;
             foreach (int id in f.Units) ai.State.Tasked.Add(id);
             if (f.Units.Count != before) f.SquadDirty = true;
-            bool formed = f.Strength >= wanted || (spent && f.Units.Count > 0);
-            f.Text = formed ? $"formed for objective {o.Id}" : $"forming for objective {o.Id}";
+            bool formed = f.Strength >= wanted || (spent && f.Units.Count > 0 && f.Strength >= wanted * SpentShare(ai, f));
             if (formed)
             {
                 f.Stage = ForceStage.Wait;
+                f.Text = "formed";
                 ForceGroup shown = f;
                 ai.Log.Add(ai.Now, AiLogKind.Force, "Forces", f.Id, o.At, () => $"{shown.Kind} force {shown.Id} for objective {shown.Objective}: {shown.Units.Count} units ({shown.Strength:0} of {shown.Wanted:0} wanted)");
                 return StepState.Done;
             }
             return StepState.Running;
         }
+
+        /// <summary>
+        /// The share of its wanted strength a force must have to go when the pool is spent: a Destroy base's Main force
+        /// <c>RetreatAdvantage</c> / <c>AttackAdvantage</c> (under that it would be past its retreat line on arrival, so it
+        /// waits for the units being made); any other force goes with what the pool had (0).
+        /// </summary>
+        private static float SpentShare(AiContext ai, ForceGroup f) =>
+            f.Kind == ForceKind.Main ? math.max(0f, ai.Policy.RetreatAdvantage) / math.max(1e-3f, ai.Policy.AttackAdvantage) : 0f;
 
         /// <summary>The kind of force an objective's FormForce makes.</summary>
         private static ForceKind KindFor(Objective o, Step s)
@@ -249,6 +270,7 @@ namespace WAR2D.Ai
             bool main = f.Kind == ForceKind.Main;
             bool fastWanted = f.Kind == ForceKind.Raid || f.Kind == ForceKind.Post;
             float minSpeed = ai.Policy.RaidMinSpeed;
+            float2 gather = state.HasGatherPoint ? (float2)state.GatherPoint + 0.5f : state.Home;
             candidates.Clear();
             int fastCount = 0;
             foreach (int i in state.Combat)
@@ -259,10 +281,11 @@ namespace WAR2D.Ai
                 UnitConfig c = state.UnitOf(u.Type);
                 bool fast = c != null && c.MoveSpeed >= minSpeed;
                 if (fast) fastCount++;
-                candidates.Add((u.Id, math.distancesq(u.Position, at), fast));
+                // Its value as the fight model counts it (Force.Value: cost × health share), so the sum is what Own would give.
+                candidates.Add((u.Id, math.distancesq(u.Position, at), math.distancesq(u.Position, gather), fast, StrengthEstimate.Of(ai.Game, u)));
             }
             // A raid or a post takes its fast units while it has any.
-            if (fastWanted && fastCount > 0) candidates.RemoveAll(x => !x.fast);
+            if (fastWanted && fastCount > 0) candidates.RemoveAll(Slow);
             if (candidates.Count == 0) return true;
             int most = candidates.Count;
             if (main) KeepHomeGuard(ai);
@@ -273,14 +296,14 @@ namespace WAR2D.Ai
                 if (f.Units.Count == 0) most = math.max(1, most);
             }
             if (candidates.Count == 0 || most <= 0) return true;
-            candidates.Sort((a, b) => a.d.CompareTo(b.d));
+            candidates.Sort(NearSpot);
             int added = 0;
-            foreach (var (id, _, _) in candidates)
+            foreach (var c in candidates)
             {
                 if (have >= wanted || added >= most) break;
-                f.Units.Add(id);
+                f.Units.Add(c.id);
                 added++;
-                have = AiForces.Own(ai, f.Units).Value;
+                have += c.v;
             }
             return added >= candidates.Count || added >= most;
         }
@@ -293,21 +316,14 @@ namespace WAR2D.Ai
         {
             AiPolicyConfig policy = ai.Policy;
             if (policy.HomeGuardShare <= 0f || ai.Now - ai.Board.LastBaseThreat > policy.HomeGuardSeconds || candidates.Count < 2) return;
-            float2 gather = ai.State.HasGatherPoint ? (float2)ai.State.GatherPoint + 0.5f : ai.State.Home;
             float total = 0f;
-            foreach (var (id, _, _) in candidates) total += ValueOf(ai, id);
-            candidates.Sort((a, b) => math.distancesq(PositionOf(ai, a.id), gather).CompareTo(math.distancesq(PositionOf(ai, b.id), gather)));
+            foreach (var c in candidates) total += c.v;
+            candidates.Sort(NearGather);
             float kept = 0f, keep = total * policy.HomeGuardShare;
             int k = 0;
-            while (k < candidates.Count - 1 && kept < keep) kept += ValueOf(ai, candidates[k++].id);
+            while (k < candidates.Count - 1 && kept < keep) kept += candidates[k++].v;
             candidates.RemoveRange(0, k);
         }
-
-        private static float ValueOf(AiContext ai, int id) =>
-            ai.State.UnitIndex.TryGetValue(id, out int i) && i < ai.View.OwnUnits.Count ? StrengthEstimate.Of(ai.Game, ai.View.OwnUnits[i]) : 0f;
-
-        private static float2 PositionOf(AiContext ai, int id) =>
-            ai.State.UnitIndex.TryGetValue(id, out int i) && i < ai.View.OwnUnits.Count ? ai.View.OwnUnits[i].Position : ai.State.Home;
 
         /// <summary>
         /// A lost force's step is tried again with a new one: the FormForce it follows is due again (the empty force goes).
@@ -337,11 +353,17 @@ namespace WAR2D.Ai
                 ReForm(ai, o, s);
                 return StepState.Failed;
             }
-            if (!Drive(f, o, s)) { marches.Remove(s.Handle); return StepState.Failed; }
+            if (!Drive(f, o, s))
+            {
+                marches.Remove(s.Handle);
+                // A Recall holds its force: the objective's own Move waits (no failure) and marches anew once it comes back;
+                // another Recall's step can't have it.
+                return s.ForceId != 0 ? StepState.Failed : StepState.Running;
+            }
             f.DrivenAt = ai.Now;
             AiPlayConfig play = ai.Config.Play;
             bool home = math.distancesq((float2)s.At + 0.5f, ai.State.Home) <= play.BaseRadius * play.BaseRadius;
-            int key = AiKeys.Of(AiKeys.Army, 7000 + f.Id);
+            int key = OrderKey(f);
             if (march == null)
             {
                 // A retreating force gets home before it sets off again (unless home is where it goes).
@@ -396,8 +418,8 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// Whether this step may drive the force: a Recall's step (it names the force) takes it over; any other fails while a
-        /// Recall holds its force.
+        /// Whether this step may drive the force: a Recall's step (it names the force) takes it over; its own objective's steps
+        /// wait while a Recall holds it.
         /// </summary>
         internal static bool Drive(ForceGroup f, Objective o, Step s)
         {
@@ -443,7 +465,7 @@ namespace WAR2D.Ai
             ids.Clear();
             ids.AddRange(f.Units);
             int2 to = ai.State.HasGatherPoint ? ai.State.GatherPoint : (int2)math.floor(ai.State.Home);
-            if (ids.Count > 0) ai.Propose(AiPriority.High + 5f, AiAction.OrderUnits(ids, OrderKind.Move, to), AiKeys.Of(AiKeys.Army, 7000 + f.Id));
+            if (ids.Count > 0) ai.Propose(AiPriority.High + 5f, AiAction.OrderUnits(ids, OrderKind.Move, to), OrderKey(f));
             ForceGroup shown = f;
             ai.Log.Add(ai.Now, AiLogKind.Force, "Forces", f.Id, f.Target, () => $"{shown.Kind} force {shown.Id} retreats: {shown.Text}");
         }
@@ -477,7 +499,7 @@ namespace WAR2D.Ai
         // ---- between steps ----
 
         /// <summary>
-        /// A post (part 3's posts) holds its spot: from a fight it is losing it falls back and avoids the spot; else it
+        /// A post (part 3's posts) holds its spot: from a fight it is losing it falls back; else it
         /// attack-moves onto the enemy Builder, blueprint or Miner it sees nearest the spot within <c>PostRadius</c>, and
         /// units that strayed come back.
         /// </summary>
@@ -489,7 +511,6 @@ namespace WAR2D.Ai
             Force theirs = AiForces.EnemyNear(ai, site, radius + ai.Config.Play.ArmyRadius * 0.5f);
             if (!theirs.Empty && AiForces.Advantage(ai, ours, theirs) < 1f)
             {
-                ai.Board.Avoid(f.Station, ai.Now + ai.Policy.AvoidSeconds);
                 Retreat(ai, f, "its post is lost");
                 return;
             }
@@ -515,7 +536,7 @@ namespace WAR2D.Ai
             foreach (AiUnit u in view.OwnUnits)
                 if (f.Units.Contains(u.Id) && (attack || (!u.HasOrder && math.distancesq(u.Position, site) > r2 * 0.25f))) ids.Add(u.Id);
             if (ids.Count == 0) return;
-            ai.Propose(AiPriority.Normal - 2f, AiAction.OrderUnits(ids, OrderKind.AttackMove, goal), AiKeys.Of(AiKeys.Post, 9000 + f.Id));
+            ai.Propose(AiPriority.Normal - 2f, AiAction.OrderUnits(ids, OrderKind.AttackMove, goal), OrderKey(f));
             f.OrderedAt = ai.Now;
             f.Text = attack ? $"denying {goal.x},{goal.y}" : $"holding {f.Station.x},{f.Station.y}";
         }
@@ -531,7 +552,7 @@ namespace WAR2D.Ai
             foreach (AiUnit u in view.OwnUnits)
                 if (f.Units.Contains(u.Id) && !u.HasOrder && math.distancesq(u.Position, post) > r2) ids.Add(u.Id);
             if (ids.Count == 0) return;
-            ai.Propose(AiPriority.Normal - 2f, AiAction.OrderUnits(ids, OrderKind.AttackMove, f.Station), AiKeys.Of(AiKeys.Army, 7000 + f.Id));
+            ai.Propose(AiPriority.Normal - 2f, AiAction.OrderUnits(ids, OrderKind.AttackMove, f.Station), OrderKey(f));
             f.OrderedAt = ai.Now;
         }
     }

@@ -22,16 +22,22 @@ namespace WAR2D.Ai
     /// <item><b>Failed</b>: on a retreat (on attentive thinks: the fight lost under <c>RetreatAdvantage</c>, unless only its
     /// vanguard is, which regroups once a target; or bleeding: <c>RetreatLossShare</c> of its worth lost while killing less
     /// than <c>BadTrade</c> of that; a Timing mistake misses the check; maxed out it fights on), when the target isn't reached
-    /// in <c>MarchSeconds</c> (or its march's time) or a breach doesn't open in <c>BreachSeconds</c> (it gives the place up for
-    /// <c>AvoidSeconds</c>), when its force is lost (its FormForce forms a new one), or while a Recall holds its force. A
-    /// retreating force gets home before the step is tried again.</item>
+    /// in <c>MarchSeconds</c> (or its march's time) or a breach doesn't open in <c>BreachSeconds</c> (it gives the place up),
+    /// or when its force is lost (its FormForce forms a new one). A retreating force gets home before the step is tried
+    /// again.</item>
+    /// <item><b>A Recall</b> holding its force: the step waits (Running, no failure); its run stops without a lesson, and
+    /// when the force comes back the plan resumes from the Move before the attack.</item>
     /// </list>
-    /// Each Destroy base or Strike attack's trade (from the kill ledger) moves its caution and teaches its attack memory.
+    /// Each run keeps its own ledger: its force's losses (its worth at the start and the reinforcements it took in, less the
+    /// worth of its units alive and those let go as stragglers) against the enemy's (what its side saw die meanwhile). Only a
+    /// Destroy base's Main force learns from it (caution, bad trades in a row, its attack memory), as part 3's main attack did.
     /// </summary>
     public sealed partial class ArmyManager
     {
         private readonly Dictionary<int, AttackRun> runs = new Dictionary<int, AttackRun>();
         private readonly List<int> runScratch = new List<int>(4);
+        /// <summary>Attack steps whose run a Recall stopped: they resume from their Move once the force is back.</summary>
+        private readonly HashSet<Step> recalled = new HashSet<Step>();
         private int nextRun = 1;
         /// <summary>The run its readouts show (a Destroy base's Main force's, the biggest; raids and responses aren't its push), as of its last think.</summary>
         private AttackRun main;
@@ -55,6 +61,7 @@ namespace WAR2D.Ai
         public void Release(AiContext ai, Objective o, Step s)
         {
             if (runs.TryGetValue(s.Handle, out AttackRun run)) Stop(ai, s, run, "its objective let go of it");
+            recalled.Remove(s);
             if (s.ForceId == 0) return;
             ForceGroup f = ai.Brain?.Manager<ForceCommander>()?.ById(s.ForceId);
             if (f != null && f.TakenBy == o.Id) f.TakenBy = 0;
@@ -71,7 +78,21 @@ namespace WAR2D.Ai
                 forces.ReForm(ai, o, s);
                 return StepState.Failed;
             }
-            if (!ForceCommander.Drive(f, o, s)) { Stop(ai, s, run, "a recall took its force"); return StepState.Failed; }
+            if (!ForceCommander.Drive(f, o, s))
+            {
+                // Another Recall holds the force a Recall names: that Recall's step can't have it.
+                if (s.ForceId != 0) { Stop(ai, s, run, "another recall holds its force"); return StepState.Failed; }
+                // A Recall holds its own objective's force: the step waits; its run stops once, without a lesson.
+                Stop(ai, s, run, "a recall took its force", learn: false);
+                recalled.Add(s);
+                return StepState.Running;
+            }
+            if (recalled.Remove(s))
+            {
+                // The force is back: the plan resumes from the Move before this attack (it marches again first).
+                Step move = MoveBefore(o, s);
+                if (move != null) { move.State = StepState.Due; return StepState.Waiting; }
+            }
             f.DrivenAt = ai.Now;
             if (run == null || run.Force != f)
             {
@@ -99,10 +120,25 @@ namespace WAR2D.Ai
             return StepState.Done;
         }
 
-        private void Stop(AiContext ai, Step s, AttackRun run, string why)
+        /// <summary>The Move an Attack step follows in its plan (back along its steps, not past a FormForce), or null.</summary>
+        private static Step MoveBefore(Objective o, Step s)
+        {
+            Plan plan = o?.Plan;
+            if (plan == null || !plan.Steps.Contains(s)) return null;
+            for (int i = s.After, guard = 0; i >= 0 && i < plan.Steps.Count && guard < plan.Steps.Count; guard++)
+            {
+                Step p = plan.Steps[i];
+                if (p.Kind == StepKind.Move) return p;
+                if (p.Kind == StepKind.FormForce) return null;
+                i = p.After;
+            }
+            return null;
+        }
+
+        private void Stop(AiContext ai, Step s, AttackRun run, string why, bool learn = true)
         {
             if (run == null) return;
-            run.End(ai, why);
+            run.End(ai, why, learn);
             runs.Remove(s.Handle);
             if (main == run) main = null;
         }
@@ -131,7 +167,7 @@ namespace WAR2D.Ai
             public readonly ForceGroup Force;
             private readonly Objective o;
             private readonly Aim aim;
-            /// <summary>Destroy base and Strike attacks teach it (caution, memory); a defence doesn't.</summary>
+            /// <summary>Only a Destroy base's Main force teaches it (caution, bad trades, memory); raids, probes, responses and strikes don't.</summary>
             private readonly bool learns;
             /// <summary>Only a Destroy base's attack breaks walls in its way.</summary>
             private readonly bool breaches;
@@ -162,7 +198,8 @@ namespace WAR2D.Ai
             /// <summary>The target it last regrouped for: one regroup per target, then it fights.</summary>
             private int2 regroupedFor = new int2(int.MinValue, int.MinValue);
             private bool recording, recordTurrets;
-            private float recordEnemyLost, recordOwnLost, recordValue;
+            /// <summary>Its ledger: what its side saw of the enemy die before it; its force's worth at the start, taken in, let go.</summary>
+            private float recordEnemyLost, startWorth, addedWorth, letGoWorth;
             private int2 recordTarget;
             private int recordRegion = -1, recordSector;
             private readonly List<int> spotters = new List<int>(4), dropped = new List<int>(16);
@@ -180,7 +217,7 @@ namespace WAR2D.Ai
                 Force = force;
                 this.o = o;
                 keyId = 6000 + force.Id;
-                learns = o.Kind == ObjectiveKind.DestroyBase || o.Kind == ObjectiveKind.Strike;
+                learns = o.Kind == ObjectiveKind.DestroyBase && force.Kind == ForceKind.Main;
                 breaches = o.Kind == ObjectiveKind.DestroyBase;
                 reinforces = force.Kind == ForceKind.Main;
                 Target = s.At;
@@ -192,6 +229,9 @@ namespace WAR2D.Ai
             }
 
             private int Key(int kind, int sub = 0) => AiKeys.Of(kind, keyId, sub);
+
+            /// <summary>Its force's one key for whole-force orders (shared with the force commander's Moves, retreats and release).</summary>
+            private int ForceKey => ForceCommander.OrderKey(Force);
 
             /// <summary>True when there is nothing to attack before it starts: the building is gone, the base is, the way is open.</summary>
             public bool Met(AiContext ai)
@@ -212,18 +252,18 @@ namespace WAR2D.Ai
             {
                 targetSince = ai.Now;
                 army.Attacks++;
-                float value = AiForces.Own(ai, Units).Value;
-                StartRecord(ai, Target, value);
+                StartRecord(ai, Target);
                 float2 from = GroupCentre(ai.View, false);
                 army.Note(ai, $"attack ({aim}, objective {o.Id}) from {from.x:F0},{from.y:F0} with {Units.Count}, target {Target.x},{Target.y} building {TargetId != 0}");
                 BeginStage(ai);
             }
 
-            /// <summary>Ends the run without an outcome of its own (released, taken over, its force gone).</summary>
-            public void End(AiContext ai, string why)
+            /// <summary>Ends the run without an outcome of its own (released, taken over, its force gone); <paramref name="learn"/> false: no lesson (a Recall took the force).</summary>
+            public void End(AiContext ai, string why, bool learn = true)
             {
                 if (recording) army.Note(ai, $"attack ({aim}) at {Target.x},{Target.y} ended: {why}");
-                EndRecord(ai, ai.State);
+                if (learn) EndRecord(ai, ai.State);
+                else recording = false;
                 Sieging = false;
                 Breach.Clear();
                 breachReached = double.NaN;
@@ -283,8 +323,8 @@ namespace WAR2D.Ai
                         break;
                 }
 
-                // Not reached in MarchSeconds (walled off, across rock, a ghost it never sees again): it gives the place up for
-                // AvoidSeconds. With a breach, reaching the wall counts (the breach's own clock runs from there).
+                // Not reached in MarchSeconds (walled off, across rock, a ghost it never sees again): it gives the place up (the
+                // step fails; the plan repairs or switches). With a breach, reaching the wall counts (the breach's own clock runs from there).
                 float limit = math.max(play.MarchSeconds, marching ? march.Limit : 0f);
                 if (ai.Now - targetSince > limit && double.IsNaN(breachReached) && math.distancesq(FrontCentre(view, state, play.ArmyRadius), (float2)Goal + 0.5f) > r2)
                 {
@@ -321,7 +361,7 @@ namespace WAR2D.Ai
                         Engaged = false;
                         Sieging = false;
                         marching = true;
-                        march.Begin(ai, Units, body, stage, OrderKind.Move, play.StageSeconds, AiPriority.High, Key(AiKeys.Army));
+                        march.Begin(ai, Units, body, stage, OrderKind.Move, play.StageSeconds, AiPriority.High, ForceKey);
                         orderedAt[AiKeys.Army] = ai.Now;
                         return Outcome.Running;
                     }
@@ -329,8 +369,8 @@ namespace WAR2D.Ai
                     bool wholeWins = regroupedFor.Equals(Target) && allAdvantage >= retreatAt;
                     // 2026-11-23: an attack bleeding at a bad trade (a share of its worth lost, killing less than BadTrade of
                     // that) pulls back before it is spent, whatever the fight model says.
-                    float lostSoFar = ai.Board.OwnLost - recordOwnLost, killedSoFar = ai.Board.EnemyLost - recordEnemyLost;
-                    bool bleeding = recording && Engaged && lostSoFar >= play.RetreatLossShare * recordValue && killedSoFar < ai.Policy.BadTrade * lostSoFar;
+                    float lostSoFar = OwnLost(ai), killedSoFar = ai.Board.EnemyLost - recordEnemyLost;
+                    bool bleeding = recording && Engaged && lostSoFar >= play.RetreatLossShare * (startWorth + addedWorth) && killedSoFar < ai.Policy.BadTrade * lostSoFar;
                     // A retreat slip (AI overhaul §2.3): it misses this check and fights on.
                     if (!maxed && ((!wholeWins && !theirs.Empty && localAdvantage < retreatAt) || bleeding) && !ai.Mistake(AiMistake.Timing, "retreat check missed"))
                     {
@@ -354,10 +394,11 @@ namespace WAR2D.Ai
                         BeginStage(ai);
                         return Outcome.Running;
                     }
-                    March.Result m = marching ? march.Tick(ai, Units, dropped, AiPriority.Normal, Key(AiKeys.Army)) : March.Result.Arrived;
+                    March.Result m = marching ? march.Tick(ai, Units, dropped, AiPriority.Normal, ForceKey) : March.Result.Arrived;
                     if (dropped.Count > 0)
                     {
                         Force.SquadDirty = true;
+                        letGoWorth += WorthOf(ai, dropped);
                         army.LetGo(ai, dropped, Key(AiKeys.Army, 2));
                     }
                     if (m == March.Result.Lost) { army.Note(ai, "attack over: its march lost everyone"); EndRecord(ai, state); return Outcome.Failed; }
@@ -397,7 +438,7 @@ namespace WAR2D.Ai
                         AiUnit u = view.OwnUnits[i];
                         if (Units.Contains(u.Id) && !u.HasOrder && !(ai.Difficulty.KeepsBacklineBack && IsBackline(u.Type)) && !spotters.Contains(u.Id)) ids.Add(u.Id);
                     }
-                    if (ids.Count > 0 && Due(ai, AiKeys.Army)) ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.AttackMove, Goal), Key(AiKeys.Army));
+                    if (ids.Count > 0 && Due(ai, AiKeys.Army)) ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.AttackMove, Goal), ForceKey);
                 }
                 // Micro (AI overhaul §2.3): on its attentive thinks only.
                 if (!ai.Attentive) return Outcome.Running;
@@ -410,8 +451,9 @@ namespace WAR2D.Ai
             }
 
             /// <summary>
-            /// Gives the place up: for <c>AvoidSeconds</c> it is avoided and not chosen again; the attack memory records the
-            /// side failed (unreached); the force walks home.
+            /// Gives the place up: a Main force's attack memory records the side failed (the cause: unreached, or walls); the
+            /// force walks home. (The plan's NotFailedBefore reads that memory; the blackboard's avoid and unreached lists are
+            /// no longer written: no one reads them since the army stopped choosing targets.)
             /// </summary>
             private void GiveUp(AiContext ai, float2 centre, string why, AttackCause cause)
             {
@@ -419,8 +461,6 @@ namespace WAR2D.Ai
                 army.GiveUps++;
                 if (learns && ai.Difficulty.AttackMemory)
                     army.Memory.Record(ai.State.RegionAt((float2)Target + 0.5f), AttackMemory.Sector(centre, (float2)Target + 0.5f), true, cause, ai.Now);
-                ai.Board.Avoid(Target, ai.Now + ai.Policy.AvoidSeconds);
-                ai.Board.GiveUpOn(Target, ai.Policy.AvoidSeconds);
                 Breach.Clear();
                 breachReached = double.NaN;
                 EndRecord(ai, ai.State);
@@ -474,7 +514,7 @@ namespace WAR2D.Ai
                 }
                 Engaged = false;
                 marching = true;
-                march.Begin(ai, Units, from, stage, OrderKind.AttackMove, play.MarchSeconds, AiPriority.High, Key(AiKeys.Army));
+                march.Begin(ai, Units, from, stage, OrderKind.AttackMove, play.MarchSeconds, AiPriority.High, ForceKey);
                 orderedAt[AiKeys.Army] = ai.Now;
             }
 
@@ -587,7 +627,7 @@ namespace WAR2D.Ai
                     if (c != null && c.Range > turretRange + 1f) ids.Add(u.Id);
                     else if (math.distancesq(u.Position, (float2)stage) > radius * radius * 0.25f) back.Add(u.Id);
                 }
-                if (ids.Count > 0) ai.Propose(AiPriority.High, AiAction.OrderUnits(ids, OrderKind.AttackMove, nearest), Key(AiKeys.Army));
+                if (ids.Count > 0) ai.Propose(AiPriority.High, AiAction.OrderUnits(ids, OrderKind.AttackMove, nearest), ForceKey);
                 if (back.Count > 0) ai.Propose(AiPriority.High, AiAction.OrderUnits(back, OrderKind.Move, stage), Key(AiKeys.Siege));
             }
 
@@ -615,13 +655,14 @@ namespace WAR2D.Ai
 
             // ---- trades (AI overhaul §4.1) ----
 
-            /// <summary>Starts the attack's ledger: the kills and losses so far, its worth, and whether turrets defend the target more than an army.</summary>
-            private void StartRecord(AiContext ai, int2 target, float value)
+            /// <summary>Starts the attack's ledger: the enemy losses seen so far, its force's worth, and whether turrets defend the target more than an army.</summary>
+            private void StartRecord(AiContext ai, int2 target)
             {
                 recording = true;
                 recordEnemyLost = ai.Board.EnemyLost;
-                recordOwnLost = ai.Board.OwnLost;
-                recordValue = value;
+                startWorth = WorthOf(ai, Units);
+                addedWorth = 0f;
+                letGoWorth = 0f;
                 recordTarget = target;
                 // The lesson is about what really defends it: the true records, not its beliefs (v0.21.3 §7).
                 float turrets = AiForces.KnownTurrets(ai, (float2)target + 0.5f, ai.Config.Play.ArmyRadius, TargetOwner, truth: true).Value;
@@ -632,9 +673,10 @@ namespace WAR2D.Ai
             }
 
             /// <summary>
-            /// Ends the attack's ledger: its trade (enemy worth lost over its own) moves its caution, and a bad one marks the
-            /// target avoided (and, when turrets defended it, weighs its counters against turrets more). An attack that never
-            /// really fought (both losses under a tenth of its worth), or a defence, teaches nothing.
+            /// Ends the attack's ledger: its trade (enemy worth lost over its force's own) moves its caution, and a bad one counts
+            /// in its bad-trade streak (and, when turrets defended it, weighs its counters against turrets more); the attack
+            /// memory records the place and side. An attack that never really fought (both losses under a tenth of its worth), or
+            /// one that isn't a Destroy base's Main force, teaches nothing.
             /// </summary>
             private void EndRecord(AiContext ai, AiState state)
             {
@@ -642,8 +684,8 @@ namespace WAR2D.Ai
                 recording = false;
                 if (!learns) return;
                 AiPolicyConfig policy = ai.Policy;
-                float enemy = ai.Board.EnemyLost - recordEnemyLost, own = ai.Board.OwnLost - recordOwnLost;
-                if (enemy + own < 0.1f * recordValue) return;
+                float enemy = ai.Board.EnemyLost - recordEnemyLost, own = OwnLost(ai);
+                if (enemy + own < 0.1f * (startWorth + addedWorth)) return;
                 float trade = enemy / math.max(1f, own);
                 army.LastTrade = trade;
                 string verdict = "even";
@@ -651,7 +693,6 @@ namespace WAR2D.Ai
                 {
                     army.Caution = math.min(policy.MaxCaution, army.Caution * policy.CautionUp);
                     army.BadTradeStreak++;
-                    ai.Board.Avoid(recordTarget, ai.Now + policy.AvoidSeconds);
                     if (recordTurrets) state.TurretCounterBoost = policy.TurretCounterBoost;
                     verdict = "bad";
                 }
@@ -683,7 +724,7 @@ namespace WAR2D.Ai
             {
                 PlanBreach(ai, GroupCentre(view, false));
                 List<int> ids = GroupIds(view, state, ai.Difficulty.KeepsBacklineBack);
-                if (ids.Count > 0) ai.Propose(AiPriority.High, AiAction.OrderUnits(ids, OrderKind.AttackMove, Goal), Key(AiKeys.Army));
+                if (ids.Count > 0) ai.Propose(AiPriority.High, AiAction.OrderUnits(ids, OrderKind.AttackMove, Goal), ForceKey);
                 orderedAt[AiKeys.Army] = ai.Now;
                 if (ai.Difficulty.KeepsBacklineBack) Backline(ai, view, state, GroupCentre(view, true), force);
             }
@@ -750,6 +791,7 @@ namespace WAR2D.Ai
                 if (ids.Count < ai.Config.Play.ReinforceSize) return;
                 // A home guard after a threat at its base stays home (AI overhaul §3.5).
                 if (ai.Policy.HomeGuardShare > 0f && ai.Now - ai.Board.LastBaseThreat <= ai.Policy.HomeGuardSeconds) return;
+                addedWorth += WorthOf(ai, ids);
                 forces.Add(Force, ids);
                 foreach (int id in ids) state.Tasked.Add(id);
                 // They gather behind the front first (2026-11-23: sent at the target, each batch walked into the fight alone);
@@ -823,6 +865,21 @@ namespace WAR2D.Ai
             }
 
             // ---- helpers ----
+
+            /// <summary>
+            /// Its force's losses since it started: its worth then and the reinforcements it took in, less the worth of its units
+            /// alive now (dead ones have left the force) and of those let go as stragglers. Worth is a unit's full cost, as its
+            /// side counts the enemy's losses.
+            /// </summary>
+            private float OwnLost(AiContext ai) => math.max(0f, startWorth + addedWorth - letGoWorth - WorthOf(ai, Units));
+
+            /// <summary>The full cost of its own units among <paramref name="units"/>.</summary>
+            private static float WorthOf(AiContext ai, ICollection<int> units)
+            {
+                float sum = 0f;
+                foreach (AiUnit u in ai.View.OwnUnits) if (units.Contains(u.Id)) sum += StrengthEstimate.Value(ai.Game, u.Type);
+                return sum;
+            }
 
             /// <summary>The centre of the force's units within <paramref name="radius"/> of its unit nearest the target.</summary>
             public float2 FrontCentre(TeamView view, AiState state, float radius)

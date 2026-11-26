@@ -914,6 +914,102 @@ public class MethodTests
         Assert.That(forces.Groups.Any(f => f.Objective == o.Id), Is.False, "its force is let go once the objective is done");
     }
 
+    /// <summary>Runs each objective's ready steps once, as the commander's dispatch does (FormForce and Move: the force commander; Attack: the Army).</summary>
+    private static void RunSteps(AiContext ai, IStepExecutor forces, IStepExecutor army, params Objective[] all)
+    {
+        foreach (Objective o in all)
+        {
+            if (!o.Running) continue;
+            foreach (Step s in o.Plan.Steps)
+            {
+                if (s.State == StepState.Done || s.State == StepState.Failed) continue;
+                if (s.State != StepState.Running && !o.Plan.Ready(s)) { s.State = StepState.Waiting; continue; }
+                StepState r = (s.Kind == StepKind.Attack ? army : forces).Run(ai, o, s);
+                if (r == StepState.Failed) s.Fails++;
+                s.State = r;
+            }
+        }
+    }
+
+    [Test]
+    public void ARecallHoldsTheDestroyBaseForceAndHandsItBackWithNoFailures()
+    {
+        // v0.21.3 Task 5.3 (fix I4): while a Defend's Recall holds a Destroy base's Main force, the Destroy base's steps wait
+        // (Running, no failures, no lesson); handed back, its plan resumes from the Move before its Attack, with the same force.
+        var world = new AiSandbox(256, 5);
+        var forces = new ForceCommander();
+        var army = new ArmyManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, forces, army);
+        world.Brain.SetDials(1f, 0f);
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        float2 site = (float2)world.Sites[0];
+        for (int i = 0; i < 6; i++) world.AddUnit(world.Ai, UnitType.Tank, site + new float2(4f + i, 4f));
+        int2 far = world.Sites.OrderByDescending(x => math.distance((float2)x, site)).First();
+        int hq = world.AddBuilding(world.Enemy, BuildingType.Base, far);
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.SeeAll = true;
+        world.Run(2.0);
+        AiContext ai = world.Brain.Context;
+        Assert.That(ai.Beliefs.Knows(hq), Is.True, "the enemy HQ is believed");
+        int2 homeTile = (int2)math.floor(ai.State.Home);
+
+        // The Destroy base: form all six Tanks, gather just by home, attack the far HQ (the objectives are only listed: no
+        // commander runs here, so no assumption check or method switch gets in the way).
+        var d = new Objective { Id = 50, Kind = ObjectiveKind.DestroyBase, Ambition = AmbitionKind.Eliminate, Owner = world.Enemy, Target = hq, At = far, Value = 1f, State = ObjectiveState.Running, Started = ai.Now };
+        var dp = new Plan(null);
+        float six = 6f * StrengthEstimate.Value(world.Game, UnitType.Tank);
+        int form = MethodBase.Then(dp, new Step { Kind = StepKind.FormForce, At = homeTile, Needs = new Needs { Strength = six }, ShareKey = ShareKeys.Force(d.Id) }, -1);
+        int gather = MethodBase.Then(dp, new Step { Kind = StepKind.Move, At = homeTile + new int2(8, 0) }, form);
+        MethodBase.Then(dp, new Step { Kind = StepKind.Attack, At = far, Target = hq }, gather);
+        d.Plan = dp;
+        ai.Commander.Track(d);
+        Step move = dp.Steps[1], attack = dp.Steps[2];
+        for (int t = 0; t < 10 && attack.State != StepState.Running; t++) { world.Run(1.0); RunSteps(ai, forces, army, d); }
+        Assert.That(attack.State, Is.EqualTo(StepState.Running), $"formed, gathered and attacking ({string.Join(", ", dp.Steps.Select(st => $"{st.Kind} {st.State}"))})");
+        ForceGroup f = forces.ById(dp.Steps[0].Handle);
+        Assert.That(f, Is.Not.Null);
+        Assert.That(f.Kind, Is.EqualTo(ForceKind.Main));
+        Assert.That(f.Units.Count, Is.EqualTo(6));
+        Assert.That(army.Attacks, Is.EqualTo(1));
+
+        // A Recall takes the force home for 30 s.
+        var r = new Objective { Id = 51, Kind = ObjectiveKind.Defend, Ambition = AmbitionKind.Survive, At = homeTile, Value = 2f, State = ObjectiveState.Running, Started = ai.Now };
+        var rp = new Plan(null);
+        MethodBase.Then(rp, new Step { Kind = StepKind.Move, At = homeTile, ForceId = f.Id, Target = d.Id }, -1);
+        r.Plan = rp;
+        ai.Commander.Track(r);
+        double taken = world.Time;
+        while (world.Time - taken < 30.0)
+        {
+            world.Run(1.0);
+            RunSteps(ai, forces, army, r, d);
+            Assert.That(f.TakenBy, Is.EqualTo(r.Id), "the Recall holds the force");
+            Assert.That(attack.State, Is.EqualTo(StepState.Running), "the Destroy base's Attack waits while the force is held");
+        }
+        Assert.That(d.Running, Is.True);
+        Assert.That(dp.Steps.All(st => st.Fails == 0), Is.True, "no failures while held");
+        Assert.That(army.Caution, Is.EqualTo(1f), "the stopped attack taught nothing");
+        Assert.That(army.Retreats, Is.Zero);
+
+        // The Recall ends (its running steps released, as the commander does); the force goes back to the Destroy base.
+        r.State = ObjectiveState.Done;
+        foreach (Step st in rp.Steps) if (st.State == StepState.Running) ((IStepExecutor)forces).Release(ai, r, st);
+        world.Run(1.0); // the force commander's think lets go of a hold whose Recall ended
+        Assert.That(f.TakenBy, Is.Zero, "handed back");
+        RunSteps(ai, forces, army, d);
+        Assert.That(move.State, Is.EqualTo(StepState.Due), "it resumes from its Move");
+        Assert.That(attack.State, Is.EqualTo(StepState.Waiting), "its Attack waits for the Move");
+        for (int t = 0; t < 60 && attack.State != StepState.Running; t++) { world.Run(1.0); RunSteps(ai, forces, army, d); }
+        Assert.That(move.State, Is.EqualTo(StepState.Done), "gathered again");
+        Assert.That(attack.State, Is.EqualTo(StepState.Running), "and attacks again");
+        Assert.That(army.Attacks, Is.EqualTo(2));
+        Assert.That(d.Running, Is.True, "the Destroy base is still running");
+        Assert.That(dp.Steps.All(st => st.Fails == 0), Is.True, "no failures at all");
+        Assert.That(forces.ById(f.Id), Is.SameAs(f), "with the same force");
+    }
+
     // ---- Task 4.9: the library ----
 
     [Test]

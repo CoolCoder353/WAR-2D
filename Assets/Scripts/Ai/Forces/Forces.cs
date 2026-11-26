@@ -265,7 +265,7 @@ namespace WAR2D.Ai
             {
                 ids.Clear();
                 ids.AddRange(f.Units);
-                ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.Move, ai.State.GatherPoint), AiKeys.Of(AiKeys.Army, 9000 + f.Id));
+                ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.Move, ai.State.GatherPoint), OrderKey(f));
             }
         }
 
@@ -401,7 +401,7 @@ namespace WAR2D.Ai
         {
             if (ai.Now - f.OrderedAt < every) return;
             f.OrderedAt = ai.Now;
-            int key = AiKeys.Of(AiKeys.Army, 7000 + f.Id);
+            int key = OrderKey(f);
             if (f.Squad > 0 && !f.SquadDirty) ai.Propose(AiPriority.Normal + 2f, AiAction.OrderSquad(f.Squad, kind, at), key);
             else
             {
