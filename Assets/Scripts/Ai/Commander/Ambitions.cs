@@ -334,11 +334,13 @@ namespace WAR2D.Ai
             float2 bestSpot = default;
             TeamPost bestPost = null;
             bool bestJoin = false;
+            bool homeAttacked = false;
+            if (ai.Alarms != null) foreach (AlarmManager.Alarm a in ai.Alarms.Open) if (a.Home) homeAttacked = true;
             foreach (int ally in allies)
             {
-                TeamPost post = TeamBoard.Read(ally, ai.Now);
-                // Its worth threatened: its buildings it sees with an enemy force it believes in (seen lately) near them,
-                // or near where its allied AI asks for help.
+                TeamPost post = TeamBoard.ReadOrSeen(state, ally, ai.Now);
+                // Its worth threatened: its buildings it sees with an enemy force it believes in (seen lately) near them that
+                // beats the ally's own force there (it would lose alone), or near where its allied AI asks for help.
                 float total = 0f, threatened = 0f;
                 float2 spot = default;
                 bool any = false;
@@ -348,12 +350,14 @@ namespace WAR2D.Ai
                     float cost = state.CostOf(b.Type);
                     total += cost;
                     float2 at = state.CentreOf(b);
-                    if (!EnemyNear(ai, at, r, memory) && !HelpNear(post, at, r)) continue;
+                    if (!HelpNear(post, at, r) && !(EnemyNear(ai, at, r, memory) && DefendMethod.EnemyIn(ai, at, r) > AllyStrength(ai, ally, at, r * 2f))) continue;
                     threatened += cost;
                     if (!any) { spot = at; any = true; }
                 }
                 float share = total > 0f ? threatened / total : 0f;
                 if (total <= 0f && post != null && post.Help.Count > 0) { share = 1f; spot = post.Help[0].at; any = true; }
+                // Its own home under attack comes first: no help for an ally meanwhile.
+                if (homeAttacked) { share = 0f; any = false; }
                 bool join = post != null && post.Pushing && view.IsEnemy(post.PushOwner);
                 float v = s.AllyAttacked * share + (join ? s.AllyPush : 0f);
                 if (v > bestValue)
@@ -380,6 +384,15 @@ namespace WAR2D.Ai
                 }
             }
             return value;
+        }
+
+        /// <summary>An ally's force it sees near a point (shared vision; Builders don't count), as strength.</summary>
+        private static float AllyStrength(AiContext ai, int ally, float2 at, float radius)
+        {
+            float r2 = radius * radius, sum = 0f;
+            foreach (AiUnit u in ai.View.OtherUnits)
+                if (u.OwnerId == ally && u.Type != UnitType.Builder && math.distancesq(u.Position, at) <= r2) sum += StrengthEstimate.Of(ai.Game, u);
+            return sum;
         }
 
         /// <summary>An enemy force it believes in, seen within <paramref name="memory"/> seconds, within <paramref name="radius"/> of a point.</summary>
@@ -632,7 +645,7 @@ namespace WAR2D.Ai
         {
             foreach (int ally in allies)
             {
-                TeamPost post = TeamBoard.Read(ally, ai.Now);
+                TeamPost post = TeamBoard.ReadOrSeen(ai.State, ally, ai.Now);
                 if (post != null && post.Pushing && post.PushOwner == enemy) return true;
             }
             return false;

@@ -283,6 +283,11 @@ namespace WAR2D.Ai
         public int ControlActions;
         /// <summary>v0.21 part 3 §12: forces the ally manager asks the force commander for this think (help, a joint push).</summary>
         public readonly List<ForceAsk> ForceAsks = new List<ForceAsk>(2);
+        /// <summary>v0.21.3: human allies' armies it sees heading for a known enemy base, as unposted pushes (ally → post; <see cref="SeenPush"/>).</summary>
+        public readonly Dictionary<int, TeamPost> SeenPushes = new Dictionary<int, TeamPost>();
+        /// <summary>The transient push of a human ally seen heading for an enemy base, or null (none, or not seen lately).</summary>
+        public TeamPost SeenPush(int ally, double now) =>
+            SeenPushes.TryGetValue(ally, out TeamPost p) && p.Time <= now + 1.0 && now - p.Time <= TeamBoard.Expiry ? p : null;
         /// <summary>v0.21 part 3 §12: set by the ally manager: whether an ally task is still live, and whether a joint push may go now.</summary>
         public System.Func<ForceGroup, bool> AllyLive, AllyReady;
         public bool AllyTaskLive(ForceGroup f) => AllyLive != null && AllyLive(f);

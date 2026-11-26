@@ -350,6 +350,45 @@ public class CommanderTests
     }
 
     [Test]
+    public void AHumanAllysArmyHeadingForAnEnemyBaseGetsAJointDestroyBase()
+    {
+        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced);
+        world.SeeAll = true; // the human ally shares its vision
+        AiContext ai = world.Brain.Context;
+        ai.State.OpeningDone = true;
+        int mate = world.AddPlayer(9, 0);
+        world.SharesWithAi.Add(mate);
+        int2 site = world.Sites.OrderByDescending(s => math.distance((float2)s, ai.State.Home)).First();
+        world.AddBuilding(world.Enemy, BuildingType.Base, site);
+        float2 target = (float2)site + 0.5f;
+        float2 start = math.lerp(ai.State.Home, target, 0.3f);
+        float2 dir = math.normalize(target - start);
+        var ids = new List<int>();
+        for (int i = 0; i < 6; i++) ids.Add(world.AddUnit(mate, UnitType.Tank, start + new float2(i % 3, i / 3)));
+        // The ally's army walks at the enemy base, 2 tiles a second, for longer than JoinSeconds.
+        bool seen = false;
+        for (int t = 0; t < (int)ai.Config.Commander.JoinSeconds + 20 && !seen; t++)
+        {
+            for (int k = 0; k < ids.Count; k++)
+            {
+                int u = world.Units.FindIndex(x => x.Id == ids[k]);
+                AiUnit unit = world.Units[u];
+                unit.Position += dir * 2f;
+                world.Units[u] = unit;
+            }
+            world.RevealAll();
+            world.Run(1.0);
+            seen = ai.State.SeenPush(mate, ai.Now) != null;
+        }
+        Assert.That(seen, Is.True, "the ally's army is seen heading for the base");
+        TeamPost push = ai.State.SeenPush(mate, ai.Now);
+        Assert.That(push.PushOwner, Is.EqualTo(world.Enemy));
+        // Support, asked now, proposes the joint Destroy base on that enemy (the board has no post of the ally's).
+        ai.Commander.Ambitions.Think(ai, ai.Commander);
+        Assert.That(ai.Commander.Proposals.Any(o => o.Kind == ObjectiveKind.DestroyBase && o.Joint && o.Owner == world.Enemy), Is.True, "a joint Destroy base on the enemy");
+    }
+
+    [Test]
     public void AStalePostIsNotRead()
     {
         TeamPost p = TeamBoard.PostOf(3);

@@ -246,7 +246,7 @@ namespace WAR2D.Ai
             foreach (AiPlayer p in view.Players)
             {
                 if (p.OwnerId == ai.Owner || p.Eliminated || view.IsEnemy(p.OwnerId)) continue;
-                TeamPost post = TeamBoard.Read(p.OwnerId, ai.Now);
+                TeamPost post = TeamBoard.ReadOrSeen(ai.State, p.OwnerId, ai.Now);
                 if (post != null && post.Pushing && post.PushOwner == o.Owner) return true;
             }
             return false;

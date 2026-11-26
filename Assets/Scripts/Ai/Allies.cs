@@ -51,6 +51,9 @@ namespace WAR2D.Ai
             return p;
         }
 
+        /// <summary>An allied AI's post, else the push of a human ally the AI sees heading for an enemy base (or null).</summary>
+        public static TeamPost ReadOrSeen(AiState state, int ally, double now) => Read(ally, now) ?? state.SeenPush(ally, now);
+
         /// <summary>Forgets every post (tests).</summary>
         public static void Clear() => posts.Clear();
     }
@@ -67,9 +70,10 @@ namespace WAR2D.Ai
     public sealed class AllyManager : IAiManager, IAiSections
     {
         private readonly List<int> allies = new List<int>(8);
-        private readonly HashSet<int> counted = new HashSet<int>();
+        private readonly HashSet<int> counted = new HashSet<int>(), present = new HashSet<int>();
+        private readonly Dictionary<int, (double since, float2 from, int targetOwner)> heading = new Dictionary<int, (double, float2, int)>();
 
-        /// <summary>Support's Defends for an ally started, its joint Destroy bases started (JoinedHuman stays 0: Support joins allied AIs' posts only), and claim conflicts seen (dev reads).</summary>
+        /// <summary>Support's Defends for an ally started, its joint Destroy bases started (from a human ally's army it sees heading for a base: JoinedHuman), and claim conflicts seen (dev reads).</summary>
         public int HelpSent { get; private set; }
         public int JoinedAi { get; private set; }
         public int JoinedHuman { get; private set; }
@@ -89,29 +93,87 @@ namespace WAR2D.Ai
             state.AllyTargetOwner = -1;
             if (allies.Count == 0) return;
             ReadClaims(ai, view, state);
+            TrackHumans(ai, view, state);
             CountSupport(ai);
             if (ai.Difficulty.Allied)
             {
                 SplitLanes(ai, state);
                 foreach (int ally in allies)
                 {
-                    TeamPost p = TeamBoard.Read(ally, ai.Now);
+                    TeamPost p = TeamBoard.ReadOrSeen(state, ally, ai.Now);
                     if (p != null && p.Pushing) { state.AllyTargetOwner = p.PushOwner; break; }
                 }
             }
         }
 
-        /// <summary>Counts the Support objectives that started (an ally's Defend, a joint Destroy base), once each.</summary>
+        /// <summary>
+        /// A human ally (no post) with at least three units it sees, over <c>JoinStrength</c> of its own army, closing on the
+        /// nearest enemy base it knows for <c>JoinSeconds</c> is a push seen: an unposted <see cref="TeamPost"/> in
+        /// <see cref="AiState.SeenPushes"/> that Support and the joint Destroy base read like an allied AI's. Only the units
+        /// its view shows (shared vision).
+        /// </summary>
+        private void TrackHumans(AiContext ai, TeamView view, AiState state)
+        {
+            float own = AiForces.Own(ai).Value;
+            foreach (int ally in allies)
+            {
+                if (TeamBoard.Read(ally, ai.Now) != null) { state.SeenPushes.Remove(ally); heading.Remove(ally); continue; }
+                float2 centre = 0f;
+                int n = 0;
+                var f = new Force();
+                foreach (AiUnit u in view.OtherUnits)
+                {
+                    if (u.OwnerId != ally || u.Type == UnitType.Builder) continue;
+                    centre += u.Position;
+                    n++;
+                    FightModel.AddUnit(ref f, ai.Game, u.Type, u.MaxHealth > 0f ? u.Health / u.MaxHealth : 1f, ai.Policy);
+                }
+                if (n < 3 || f.Value < own * ai.Config.Commander.JoinStrength) { heading.Remove(ally); state.SeenPushes.Remove(ally); continue; }
+                centre /= n;
+                EnemyBase target = default;
+                float best = float.MaxValue;
+                bool any = false;
+                foreach (EnemyBase b in ai.Board.EnemyBases.Values)
+                {
+                    float d = math.distance((float2)b.Anchor, centre);
+                    if (d < best) { best = d; target = b; any = true; }
+                }
+                if (!any) { state.SeenPushes.Remove(ally); continue; }
+                if (!heading.TryGetValue(ally, out var h) || h.targetOwner != target.OwnerId) { heading[ally] = (ai.Now, centre, target.OwnerId); state.SeenPushes.Remove(ally); continue; }
+                // Closer than when it started heading there, for long enough.
+                bool closing = math.distance(centre, (float2)target.Anchor) < math.distance(h.from, (float2)target.Anchor) - 8f;
+                if (!closing || ai.Now - h.since < ai.Config.Commander.JoinSeconds) { state.SeenPushes.Remove(ally); continue; }
+                if (!state.SeenPushes.TryGetValue(ally, out TeamPost post)) state.SeenPushes[ally] = post = new TeamPost { Owner = ally };
+                post.Time = ai.Now;
+                post.Home = centre;
+                post.Pushing = true;
+                post.PushOwner = target.OwnerId;
+                post.PushTarget = target.Anchor;
+                post.PushStrength = f.Value;
+                post.PushArrival = ai.Now + math.distance(centre, (float2)target.Anchor + 0.5f) / math.max(0.5f, MethodBase.ArmySpeed(ai));
+            }
+        }
+
+        /// <summary>Counts the Support objectives that started (an ally's Defend, a joint Destroy base), once each; ids no longer listed are forgotten.</summary>
         private void CountSupport(AiContext ai)
         {
+            present.Clear();
             foreach (Objective o in ai.Commander.All)
             {
+                present.Add(o.Id);
                 if (double.IsNaN(o.Started) || counted.Contains(o.Id)) continue;
                 if (o.Kind == ObjectiveKind.Defend && o.Ally) HelpSent++;
-                else if (o.Kind == ObjectiveKind.DestroyBase && o.Joint) JoinedAi++;
+                else if (o.Kind == ObjectiveKind.DestroyBase && o.Joint)
+                {
+                    bool human = false;
+                    foreach (int ally in allies)
+                        if (TeamBoard.Read(ally, ai.Now) == null && ai.State.SeenPush(ally, ai.Now) is TeamPost sp && sp.PushOwner == o.Owner) human = true;
+                    if (human) JoinedHuman++; else JoinedAi++;
+                }
                 else continue;
                 counted.Add(o.Id);
             }
+            counted.RemoveWhere(id => !present.Contains(id));
         }
 
         /// <summary>Its allies now: not itself, not attacked by it, and a teammate or sharing its vision with it.</summary>

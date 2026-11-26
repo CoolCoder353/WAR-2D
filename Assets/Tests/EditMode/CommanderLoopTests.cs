@@ -293,7 +293,7 @@ public class CommanderLoopTests
 
     // ---------- alarms start a Defend (v0.21.3 §6.4, Task 5.5) ----------
 
-    private static (AiSandbox world, CommanderManager c, AlarmManager alarms) AlarmSetup(float mistakes)
+    private static (AiSandbox world, CommanderManager c, AlarmManager alarms) AlarmSetup(float mistakes, bool realAmbitions = false)
     {
         var world = new AiSandbox(256, 5);
         var c = new CommanderManager();
@@ -304,7 +304,7 @@ public class CommanderLoopTests
         var lib = new MethodLibrary();
         lib.Add(new FakeMethod { Name = "D", Kind = ObjectiveKind.Defend });
         c.Methods = lib;
-        c.Ambitions = new FakeAmbitions(); // proposes nothing: only the alarm can start the Defend
+        if (!realAmbitions) c.Ambitions = new FakeAmbitions(); // proposes nothing: only the alarm can start the Defend
         world.SeeAll = true;
         world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
         world.State = GameState.Playing;
@@ -360,5 +360,25 @@ public class CommanderLoopTests
         double started = UntilDefend(world, c, reaction + 30.0);
         Assert.That(started, Is.Not.NaN, "the Defend starts in the end");
         Assert.That(started, Is.GreaterThanOrEqualTo(opened + reaction - 1e-6), "no earlier than ReactionSeconds after the alarm");
+    }
+
+    [Test]
+    public void SurviveDoesNotStartADefendBeforeALateAlarmActs()
+    {
+        var (world, c, alarms) = AlarmSetup(100f, realAmbitions: true);
+        double opened = double.NaN;
+        double end = world.Time + 30.0;
+        // A fresh threat by its Base: until its alarm opens (about a second) Survive proposes nothing, then not before ActAt.
+        while (world.Time < end && double.IsNaN(opened))
+        {
+            world.Run(0.05);
+            Assert.That(c.Running(ObjectiveKind.Defend), Is.False, "no Defend from Survive before the alarm");
+            if (alarms.Open.Count > 0) opened = alarms.Open[0].Opened;
+        }
+        Assert.That(opened, Is.Not.NaN, "an alarm opened");
+        float reaction = world.Brain.Context.Board.ReactionSeconds;
+        double started = UntilDefend(world, c, reaction + 30.0);
+        Assert.That(started, Is.Not.NaN, "the Defend starts in the end");
+        Assert.That(started, Is.GreaterThanOrEqualTo(opened + reaction - 1e-6), "Survive waited for the alarm's Late delay");
     }
 }

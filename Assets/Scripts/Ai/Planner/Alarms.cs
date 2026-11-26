@@ -68,8 +68,10 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// False while an open alarm near <paramref name="at"/> is being acted on late (the Late mistake: its Defend waits
-        /// for <c>ActAt</c>); Survive's own Defend for an attacked base asks, so the mistake isn't undone by it.
+        /// For a threat by one of its buildings, alarms are the only path to a Defend: false until an open alarm covers
+        /// <paramref name="at"/> (it opens within about a second and takes over) and while that alarm is acted on late (the
+        /// Late mistake: its Defend waits for <c>ActAt</c>). Survive's own Defend for an attacked base asks, so the mistake
+        /// isn't undone by it. True without an alarm manager (it has not thought yet).
         /// </summary>
         public static bool Acts(AiContext ai, float2 at)
         {
@@ -77,7 +79,7 @@ namespace WAR2D.Ai
             if (m == null) return true;
             float merge = ai.Config.Defence.AlarmRadius * 1.5f;
             foreach (Alarm a in m.alarms) if (math.distancesq(a.At, at) <= merge * merge) return ai.Now >= a.ActAt;
-            return true;
+            return false;
         }
 
         public void Think(AiContext ai)
@@ -100,6 +102,8 @@ namespace WAR2D.Ai
             {
                 Alarm a = alarms[k];
                 if (ai.Now - a.LastSeen < cfg.AlarmQuietSeconds) continue;
+                // Its Defend never ran: the guard's order is the response.
+                if (double.IsNaN(a.DefendRunAt) && !double.IsNaN(a.RespondedAt)) { ResponseSum += a.RespondedAt - a.Opened; Responses++; }
                 Release(ai, state, a, true);
                 alarms.RemoveAt(k);
                 ai.Log.Add(ai.Now, AiLogKind.Alarm, "Alarms", a.Id, (int2)math.floor(a.At), () => $"alarm {a.Id} closed");
@@ -235,6 +239,8 @@ namespace WAR2D.Ai
                 }
                 Objective d = commander.Find(ObjectiveKind.Defend, region);
                 if (d == null) continue;
+                // Tagged by the alarm: a Defend that was already running (a forecast's, an ally's) isn't this alarm's response.
+                if (d.Started < a.Opened - 1e-6) continue;
                 a.DefendId = d.Id;
                 if (double.IsNaN(a.DefendRunAt) && d.Plan != null)
                     foreach (Step s in d.Plan.Steps)
