@@ -60,7 +60,18 @@ namespace WAR2D.Ai
         /// <inheritdoc/>
         public void Release(AiContext ai, Objective o, Step s)
         {
-            if (runs.TryGetValue(s.Handle, out AttackRun run)) Stop(ai, s, run, "its objective let go of it");
+            if (runs.TryGetValue(s.Handle, out AttackRun run))
+            {
+                // The plan let go of a fight its force is losing (a Destroy base dropped or repaired under the retreat line,
+                // §4.2, often a plan check before the run's own attentive check): the force pulls back, as that check would.
+                bool pull = ai.Difficulty.Retreats && run.Outmatched(ai);
+                Stop(ai, s, run, pull ? "its objective pulled back" : "its objective let go of it");
+                if (pull)
+                {
+                    Retreats++;
+                    ai.Brain?.Manager<ForceCommander>()?.Retreat(ai, run.Force, "its objective pulled back from a lost fight");
+                }
+            }
             recalled.Remove(s);
             if (s.ForceId == 0) return;
             ForceGroup f = ai.Brain?.Manager<ForceCommander>()?.ById(s.ForceId);
@@ -258,6 +269,22 @@ namespace WAR2D.Ai
             }
 
             /// <summary>Ends the run without an outcome of its own (released, taken over, its force gone); <paramref name="learn"/> false: no lesson (a Recall took the force).</summary>
+            /// <summary>
+            /// True when the enemy it sees at its front beats it under <c>RetreatAdvantage</c>, as the retreat check reads it
+            /// (engaged: the force within two fight radii of its front; else the whole force), with no mistake roll.
+            /// </summary>
+            public bool Outmatched(AiContext ai)
+            {
+                if (Units.Count == 0) return false;
+                AiPlayConfig play = ai.Config.Play;
+                float2 front = FrontCentre(ai.View, ai.State, play.ArmyRadius);
+                Force theirs = AiForces.EnemyNear(ai, front, play.ArmyRadius);
+                if (theirs.Empty) return false;
+                Force ours = Engaged ? AiForces.Own(ai, Units, front, 2f * play.ArmyRadius) : AiForces.Own(ai, Units);
+                float judged = ai.Beliefs.TheirFactor(Beliefs.Sight, theirs.Value);
+                return FightModel.Advantage(ours, theirs, ai.Policy.RangeWeight) / judged < ai.Difficulty.RetreatAdvantage;
+            }
+
             public void End(AiContext ai, string why, bool learn = true)
             {
                 if (recording) army.Note(ai, $"attack ({aim}) at {Target.x},{Target.y} ended: {why}");
