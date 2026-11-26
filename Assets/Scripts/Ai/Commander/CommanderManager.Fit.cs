@@ -163,10 +163,11 @@ namespace WAR2D.Ai
         /// A newly fitted objective's deadline: its plan's estimated time times <c>DeadlineSlack</c>, and at least one
         /// <c>BucketSeconds</c> past the estimate: the projection places steps by the bucket (steps sharing a producer or
         /// Builders inside one bucket are all estimated from its start), so a short plan's estimate is only good to a bucket.
+        /// A Defend gets none (§4.2: it ends by its "attack beaten" wait, or with the base).
         /// </summary>
         private static void SetDeadline(AiContext ai, Objective o, double last)
         {
-            if (!double.IsPositiveInfinity(o.Deadline)) return;
+            if (!double.IsPositiveInfinity(o.Deadline) || o.Kind == ObjectiveKind.Defend) return; // a Defend has none (§4.2)
             double span = last - ai.Now;
             o.Deadline = ai.Now + math.max(span * ai.Config.Commander.DeadlineSlack, span + ai.Config.Commander.BucketSeconds);
         }
