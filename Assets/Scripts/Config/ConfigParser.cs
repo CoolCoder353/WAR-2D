@@ -547,7 +547,7 @@ namespace Config
                 AiStyleConfig styleConfig = new AiStyleConfig
                 {
                     FirstProducer = first,
-                    ArmyMix = ArmyMix(node, c, errors),
+                    ArmyMix = ArmyMix(node, c, errors, first),
                     Producers = Producers(node, c, errors),
                     Miners = Int(node, "Miners", c, errors, min: 0, max: 100),
                     MinersPerExpansion = Int(node, "MinersPerExpansion", c, errors, min: 0, max: 100),
@@ -1122,8 +1122,8 @@ namespace Config
         /// <summary>v0.21 part 2's per-category leanings (the timeline's weights), refused since v0.21.3.</summary>
         private static readonly string[] RemovedLeanCategories = { "Economy", "Production", "Army", "Defence", "Intel", "Expansion" };
 
-        /// <summary>A style's army weights: <c>Type:weight</c> pairs of combat units (not Builders), each weight above 0.</summary>
-        private static Dictionary<UnitType, float> ArmyMix(XmlNode node, string ctx, List<string> errors)
+        /// <summary>A style's army weights: <c>Type:weight</c> pairs of combat units (not Builders), each weight above 0, at least one of them a unit its <paramref name="first"/> producer makes.</summary>
+        private static Dictionary<UnitType, float> ArmyMix(XmlNode node, string ctx, List<string> errors, BuildingType first)
         {
             var mix = new Dictionary<UnitType, float>();
             foreach ((string name, float weight) in Pairs(node, "ArmyMix", ctx, errors))
@@ -1135,6 +1135,13 @@ namespace Config
                 else mix[unit] = weight;
             }
             if (mix.Count == 0) errors.Add($"{ctx}: <ArmyMix> needs at least one unit.");
+            else
+            {
+                // v0.21.3: the opening Army is the first producer's units of the mix; with none it could never be made.
+                bool any = false;
+                foreach (UnitType unit in mix.Keys) if (SpawnerRules.MayProduce(first, unit)) any = true;
+                if (!any) errors.Add($"{ctx}: <ArmyMix> has no unit of its <FirstProducer> {first} (the opening Army is made of them).");
+            }
             return mix;
         }
 
