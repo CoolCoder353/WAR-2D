@@ -6,7 +6,7 @@ namespace WAR2D.Dev.Overlays
 {
     /// <summary>
     /// v0.21 part 2 §3.3: the dev side panel for the AI the F10 layer shows (IMGUI, dev builds only, never a player's HUD):
-    /// its header, state rows, timeline (from phase 2), a colour legend for the blueprints, and its last log lines.
+    /// its header, state rows, its managers' sections, a colour legend for the blueprints, and its last log lines.
     /// </summary>
     public static class AiPanel
     {
@@ -43,12 +43,6 @@ namespace WAR2D.Dev.Overlays
                 GUILayout.Label(value, text);
                 GUILayout.EndHorizontal();
             }
-            if (s.Timeline.Count > 0)
-            {
-                GUILayout.Space(6);
-                GUILayout.Label("Timeline", title);
-                for (int i = 0; i < s.Timeline.Count; i++) GUILayout.Label($"{i + 1}. {s.Timeline[i]}", text);
-            }
             string section = null;
             foreach (var (name, line) in s.Sections)
             {
@@ -63,7 +57,7 @@ namespace WAR2D.Dev.Overlays
             GUILayout.Space(6);
             GUILayout.Label("Blueprints: yellow no Builder · white Builder coming · green building · red cancelled", text);
             GUILayout.Label("Plots: blue production · red defence · purple Radar/Jammer (crossed: free) · grey ticks: corridors", text);
-            GUILayout.Label("Goals white · forces green (lines to their task) · forecasts orange · ally claims teal · walls: grey line, red missing", text);
+            GUILayout.Label("Objectives white · forces green (lines to their task) · forecasts orange · ally claims teal · walls: grey line, red missing", text);
             GUILayout.Space(6);
             GUILayout.Label("Log", title);
             lines.Clear();

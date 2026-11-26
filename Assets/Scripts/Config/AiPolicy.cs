@@ -20,7 +20,7 @@ namespace Config
         public static AiDifficultyConfig Resolve(AiPolicyConfig p, AiDialsConfig dials, AiBrainConfig brain, AiCommanderConfig m = null)
         {
             AiSpeedConfig s = brain.Speed;
-            m ??= new AiCommanderConfig { MaxGoals = 6, MaxForces = 4, GoalHorizonSeconds = 240, ForecastSeconds = 90, MaxBuilders = 24, ExpansionBuilders = 2 };
+            m ??= new AiCommanderConfig { GoalHorizonSeconds = 240, ForecastSeconds = 90, MaxBuilders = 24, ExpansionBuilders = 2 };
             return new AiDifficultyConfig
             {
                 // The difficulty: two dials, Speed and Mistakes.
@@ -55,7 +55,6 @@ namespace Config
                 KeepsBacklineBack = p.KeepsBacklineBack,
                 Spotters = p.Spotters,
                 DigsPastWalls = p.DigsPastWalls,
-                Breaches = p.DigsPastWalls,
                 AttackAdvantage = p.AttackAdvantage,
                 RetreatAdvantage = p.RetreatAdvantage,
                 DefendsChokepoints = p.DefendsChokepoints,
@@ -65,8 +64,6 @@ namespace Config
                 GiftsSurplus = p.GiftsSurplus,
 
                 // v0.21 part 3 §3: planning depth and unit control.
-                MaxGoals = Math.Max(1, m.MaxGoals),
-                MaxForces = Math.Max(1, m.MaxForces),
                 GoalHorizonSeconds = m.GoalHorizonSeconds,
                 Forecasts = true,
                 ForecastSeconds = m.ForecastSeconds,

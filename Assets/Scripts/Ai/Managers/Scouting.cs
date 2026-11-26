@@ -141,7 +141,7 @@ namespace WAR2D.Ai
             for (int i = 0; i < view.OwnUnits.Count; i++)
             {
                 AiUnit u = view.OwnUnits[i];
-                if (u.Type != UnitType.Scout || taken.Contains(u.Id) || state.Responding.Contains(u.Id) || state.Raiders.Contains(u.Id)) continue;
+                if (u.Type != UnitType.Scout || taken.Contains(u.Id) || state.Responding.Contains(u.Id)) continue;
                 float d = math.distancesq(u.Position, at);
                 if (d < bestD) { bestD = d; best = i; }
             }

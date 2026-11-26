@@ -98,63 +98,6 @@ public class WarpathTests
         Assert.That(math.distance(state.DefenceSpots[0], top.Spot), Is.LessThan(1f), "and its first defended spot is there");
     }
 
-    // ---------- §6.2, §6.3, §7.2: how many, by difficulty ----------
-
-    [Test]
-    public void PostsRaidsAndForwardBasesAreTheSameAtEveryDifficulty()
-    {
-        AiSandbox world = new AiSandbox(256, 5);
-        foreach (AiDifficulty d in new[] { AiDifficulty.Easy, AiDifficulty.Normal, AiDifficulty.Hard })
-        {
-            AiContext ai = world.MakeBrain(d, AiStyle.Balanced).Context;
-            Assert.That((ai.MaxPosts, ai.MaxRaids, ai.MaxForwardBases), Is.EqualTo((3, 3, 3)), $"{d}"); // MaxForwardBases 3 (owner, 2026-11-23)
-        }
-    }
-
-    // ---------- §6.2: posts ----------
-
-    [Category("Slow")]
-    [Test]
-    public void ABigIdleArmyHoldsAPostAwayFromItsBase()
-    {
-        AiSandbox world = Playing(AiDifficulty.Hard, AiStyle.Expander);
-        world.RevealAll();
-        AiBuilding hq = HqOf(world, world.Ai);
-        for (int i = 0; i < 40; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)hq.Anchor + new float2(-8 + i % 8, -6 - i / 8));
-        PostManager posts = world.Brain.Manager<PostManager>();
-        for (int t = 0; t < 400 && posts.Taken == 0; t += 5) world.Run(5.0);
-        AiState state = world.Brain.Context.State;
-        Assert.That(posts.Taken, Is.GreaterThanOrEqualTo(1), $"a post (opening done {state.OpeningDone}, gather {state.HasGatherPoint}, combat {state.Combat.Count})");
-        Assert.That(state.Posted.Count, Is.EqualTo(world.Game.Ai.Warpath.PostSize));
-        Assert.That(world.Brain.Manager<ArmyManager>().Group.Intersect(state.Posted), Is.Empty, "posted units aren't in the army's group");
-    }
-
-    // ---------- §7: spending ----------
-
-    [Category("Slow")]
-    [Test]
-    public void MoneyPilingUpFortifiesAndGrowsAForwardBase()
-    {
-        AiSandbox world = Playing(AiDifficulty.Hard, AiStyle.Balanced);
-        world.RevealAll();
-        world.Resources = 1_000_000f;
-        AiState state = world.Brain.Context.State;
-        for (int t = 0; t < 600 && state.ForwardRegions.Count == 0; t += 5) { world.Resources = 1_000_000f; world.Run(5.0); }
-        Assert.That(state.Banked, Is.True);
-        Assert.That(state.Fortify, Is.True, "four times its bank limit in hand: it fortifies");
-        Assert.That(state.ForwardRegions.Count, Is.GreaterThanOrEqualTo(1), $"a forward base (held {state.HeldExpansions.Count})");
-        AiRegion region = world.Regions[state.ForwardRegions[0]];
-        bool producer = false;
-        for (int t = 0; t < 120 && !producer; t += 5)
-        {
-            world.Resources = 1_000_000f;
-            world.Run(5.0);
-            producer = world.Buildings.Any(b => b.OwnerId == world.Ai && (b.Type == BuildingType.Barracks || b.Type == BuildingType.HeavyFactory || b.Type == BuildingType.SiegeWorkshop)
-                && math.distance(b.Anchor, region.Centre) <= region.Radius + 8f);
-        }
-        Assert.That(producer, Is.True, "a producer at its forward base");
-    }
-
     // ---------- §4.2: its own walls ----------
 
     [Category("Slow")]
@@ -173,7 +116,7 @@ public class WarpathTests
             foreach (AiAction a in world.Actions) if (a.Kind == AiActionKind.PlaceWall) { wall = a; found = true; break; }
         }
         AiState st = world.Brain.Context.State;
-        Assert.That(found, Is.True, $"a Turtle walls a lane (spots {st.DefenceSpots.Count}, turrets {st.BuildingCount[(int)BuildingType.GunTurret]}, opening {st.OpeningDone}, playing {st.PlayingSeconds:F0}, requests {string.Join(",", st.BuildRequests.Select(r => r.Type))}, breaches {world.Brain.Context.Difficulty.Breaches}, wallLanes {world.Brain.Context.Style.WallLanes}, refused {world.IllegalPlacements.Count}, per spot {string.Join(" ", Enumerable.Range(0, st.DefenceSpots.Count).Select(i => $"{st.CountNear(BuildingType.GunTurret, st.DefenceSpots[i], world.Game.Ai.Play.DefenceSpread + 2f)}/{(i < st.DefenceWeights.Count ? st.DefenceWeights[i] : -1):F2}"))}, turrets wanted {world.Brain.Context.Style.Turrets}, blueprints {st.Blueprints.Count}, pending {st.Pending.Count}, home turrets {st.CountNear(BuildingType.GunTurret, st.Home, world.Game.Ai.Play.BaseRadius)}, producers done {st.CompleteCount[(int)BuildingType.Barracks] + st.CompleteCount[(int)BuildingType.HeavyFactory]}, waiting {world.Brain.Budget.Pending}, last actions {string.Join(",", world.Actions.Skip(System.Math.Max(0, world.Actions.Count - 200)).GroupBy(a => a.Kind + "/" + a.Order + (a.Kind == AiActionKind.PlaceBuilding ? "/" + (BuildingType)a.Value : "")).Select(g => g.Key + ":" + g.Count()))}, pending types {string.Join(",", st.Pending.GroupBy(p => p.Type).Select(g => g.Key + ":" + g.Count()))}, refused {world.Refused.Count})");
+        Assert.That(found, Is.True, $"a Turtle walls a lane (spots {st.DefenceSpots.Count}, turrets {st.BuildingCount[(int)BuildingType.GunTurret]}, opening {st.OpeningDone}, playing {st.PlayingSeconds:F0}, wallLanes {world.Brain.Context.Style.WallLanes}, refused {world.IllegalPlacements.Count}, per spot {string.Join(" ", Enumerable.Range(0, st.DefenceSpots.Count).Select(i => $"{st.CountNear(BuildingType.GunTurret, st.DefenceSpots[i], world.Game.Ai.Play.DefenceSpread + 2f)}/{(i < st.DefenceWeights.Count ? st.DefenceWeights[i] : -1):F2}"))}, turrets wanted {world.Brain.Context.Style.Turrets}, blueprints {st.Blueprints.Count}, pending {st.Pending.Count}, home turrets {st.CountNear(BuildingType.GunTurret, st.Home, world.Game.Ai.Play.BaseRadius)}, producers done {st.CompleteCount[(int)BuildingType.Barracks] + st.CompleteCount[(int)BuildingType.HeavyFactory]}, waiting {world.Brain.Budget.Pending}, last actions {string.Join(",", world.Actions.Skip(System.Math.Max(0, world.Actions.Count - 200)).GroupBy(a => a.Kind + "/" + a.Order + (a.Kind == AiActionKind.PlaceBuilding ? "/" + (BuildingType)a.Value : "")).Select(g => g.Key + ":" + g.Count()))}, pending types {string.Join(",", st.Pending.GroupBy(p => p.Type).Select(g => g.Key + ":" + g.Count()))}, refused {world.Refused.Count})");
         // The line is built ...
         var line = new System.Collections.Generic.List<int2>();
         WallRules.Line(wall.Tile, wall.To, line);

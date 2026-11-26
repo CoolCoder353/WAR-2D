@@ -146,7 +146,7 @@ namespace WAR2D.Ai
             // Worth lost in the last RecoverSeconds, over its worth now.
             float lostNow = ai.Board.OwnLost;
             losses.Enqueue((now, lostNow));
-            while (losses.Count > 1 && now - losses.Peek().Time > ai.Config.Planner.RecoverSeconds) losses.Dequeue();
+            while (losses.Count > 1 && now - losses.Peek().Time > ai.Config.Commander.Ambitions.Survive.RecoverSeconds) losses.Dequeue();
             float lost = math.max(0f, lostNow - losses.Peek().Lost);
             float worth = own;
             foreach (AiBuilding b in view.Buildings)

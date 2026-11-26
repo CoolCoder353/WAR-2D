@@ -39,6 +39,11 @@ namespace WAR2D.Ai
         /// <summary>How many of them it holds (a Miner of its own there), as of its last think.</summary>
         public int Held { get; private set; }
 
+        /// <summary>Forward bases so far: held regions where a producer of its own first stood (dev reads).</summary>
+        public int ForwardBasesStarted { get; private set; }
+        private readonly HashSet<int> forwardSeen = new HashSet<int>();
+        private static readonly BuildingType[] ProducerTypes = { BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop };
+
         public void Think(AiContext ai)
         {
             TeamView view = ai.View;
@@ -60,7 +65,7 @@ namespace WAR2D.Ai
             bool more = (ai.Difficulty.SaturatesMiners || state.Banked) && minersBuilding < minersAtOnce;
             int baseKey = AiKeys.Of(AiKeys.Place, (int)BuildingType.Miner, -1);
             bool baseFull = state.IsSaturated(baseKey);
-            ReleaseDeadClaims(ai, view, state);
+            ReleaseDeadClaims(view, state);
             // v0.21.3 §6.4: the regions the commander's Take region plans took are the claimed ones (held once a Miner of its
             // own stands there, packaged once its turret does too).
             state.Claimed.Clear();
@@ -91,9 +96,10 @@ namespace WAR2D.Ai
             }
             CountTakes(ai, state);
             Held = state.HeldExpansions.Count;
+            UpdateForwardBases(view, state);
 
-            // v0.21 part 3 §5: the Builders its work needs (the timeline's count from last think), a lost one replaced first.
-            int builders = state.BuilderTarget > 0 ? state.BuilderTarget : ai.Difficulty.Builders;
+            // Its difficulty's Builders, a lost one replaced first.
+            int builders = ai.Difficulty.Builders;
             int alive = state.UnitCount[(int)UnitType.Builder];
             bool lost = alive < peakBuilders;
             peakBuilders = math.min(math.max(peakBuilders, alive), builders);
@@ -102,11 +108,10 @@ namespace WAR2D.Ai
 
             // The style's Miners, and more while its income barely covers its upkeep (it builds Miners before anything else that costs upkeep).
             float baseRadius = play.BaseRadius;
-            // v0.21 part 2 §6: Miners are timeline wants (Economy), most urgent in a deficit.
+            // v0.21.3 §6.4: Miners are wants the Builder manager's Miner reflex places, most urgent in a deficit.
             int homeMiners = state.CountNear(BuildingType.Miner, state.Home, baseRadius + 4f);
             if (homeMiners < ai.Style.Miners || ((capped || more || state.Deficit) && !baseFull))
-                state.Want(WantCategory.Economy, BuildingType.Miner, state.Hq.Anchor, baseRadius,
-                    homeMiners < ai.Style.Miners ? 1f - 0.5f * homeMiners / math.max(1, ai.Style.Miners) : 0.5f, baseKey, urgency: state.Deficit ? 3f : 0f);
+                state.Want(BuildingType.Miner, state.Hq.Anchor, baseRadius, baseKey, urgency: state.Deficit ? 3f : 0f);
 
             // v0.21.3 §6.4: a region a commander plan took is mined once held (its first Miner is
             // the plan's step, so none is wanted before one stands).
@@ -116,8 +121,7 @@ namespace WAR2D.Ai
                 int key = AiKeys.Of(AiKeys.Place, (int)BuildingType.Miner, index);
                 int there = state.CountNear(BuildingType.Miner, region.Centre, region.Radius + 4f);
                 if (there < ai.Style.MinersPerExpansion || ((capped || more) && !state.IsSaturated(key)))
-                    state.Want(WantCategory.Expansion, BuildingType.Miner, region.Centre, region.Radius + 4f,
-                        there < ai.Style.MinersPerExpansion ? 1f - 0.5f * there / math.max(1, ai.Style.MinersPerExpansion) : 0.5f, key, urgency: state.Deficit ? 3f : 0f);
+                    state.Want(BuildingType.Miner, region.Centre, region.Radius + 4f, key, urgency: state.Deficit ? 3f : 0f);
             }
         }
 
@@ -159,18 +163,34 @@ namespace WAR2D.Ai
             foreach (int id in takeScratch) takes.Remove(id);
         }
 
-        /// <summary>Claims of Builders that died, and of old goal planner goals that ended, are let go (the commander's are the Builder executor's).</summary>
-        private void ReleaseDeadClaims(AiContext ai, TeamView view, AiState state)
+        /// <summary>Claims of Builders that died are let go (the rest are the Builder executor's: it lets an objective's go when it ends).</summary>
+        private void ReleaseDeadClaims(TeamView view, AiState state)
         {
             aliveIds.Clear();
             foreach (int i in state.Builders) aliveIds.Add(view.OwnUnits[i].Id);
             releaseScratch.Clear();
             foreach (KeyValuePair<int, int> c in state.ClaimedBuilders)
-                if (!aliveIds.Contains(c.Key) || (c.Value > 0 && ai.Goals.ById(c.Value) == null)) releaseScratch.Add(c.Key); // negative claims are the commander's objectives (the Builder executor lets them go)
+                if (!aliveIds.Contains(c.Key)) releaseScratch.Add(c.Key);
             foreach (int id in releaseScratch) state.ClaimedBuilders.Remove(id);
-            releaseScratch.Clear();
-            foreach (int goal in state.ClaimAreas.Keys) if (goal > 0 && ai.Goals.ById(goal) == null) releaseScratch.Add(goal);
-            foreach (int goal in releaseScratch) state.ClaimAreas.Remove(goal);
+        }
+
+        /// <summary>
+        /// v0.21.3 §6.4: its forward bases are the regions it holds with a producer of its own (placed, building or standing)
+        /// within the region's radius + 8: a Take region objective's Forward method put it there.
+        /// </summary>
+        private void UpdateForwardBases(TeamView view, AiState state)
+        {
+            state.ForwardRegions.Clear();
+            foreach (int r in state.HeldExpansions)
+            {
+                if (r < 0 || r >= view.Regions.Length) continue;
+                AiRegion region = view.Regions[r];
+                int producers = 0;
+                foreach (BuildingType t in ProducerTypes) producers += state.CountNear(t, region.Centre, region.Radius + 8f);
+                if (producers == 0) continue;
+                state.ForwardRegions.Add(r);
+                if (forwardSeen.Add(r)) ForwardBasesStarted++;
+            }
         }
 
         /// <summary>v0.21 part 3 §14: the panel's Expansions section.</summary>

@@ -401,6 +401,7 @@ namespace WAR2D.Ai
                     f.Since = ai.Now;
                     f.Station = s.At;
                     f.HasStation = true;
+                    Arrived(f);
                     f.Text = $"at {s.At.x},{s.At.y}";
                     return StepState.Done;
                 case March.Result.NotReached:

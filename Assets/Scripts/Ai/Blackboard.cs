@@ -200,44 +200,8 @@ namespace WAR2D.Ai
         /// <summary>Its picture of each enemy (AI overhaul §4.2), by owner.</summary>
         public readonly Dictionary<int, EnemyModel> Models = new Dictionary<int, EnemyModel>();
 
-        /// <summary>Targets where an attack lost badly, kept out of favour until a time (AI overhaul §3.4).</summary>
-        public readonly List<(int2 At, double Until)> Avoided = new List<(int2, double)>();
-
         /// <summary>The AI clock when it last met a threat at its base (the home guard's clock), or -infinity.</summary>
         public double LastBaseThreat = double.NegativeInfinity;
-
-        /// <summary>True when <paramref name="at"/> is within <paramref name="radius"/> of a target it avoids now.</summary>
-        public bool IsAvoided(int2 at, float radius)
-        {
-            float r2 = radius * radius;
-            foreach ((int2 a, double until) in Avoided)
-                if (Now < until && math.distancesq((float2)a, (float2)at) <= r2) return true;
-            return false;
-        }
-
-        /// <summary>
-        /// Targets an army failed to reach in <c>MarchSeconds</c> (walled off, across rock), by tile: how often, and until when
-        /// it doesn't pick them at all (playtest 2026-11-10: it gave up on one and picked it again four minutes later, for
-        /// the whole match). Each give-up multiplies the wait by four.
-        /// </summary>
-        public readonly Dictionary<int2, (int Strikes, double Until)> Unreached = new Dictionary<int2, (int, double)>();
-
-        /// <summary>Marks <paramref name="at"/> unreached for <paramref name="seconds"/> times four per earlier give-up there.</summary>
-        public void GiveUpOn(int2 at, double seconds)
-        {
-            int strikes = Unreached.TryGetValue(at, out var was) ? was.Strikes + 1 : 1;
-            Unreached[at] = (strikes, Now + seconds * System.Math.Pow(4, strikes - 1));
-        }
-
-        /// <summary>True when an army gave up reaching <paramref name="at"/> and the wait isn't over.</summary>
-        public bool IsUnreached(int2 at) => Unreached.TryGetValue(at, out var u) && Now < u.Until;
-
-        /// <summary>Avoids a target until <paramref name="until"/>.</summary>
-        public void Avoid(int2 at, double until)
-        {
-            for (int i = Avoided.Count - 1; i >= 0; i--) if (Now >= Avoided[i].Until) Avoided.RemoveAt(i);
-            Avoided.Add((at, until));
-        }
 
         /// <summary>The model of an enemy (made on first use).</summary>
         public EnemyModel Model(int owner)

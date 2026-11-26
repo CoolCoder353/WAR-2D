@@ -541,12 +541,12 @@ namespace Config
                 if (config.Styles.ContainsKey(style)) { errors.Add($"Ai: style {style} is listed twice."); continue; }
                 string c = $"Ai style {style}";
                 if (node.SelectSingleNode("BuildOrder") != null) errors.Add($"{c}: <BuildOrder> is gone (v0.21 part 2): the planner builds from <FirstProducer> and <Lean>.");
+                Removed(node, c, errors, "ForwardProducers");
                 BuildingType first = Named(node, "FirstProducer", c, errors, BuildingType.Barracks);
                 if (!SpawnerRules.IsProducer(first) || first == BuildingType.Base) errors.Add($"{c}: <FirstProducer> {first} is not a producer (Barracks, HeavyFactory or SiegeWorkshop).");
                 AiStyleConfig styleConfig = new AiStyleConfig
                 {
                     FirstProducer = first,
-                    Lean = Categories(Require(node, "Lean", errors), c + " lean", errors),
                     ArmyMix = ArmyMix(node, c, errors),
                     Producers = Producers(node, c, errors),
                     Miners = Int(node, "Miners", c, errors, min: 0, max: 100),
@@ -569,7 +569,6 @@ namespace Config
                     IdlePatienceSeconds = Float(node, "IdlePatienceSeconds", c, errors, min: 1, max: 7200),
                     IdleFloor = Float(node, "IdleFloor", c, errors, min: 0, max: 1),
                     PostShare = Float(node, "PostShare", c, errors, min: 0, max: 1),
-                    ForwardProducers = Int(node, "ForwardProducers", c, errors, min: 0, max: 8),
                     WallLanes = Int(node, "WallLanes", c, errors, min: 0, max: 16),
                     MaxWallLayers = Int(node, "MaxWallLayers", c, errors, min: 1, max: 4),
                 };
@@ -634,20 +633,15 @@ namespace Config
                 const string c = "Ai warpath";
                 AiWarpathConfig w = config.Warpath;
                 w.AxisHalfLifeSeconds = Float(warpath, "AxisHalfLifeSeconds", c, errors, min: 1, max: 3600);
-                w.MaxPosts = Int(warpath, "MaxPosts", c, errors, min: 0, max: 16);
-                w.PostSize = Int(warpath, "PostSize", c, errors, min: 1, max: 1000);
+                Removed(warpath, c, errors, "MaxPosts", "PostSize", "MaxRaids", "BankedExpansions", "FortifyMines", "OverflowSeconds");
                 w.PostRadius = Float(warpath, "PostRadius", c, errors, min: 1, max: 256);
                 w.PostSeconds = Float(warpath, "PostSeconds", c, errors, min: 1, max: 3600);
-                w.MaxRaids = Int(warpath, "MaxRaids", c, errors, min: 1, max: 16);
-                w.BankedExpansions = Int(warpath, "BankedExpansions", c, errors, min: 0, max: 16);
                 w.MaxForwardBases = Int(warpath, "MaxForwardBases", c, errors, min: 0, max: 16);
                 w.SafetyWeight = Float(warpath, "SafetyWeight", c, errors, min: 0, max: 100);
                 w.WallAhead = Float(warpath, "WallAhead", c, errors, min: 0, max: 32);
                 w.WallCheckSeconds = Float(warpath, "WallCheckSeconds", c, errors, min: 1, max: 3600);
                 w.WallGraceSeconds = Float(warpath, "WallGraceSeconds", c, errors, min: 0, max: 3600);
                 w.WallBuilderWaitSeconds = Float(warpath, "WallBuilderWaitSeconds", c, errors, min: 0, max: 3600);
-                w.FortifyMines = Int(warpath, "FortifyMines", c, errors, min: 0, max: 64);
-                w.OverflowSeconds = Float(warpath, "OverflowSeconds", c, errors, min: 0, max: 3600);
             }
 
             XmlNode planner = Require(ai, "Planner", errors);
@@ -658,18 +652,11 @@ namespace Config
                 p.LogSize = Int(planner, "LogSize", c, errors, min: 16, max: 65536);
                 p.UnreachableTries = Int(planner, "UnreachableTries", c, errors, min: 1, max: 16);
                 if (planner.SelectSingleNode("StrategySeconds") != null || planner.SelectSingleNode("CategoryWeights") != null)
-                    errors.Add($"{c}: the strategy is gone (v0.21 part 3: goals replace it); use <BaseWeights>.");
-                p.HoldRatio = Float(planner, "HoldRatio", c, errors, min: 0.1f, max: 100);
-                p.RecoverLoss = Float(planner, "RecoverLoss", c, errors, min: 0.01f, max: 1);
-                p.RecoverSeconds = Float(planner, "RecoverSeconds", c, errors, min: 1, max: 3600);
-                p.TechIncome = Float(planner, "TechIncome", c, errors, min: 0, max: 1e6f);
+                    errors.Add($"{c}: the strategy is gone (v0.21 part 3: goals replace it; v0.21.3: the commander plans this).");
+                Removed(planner, c, errors, "HoldRatio", "RecoverLoss", "TechIncome", "TimelineLength", "ProjectSeconds", "StartWithinSeconds", "BuilderWaitSeconds", "BaseWeights");
+                if (planner.SelectSingleNode("RecoverSeconds") != null)
+                    errors.Add($"{c}: <RecoverSeconds> moved to <Commander><Ambitions><Survive><RecoverSeconds> (v0.21.3).");
                 p.OpenSeconds = Float(planner, "OpenSeconds", c, errors, min: 0, max: 3600);
-                p.TimelineLength = Int(planner, "TimelineLength", c, errors, min: 1, max: 64);
-                p.ProjectSeconds = Float(planner, "ProjectSeconds", c, errors, min: 0, max: 3600);
-                p.StartWithinSeconds = Float(planner, "StartWithinSeconds", c, errors, min: 1, max: 3600);
-                p.BuilderWaitSeconds = Float(planner, "BuilderWaitSeconds", c, errors, min: 1, max: 3600);
-                float[] baseWeights = Categories(Require(planner, "BaseWeights", errors), $"{c} base weights", errors);
-                for (int k = 0; k < baseWeights.Length && k < p.BaseWeights.Length; k++) p.BaseWeights[k] = baseWeights[k];
             }
 
             XmlNode commander = Require(ai, "Commander", errors);
@@ -681,18 +668,14 @@ namespace Config
                 m.SwitchMargin = Float(commander, "SwitchMargin", c, errors, min: 0, max: 10);
                 m.DeadlineSlack = Float(commander, "DeadlineSlack", c, errors, min: 1, max: 20);
                 m.CommitSeconds = Float(commander, "CommitSeconds", c, errors, min: 0, max: 3600);
-                m.MaxGoals = Int(commander, "MaxGoals", c, errors, min: 1, max: 32);
-                m.MaxForces = Int(commander, "MaxForces", c, errors, min: 1, max: 16);
+                Removed(commander, c, errors, "MaxGoals", "MaxForces", "BuilderUse", "EscortRadius", "PincerShare");
                 m.GoalHorizonSeconds = Float(commander, "GoalHorizonSeconds", c, errors, min: 10, max: 3600);
                 m.ForecastSeconds = Float(commander, "ForecastSeconds", c, errors, min: 0, max: 3600);
                 m.MaxBuilders = Int(commander, "MaxBuilders", c, errors, min: 1, max: 200);
                 m.ExpansionBuilders = Int(commander, "ExpansionBuilders", c, errors, min: 1, max: 16);
-                m.BuilderUse = Float(commander, "BuilderUse", c, errors, min: 0.05f, max: 1);
-                m.EscortRadius = Float(commander, "EscortRadius", c, errors, min: 0, max: 256);
                 m.WallReach = Float(commander, "WallReach", c, errors, min: 1, max: 128);
                 m.MaxWallSpan = Float(commander, "MaxWallSpan", c, errors, min: 2, max: 128);
                 m.WallThreat = Float(commander, "WallThreat", c, errors, min: 0, max: 1);
-                m.PincerShare = Float(commander, "PincerShare", c, errors, min: 0, max: 0.9f);
                 m.PincerSlack = Float(commander, "PincerSlack", c, errors, min: 0, max: 600);
                 m.StyleLean = Float(commander, "StyleLean", c, errors, min: 0, max: 10);
                 m.TechGain = Float(commander, "TechGain", c, errors, min: 1, max: 100);
@@ -818,7 +801,6 @@ namespace Config
                 p.StageMinShare = Float(play, "StageMinShare", c, errors, min: 0, max: 1);
                 p.StragglerRadius = Float(play, "StragglerRadius", c, errors, min: 1, max: 100);
                 p.RetreatLossShare = Float(play, "RetreatLossShare", c, errors, min: 0, max: 10);
-                p.DefenceWeight = Float(play, "DefenceWeight", c, errors, min: 0, max: 100);
             }
 
             XmlNode policy = Require(ai, "Policy", errors);
@@ -896,12 +878,7 @@ namespace Config
             p.RushUnits = Int(node, "RushUnits", c, errors, min: 1, max: 1000);
             p.RushSeconds = Float(node, "RushSeconds", c, errors, min: 0, max: 3600);
             p.FastExpandSeconds = Float(node, "FastExpandSeconds", c, errors, min: 0, max: 3600);
-            p.PunishFactor = Float(node, "PunishFactor", c, errors, min: 0.1f, max: 1);
-            p.ReactionBias = Float(node, "ReactionBias", c, errors, min: 1, max: 10);
-            p.TurtleRaidFactor = Float(node, "TurtleRaidFactor", c, errors, min: 0.1f, max: 1);
-            p.RushOverSeconds = Float(node, "RushOverSeconds", c, errors, min: 0, max: 3600);
-            p.StyleSwitchSeconds = Float(node, "StyleSwitchSeconds", c, errors, min: 0, max: 7200);
-            p.TurtleBreakoutSeconds = Float(node, "TurtleBreakoutSeconds", c, errors, min: 0, max: 7200);
+            Removed(node, c, errors, "PunishFactor", "ReactionBias", "TurtleRaidFactor", "RushOverSeconds", "StyleSwitchSeconds", "TurtleBreakoutSeconds");
             p.SlipSeconds = Float(node, "SlipSeconds", c, errors, min: 0.1f, max: 3600);
             p.EconomyShare = Float(node, "EconomyShare", c, errors, min: 0.05f, max: 0.95f);
             p.Variation = Float(node, "Variation", c, errors, min: 0, max: 0.9f);
@@ -977,7 +954,7 @@ namespace Config
             if (v != null)
             {
                 const string cv = c + " Survive";
-                Known(v, cv, errors, "Base", "ThreatWeight", "ForecastWeight", "LossWeight", "ThreatMin", "HoldThreat", "DefendMargin", "DefendValue");
+                Known(v, cv, errors, "Base", "ThreatWeight", "ForecastWeight", "LossWeight", "ThreatMin", "HoldThreat", "DefendMargin", "DefendValue", "RecoverSeconds");
                 a.Survive.Base = Float(v, "Base", cv, errors, min: 0, max: 100);
                 a.Survive.ThreatWeight = Float(v, "ThreatWeight", cv, errors, min: 0, max: 100);
                 a.Survive.ForecastWeight = Float(v, "ForecastWeight", cv, errors, min: 0, max: 100);
@@ -986,6 +963,7 @@ namespace Config
                 a.Survive.HoldThreat = Float(v, "HoldThreat", cv, errors, min: 0, max: 1);
                 a.Survive.DefendMargin = Float(v, "DefendMargin", cv, errors, min: 0.1f, max: 10);
                 a.Survive.DefendValue = Float(v, "DefendValue", cv, errors, min: 0, max: 1e6f);
+                a.Survive.RecoverSeconds = Float(v, "RecoverSeconds", cv, errors, min: 1, max: 3600);
             }
             XmlNode p = Require(node, "Prosper", errors);
             if (p != null)
@@ -1020,8 +998,12 @@ namespace Config
             if (lean != null)
             {
                 foreach (XmlNode child in lean.ChildNodes)
-                    if (child.NodeType == XmlNodeType.Element && child.Name != "Ambitions" && child.Name != "Methods" && !Enum.TryParse(child.Name, false, out WantCategory _))
-                        errors.Add($"{ctx} lean: unknown element <{child.Name}>.");
+                {
+                    if (child.NodeType != XmlNodeType.Element || child.Name == "Ambitions" || child.Name == "Methods") continue;
+                    if (Array.IndexOf(RemovedLeanCategories, child.Name) >= 0)
+                        errors.Add($"{ctx} lean: <{child.Name}> was removed in v0.21.3 (the commander plans this).");
+                    else errors.Add($"{ctx} lean: unknown element <{child.Name}>.");
+                }
                 s.AmbitionLean = PerAmbition(lean.SelectSingleNode("Ambitions"), ctx + " lean ambitions", errors);
                 s.MethodLean = new Dictionary<string, float>();
                 XmlNode methods = lean.SelectSingleNode("Methods");
@@ -1065,6 +1047,14 @@ namespace Config
             foreach (XmlNode child in node.ChildNodes)
                 if (child.NodeType == XmlNodeType.Element && Array.IndexOf(names, child.Name) < 0)
                     errors.Add($"{ctx}: unknown element <{child.Name}>.");
+        }
+
+        /// <summary>v0.21.3: refuses elements the old decision path read (the goal planner, timeline, strategy, spending, raids and posts), so a stale config fails loudly.</summary>
+        private static void Removed(XmlNode node, string ctx, List<string> errors, params string[] names)
+        {
+            foreach (string name in names)
+                if (node.SelectSingleNode(name) != null)
+                    errors.Add($"{ctx}: <{name}> was removed in v0.21.3 (the commander plans this).");
         }
 
         /// <summary>&lt;Policy&gt;&lt;Mistakes&gt; (v0.21.3 §3.2): one child per <see cref="AiMistake"/>, each with Rate and optional MaxSpread and Seconds.</summary>
@@ -1125,15 +1115,8 @@ namespace Config
             }
         }
 
-        /// <summary>v0.21 part 2: one number per <see cref="WantCategory"/>, each a child element named after it (0 to 10).</summary>
-        private static float[] Categories(XmlNode node, string ctx, List<string> errors)
-        {
-            var values = new float[6];
-            if (node == null) return values;
-            foreach (WantCategory k in (WantCategory[])Enum.GetValues(typeof(WantCategory)))
-                values[(int)k] = Float(node, k.ToString(), ctx, errors, min: 0, max: 10);
-            return values;
-        }
+        /// <summary>v0.21 part 2's per-category leanings (the timeline's weights), refused since v0.21.3.</summary>
+        private static readonly string[] RemovedLeanCategories = { "Economy", "Production", "Army", "Defence", "Intel", "Expansion" };
 
         /// <summary>A style's army weights: <c>Type:weight</c> pairs of combat units (not Builders), each weight above 0.</summary>
         private static Dictionary<UnitType, float> ArmyMix(XmlNode node, string ctx, List<string> errors)

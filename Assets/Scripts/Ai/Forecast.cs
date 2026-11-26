@@ -24,8 +24,9 @@ namespace WAR2D.Ai
     /// time), and remembers each attack it saw on its bases (when, how strong). The next attack is due when the enemy's
     /// estimated army reaches the size of its last attack (before any, the size that would beat its own army by its attack
     /// advantage), plus the walk; by the lane its threat axes rank highest. A forecast within <c>ForecastSeconds</c> and
-    /// sure enough (<c>ForecastConfidence</c>) is a Defend goal on that lane (its guard moves there, the lane's defences go up
-    /// the timeline); an unsure one sends its scouts out again. One whose window passes quietly is logged and pushed back.
+    /// sure enough (<c>ForecastConfidence</c>) is the one it defends against (<see cref="AiState.ForecastLane"/>: its army
+    /// gathers towards it, and the commander's Survive ambition weighs it); an unsure one sends its scouts out again. One
+    /// whose window passes quietly is logged and pushed back.
     /// </summary>
     public sealed class ForecastManager : IAiManager, IAiSections
     {
@@ -182,7 +183,7 @@ namespace WAR2D.Ai
             foreach (AttackForecast f in forecasts) windowEnds[f.Owner] = f.When + ai.Config.Commander.PincerSlack * 3f;
         }
 
-        /// <summary>A sure forecast within reach is a Defend goal on its lane (proposed every think while it stands).</summary>
+        /// <summary>A sure forecast within reach is the one it defends against (its lane, spot, window and strength; the Survive ambition reads it).</summary>
         private void ProposeDefends(AiContext ai, AiState state)
         {
             if (!Trusted(ai)) return;
@@ -190,8 +191,6 @@ namespace WAR2D.Ai
             {
                 if (f.Confidence < ai.Config.Commander.ForecastConfidence || f.ForOwner != ai.Owner) continue;
                 if (f.When < ai.Now - ai.Config.Commander.PincerSlack * 3f) continue;
-                ai.Goals.Propose(GoalKind.Defend, (int2)math.floor(f.Spot), 2.2f, 0f, f.Region, f.Lane, owner: f.Owner,
-                    detail: $"forecast: {f.Owner} in {f.When - ai.Now:0} s, {f.Strength:0} strong");
                 state.ForecastLane = f.Lane;
                 state.ForecastSpot = f.Spot;
                 state.ForecastUntil = f.When + ai.Config.Commander.PincerSlack * 3f;

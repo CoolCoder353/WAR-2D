@@ -85,19 +85,17 @@ public sealed class AiDebugSnapshot
     public readonly List<(float2 from, float2 to, string kind)> Links = new List<(float2, float2, string)>();
     /// <summary>Name and value rows for the panel (style, money, Builders, budget, cancels).</summary>
     public readonly List<(string name, string value)> Rows = new List<(string, string)>();
-    /// <summary>The panel's timeline lines (phase 2 on; empty before).</summary>
-    public readonly List<string> Timeline = new List<string>();
     /// <summary>Its layouts' plots (anchor, size, kind name, built on) and corridor tiles (v0.21 part 2 §7.1).</summary>
     public readonly List<(int2 anchor, int2 size, string kind, bool taken)> Plots = new List<(int2, int2, string, bool)>();
     public readonly List<int2> Corridor = new List<int2>();
-    /// <summary>v0.21 part 3 §14: the panel's sections (Goals, Builders, Forces, Production, Forecasts, Memory, Allies, Walls), a line at a time.</summary>
+    /// <summary>v0.21 part 3 §14: the panel's sections (the commander's, Builders, Forces, Production, Forecasts, Memory, Allies, Walls), a line at a time.</summary>
     public readonly List<(string section, string line)> Sections = new List<(string, string)>();
 
     /// <summary>Empties every list for a new fill.</summary>
     public void Clear()
     {
         Header = "";
-        Blueprints.Clear(); Marks.Clear(); Lanes.Clear(); Links.Clear(); Rows.Clear(); Timeline.Clear(); Plots.Clear(); Corridor.Clear(); Sections.Clear();
+        Blueprints.Clear(); Marks.Clear(); Lanes.Clear(); Links.Clear(); Rows.Clear(); Plots.Clear(); Corridor.Clear(); Sections.Clear();
     }
 }
 

@@ -5,50 +5,20 @@ using WAR2D.AiView;
 
 namespace WAR2D.Ai
 {
-    /// <summary>A building a manager wants (plan Task 7): the Builder manager finds it a spot and places it.</summary>
-    public struct BuildRequest
+    /// <summary>
+    /// v0.21.3 §6.4: a Miner the Economy manager wants (its home, or a region it holds); the Builder manager's Miner reflex
+    /// finds it a spot on free gems and places it.
+    /// </summary>
+    public struct Want
     {
         public BuildingType Type;
         /// <summary>Where it should go (the search starts here) and how far from there it may go.</summary>
         public int2 Near;
         public float Radius;
-        public float Priority;
-        /// <summary>Names the request (stable across thinks): its placement search goes on under this key.</summary>
-        public int Key;
-        /// <summary>Free tiles kept around it (paths between buildings).</summary>
-        public int Gap;
-        /// <summary>True when it saves up for it: while it can't afford it, nothing requested after it is bought.</summary>
-        public bool Save;
-        /// <summary>v0.21 part 2: the lane whose defence plot it takes (-1 any).</summary>
-        public int Lane;
-    }
-
-    /// <summary>v0.21 part 2 §6.1: a building a manager wants; the timeline decides when it becomes a request.</summary>
-    public struct Want
-    {
-        public WantCategory Category;
-        public BuildingType Type;
-        public int2 Near;
-        public float Radius;
-        /// <summary>0 to 1: how far below its target (1: none of it yet).</summary>
-        public float Need;
-        /// <summary>Extra weight on top of the strategy's (a deficit for Miners, an alarm for defences).</summary>
+        /// <summary>3 or more in a deficit (it is placed ahead of nearly everything).</summary>
         public float Urgency;
+        /// <summary>Names the want (stable across thinks: its placement search goes on under it), free tiles kept around it, and its lane (-1 any).</summary>
         public int Key, Gap, Lane;
-        /// <summary>v0.21 part 3 §4: the goal it is a step of (0: matched by kind and place, or none).</summary>
-        public int GoalId;
-        /// <summary>Its score this think (set by the timeline).</summary>
-        public float Score;
-    }
-
-    /// <summary>v0.21 part 3 §12: a force the ally manager asks for.</summary>
-    public struct ForceAsk
-    {
-        public ForceKind Kind;
-        public int GoalId, TargetId, TargetOwner;
-        public int2 Target;
-        public float Strength;
-        public float2 Stage;
     }
 
     /// <summary>A unit a manager wants made (plan Task 7): the Production manager queues it on a producer that makes it.</summary>
@@ -105,8 +75,6 @@ namespace WAR2D.Ai
             QueuedCount = new int[UnitTypes];
             BuildingCount = new int[BuildingTypes];
             CompleteCount = new int[BuildingTypes];
-            MixBias = new float[UnitTypes];
-            for (int i = 0; i < MixBias.Length; i++) MixBias[i] = 1f;
         }
 
         public AiContext Context => ai;
@@ -128,7 +96,10 @@ namespace WAR2D.Ai
         public double PlayingSince = double.NaN;
         public double PlayingSeconds;
 
-        /// <summary>True once the planner leaves Open (its first producer and home Miners stand, or <c>OpenSeconds</c> pass): defences, raids and posts start then.</summary>
+        /// <summary>
+        /// True once its opening is over (set by <see cref="Update"/>): its first producer and its style's Miners stand, or
+        /// <c>OpenSeconds</c> of play passed. Until then its buildings' upkeep isn't held to <c>BuildingUpkeepShare</c>.
+        /// </summary>
         public bool OpeningDone;
 
         // ---- counts this think ----
@@ -170,31 +141,13 @@ namespace WAR2D.Ai
         public bool Banked;
         private double bankSince = double.NaN;
 
-        // ---- strategy (AI overhaul §4.3; set by the Strategy manager, kept across thinks) ----
-        /// <summary>True while it expects an enemy rush.</summary>
-        public bool RushExpected;
-        /// <summary>True while its first attack waits (a rush expected and not yet seen off).</summary>
-        public bool HoldFirstAttack;
-        /// <summary>Factor on its style's first attack time (below 1 against a greedy enemy).</summary>
-        public float FirstAttackFactor = 1f;
-        /// <summary>Gun turrets in front of its HQ beyond its early ones (against a rush).</summary>
-        public int ExtraTurrets;
-        /// <summary>Multipliers on its army mix by unit type (1: none).</summary>
-        public readonly float[] MixBias;
+        // ---- its army (set by the Army manager) ----
         /// <summary>Factor on its building counters against Gun turrets (raised when turrets beat an attack).</summary>
         public float TurretCounterBoost = 1f;
-        /// <summary>True while its army is attacking, once it has attacked at all, and its bad trades in a row (set by the Army manager).</summary>
-        public bool Attacking, AttackedOnce;
-        /// <summary>v0.21 §4.1: its attack has walls to break (set by the Army manager; the Strategy manager leans its mix to Diggers and Artillery).</summary>
-        public bool BreachWanted;
-        public int BadTradeStreak;
-        /// <summary>Factor on the wait between two raids (below 1 against a Turtle: it raids more).</summary>
-        public float RaidCooldownFactor = 1f;
-        /// <summary>Unit ids on a raid (the Raid manager's; the army leaves them alone).</summary>
-        public readonly HashSet<int> Raiders = new HashSet<int>();
+        /// <summary>True while its army is attacking.</summary>
+        public bool Attacking;
 
         // ---- shared plans ----
-        public readonly List<BuildRequest> BuildRequests = new List<BuildRequest>(16);
         public readonly List<UnitRequest> UnitRequests = new List<UnitRequest>(8);
         public readonly List<PendingBuilding> Pending = new List<PendingBuilding>(16);
         /// <summary>Anchors its placements were refused at, kept out of the search for a while (it learns from a refused click).</summary>
@@ -212,20 +165,11 @@ namespace WAR2D.Ai
         public readonly List<int> HeldExpansions = new List<int>(4);
         /// <summary>v0.21 part 2: the expansions (regions) it has claimed, held or not (set by the Economy manager).</summary>
         public readonly List<int> Claimed = new List<int>(4);
-        /// <summary>v0.21 part 3 §4 (set by the goal planner each think): a Defend or Recover goal runs (defences first), and the producer a Tech goal wants (None).</summary>
-        public bool Holding;
-        public BuildingType TechProducer = BuildingType.None;
-        /// <summary>v0.21 part 3 §8: a producer its best counter needs (set by Production; the planner proposes Tech for it).</summary>
-        public BuildingType TechWanted = BuildingType.None;
         /// <summary>v0.21 part 3 §6: expansions whose package stands (Miners, turret, wall where it walls).</summary>
         public readonly HashSet<int> PackagedExpansions = new HashSet<int>();
-        /// <summary>v0.21 part 3 §5: the Builders its work needs (set by the timeline after every want is in; the Economy queues to it next think).</summary>
-        public int BuilderTarget;
-        /// <summary>v0.21 part 3 §5: the Staff goal's line for the panel.</summary>
-        public string StaffText = "";
         /// <summary>
-        /// v0.21 part 3 §6: Builders an Expand goal claimed (unit id → goal id), and each claiming goal's area (centre, radius).
-        /// A claimed Builder takes no work outside its goal's area (<see cref="MayWork"/>).
+        /// v0.21.3 §6.4: Builders an objective's ClaimBuilders step claimed (unit id → its claim, the objective's id negated),
+        /// and each claim's area (centre, radius). A claimed Builder takes no work outside its claim's area (<see cref="MayWork"/>).
         /// </summary>
         public readonly Dictionary<int, int> ClaimedBuilders = new Dictionary<int, int>();
         public readonly Dictionary<int, (float2 centre, float radius)> ClaimAreas = new Dictionary<int, (float2, float)>();
@@ -235,8 +179,6 @@ namespace WAR2D.Ai
         /// in <see cref="HeldExpansions"/>, like the Economy manager's expansions.
         /// </summary>
         public readonly Dictionary<int, int> PlanRegions = new Dictionary<int, int>();
-        /// <summary>v0.21 part 3 §6: Expand goals (id → where) whose Builders want an escort (the force commander sends one).</summary>
-        public readonly Dictionary<int, float2> EscortWanted = new Dictionary<int, float2>();
         /// <summary>v0.21 part 3 §12.3: regions its allies claimed or mine (it doesn't expand there).</summary>
         public readonly HashSet<int> AllyClaims = new HashSet<int>();
         /// <summary>v0.21 part 3 §12.3: its defended spots (indices) an ally nearer them fortifies.</summary>
@@ -253,22 +195,15 @@ namespace WAR2D.Ai
             if (!ClaimAreas.TryGetValue(goal, out var area)) return true;
             return math.distancesq(at, area.centre) <= area.radius * area.radius;
         }
-        /// <summary>v0.21 part 2 §6: what the managers want built this think (cleared each think; the timeline picks from them).</summary>
+        /// <summary>v0.21.3 §6.4: the Miners the Economy manager wants this think (cleared each think; the Builder manager's Miner reflex places them).</summary>
         public readonly List<Want> Wants = new List<Want>(32);
         /// <summary>v0.21 part 2 §8.3: unit ids answering an alarm (the army leaves them alone).</summary>
         public readonly HashSet<int> Responding = new HashSet<int>();
-        /// <summary>v0.21 §7.2: the regions it grows into forward bases (set by the Spending manager).</summary>
-        public readonly List<int> ForwardRegions = new List<int>(4);
-        /// <summary>v0.21 §7.1: money piles up past every other way to spend it: it fortifies (more Mines, wall layers).</summary>
-        public bool Fortify;
         /// <summary>
-        /// v0.21 §7.1: banked well past its needs (set by the Spending manager): its opening done, and <c>OverflowSeconds</c> of
-        /// income and four times <c>BankHigh</c> in hand. The late rungs of the ladder (more expansions, forward bases,
-        /// fortifying) wait for it: an early bank of a few thousand mustn't send its Builders across the map.
+        /// v0.21 §7.2, v0.21.3 §6.4: its forward bases: the regions it holds with a producer of its own (a Take region
+        /// objective's Forward method put it there; set by the Economy manager). Their lanes join its threat axes.
         /// </summary>
-        public bool Overflowing;
-        /// <summary>v0.21 §6.2: unit ids holding posts (the army leaves them alone).</summary>
-        public readonly HashSet<int> Posted = new HashSet<int>();
+        public readonly List<int> ForwardRegions = new List<int>(4);
         /// <summary>v0.21 §6.2: its army defends its base now (posts come home).</summary>
         public bool Defending;
         /// <summary>v0.21 §6: its attack group's unit ids and target, as of the army's last think (posts and raids leave them alone).</summary>
@@ -281,18 +216,12 @@ namespace WAR2D.Ai
         public float ForecastStrength;
         /// <summary>v0.21 part 3 §9: unit-control actions it proposed so far (dev reads).</summary>
         public int ControlActions;
-        /// <summary>v0.21 part 3 §12: forces the ally manager asks the force commander for this think (help, a joint push).</summary>
-        public readonly List<ForceAsk> ForceAsks = new List<ForceAsk>(2);
         /// <summary>v0.21.3: human allies' armies it sees heading for a known enemy base, as unposted pushes (ally → post; <see cref="SeenPush"/>).</summary>
         public readonly Dictionary<int, TeamPost> SeenPushes = new Dictionary<int, TeamPost>();
         /// <summary>The transient push of a human ally seen heading for an enemy base, or null (none, or not seen lately).</summary>
         public TeamPost SeenPush(int ally, double now) =>
             SeenPushes.TryGetValue(ally, out TeamPost p) && p.Time <= now + 1.0 && now - p.Time <= TeamBoard.Expiry ? p : null;
-        /// <summary>v0.21 part 3 §12: set by the ally manager: whether an ally task is still live, and whether a joint push may go now.</summary>
-        public System.Func<ForceGroup, bool> AllyLive, AllyReady;
-        public bool AllyTaskLive(ForceGroup f) => AllyLive != null && AllyLive(f);
-        public bool AllyGo(ForceGroup f) => AllyReady == null || AllyReady(f);
-        /// <summary>v0.21 part 3 §7: unit ids in a force the force commander runs (escort, clear, pincer, ally help, joint push; every other manager leaves them alone).</summary>
+        /// <summary>v0.21 part 3 §7: unit ids in a force the force commander runs (every other manager leaves them alone).</summary>
         public readonly HashSet<int> Tasked = new HashSet<int>();
         /// <summary>Unit ids the Scouting manager uses (the army leaves them alone).</summary>
         public readonly HashSet<int> Scouts = new HashSet<int>();
@@ -319,7 +248,6 @@ namespace WAR2D.Ai
             IdleBuilders.Clear();
             Combat.Clear();
             UnitIndex.Clear();
-            BuildRequests.Clear();
             UnitRequests.Clear();
             Wants.Clear();
 
@@ -423,8 +351,23 @@ namespace WAR2D.Ai
             Free = view.Resources - reserve;
             UpkeepReserve = reserve;
             UpkeepTight = d.KeepsUpkeepPaid && Upkeep > Income && view.Resources < (Upkeep - Income) * math.max(1f, d.UpkeepReserveSeconds);
+            UpdateOpening(view);
 
             Placement.Refresh(view);
+        }
+
+        private static readonly BuildingType[] ProducerTypes = { BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop };
+
+        /// <summary>The opening ends (once) when its first producer and its style's Miners stand, or after <c>OpenSeconds</c> of play.</summary>
+        private void UpdateOpening(TeamView view)
+        {
+            if (OpeningDone || view.State != GameState.Playing || !HasHq) return;
+            int producers = 0;
+            foreach (BuildingType t in ProducerTypes) producers += CompleteCount[(int)t];
+            bool timeUp = PlayingSeconds >= ai.Config.Planner.OpenSeconds;
+            if (!timeUp && (producers == 0 || CompleteCount[(int)BuildingType.Miner] < ai.Style.Miners)) return;
+            OpeningDone = true;
+            ai.Log.Add(view.Time, AiLogKind.Plan, "State", 0, (int2)math.floor(Home), () => timeUp ? "opening over (time)" : "opening done");
         }
 
         // ---- money ----
@@ -498,17 +441,12 @@ namespace WAR2D.Ai
 
         // ---- requests ----
 
-        /// <summary>Asks the Builder manager for a building near a tile (it searches, pays and places it this think or a later one).</summary>
-        public void RequestBuilding(BuildingType type, int2 near, float radius, float priority, int key, int gap = 0, bool save = false, int lane = -1) =>
-            BuildRequests.Add(new BuildRequest { Type = type, Near = near, Radius = radius, Priority = priority, Key = key, Gap = gap, Save = save, Lane = lane });
-
         /// <summary>
-        /// v0.21 part 2 §6.1: something a manager wants built. The timeline scores it by the strategy and style, budgets money
-        /// and Builders, and turns the best into requests (<see cref="RequestBuilding"/>) when they can start soon.
-        /// <paramref name="need"/>: 0 to 1, how far below its target; <paramref name="urgency"/>: extra weight (a deficit, an alarm).
+        /// v0.21.3 §6.4: a Miner the Economy manager wants near a tile (the Builder manager's Miner reflex searches, pays and
+        /// places it this think or a later one). <paramref name="urgency"/> 3 or more: a deficit.
         /// </summary>
-        public void Want(WantCategory category, BuildingType type, int2 near, float radius, float need, int key, int gap = 0, int lane = -1, float urgency = 0f, int goal = 0) =>
-            Wants.Add(new Want { Category = category, Type = type, Near = near, Radius = radius, Need = need, Key = key, Gap = gap, Lane = lane, Urgency = urgency, GoalId = goal });
+        public void Want(BuildingType type, int2 near, float radius, int key, int gap = 0, int lane = -1, float urgency = 0f) =>
+            Wants.Add(new Want { Type = type, Near = near, Radius = radius, Key = key, Gap = gap, Lane = lane, Urgency = urgency });
 
         /// <summary>
         /// Its own buildings of a type within a square of half-side <paramref name="radius"/> around a point (blueprints and

@@ -42,7 +42,7 @@ public class AiPlayModeTests
         ArmyManager army = ((AiBrain)seat.Brain).Manager<ArmyManager>();
         AiBrain brain = (AiBrain)seat.Brain;
         return $"{seat.Callsign}: playing {s.PlayingSeconds:F0}s, combat {s.Combat.Count}, army {army.Mode}, attacks {army.Attacks}, retreats {army.Retreats}, miners {s.CompleteCount[(int)BuildingType.Miner]}, free {s.Free:F0}, income {s.Income:F1}, upkeep {s.Upkeep:F1}, units {s.View.OwnUnits.Count}, producers {s.Producers.Count}, queued {s.QueuedCount[(int)UnitType.Tank]}, "
-            + $"style {brain.Context.StyleName}, raids {brain.Manager<RaidManager>()?.Raids ?? 0}, conceded {brain.Manager<ConcedeManager>()?.Conceded ?? false}, player {seat.Player.state}, strategy '{brain.Manager<StrategyManager>()?.Reacting}', log [{string.Join("; ", army.Log)}]";
+            + $"style {brain.Context.StyleName}, raids {brain.Manager<ForceCommander>()?.Raids ?? 0}, conceded {brain.Manager<ConcedeManager>()?.Conceded ?? false}, player {seat.Player.state}, log [{string.Join("; ", army.Log)}]";
     }
 
     private static bool Producing(AiSeat seat)
@@ -90,10 +90,8 @@ public class AiPlayModeTests
         bool OneOut() => easy.Player.state == PlayerState.Eliminated || normal.Player.state == PlayerState.Eliminated;
         yield return PlayModeMatch.WaitUntil(() => easyArmy.Attacks + normalArmy.Attacks > 0 || OneOut() || core.CurrentState == GameState.GameOver, 200f, () => Describe(easy) + " | " + Describe(normal));
         Assert.That(easyArmy.Attacks + normalArmy.Attacks > 0 || OneOut(), Is.True, "and eventually one of them attacks");
-        // v0.21 part 3: both planned by goals (Open and Staff at least), and their commanders ran.
-        AiBrain easyBrain = (AiBrain)easy.Brain, normalBrain = (AiBrain)normal.Brain;
-        Assert.That(easyBrain.Context.Goals.Started, Is.GreaterThan(1), "Easy started goals");
-        Assert.That(normalBrain.Context.Goals.Started, Is.GreaterThan(1), "Normal started goals");
+        // v0.21 part 3: their commanders ran.
+        AiBrain normalBrain = (AiBrain)normal.Brain;
         Assert.That(normalBrain.Status()["part3"], Is.InstanceOf<System.Collections.Generic.Dictionary<string, object>>(), "aistate has the commander's readouts");
     }
 

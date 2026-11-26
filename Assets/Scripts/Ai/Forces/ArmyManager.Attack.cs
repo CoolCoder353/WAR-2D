@@ -108,7 +108,6 @@ namespace WAR2D.Ai
                 f.HasStation = false;
                 f.Text = $"attacking {s.At.x},{s.At.y}";
                 run.Start(ai);
-                attackedOnce = true;
                 if (ForceCommander.Commits(o)) o.Committed = true;
             }
             AttackRun.Outcome r = run.Tick(ai);

@@ -11,11 +11,11 @@ public class PlannerTests
     [TearDown]
     public void TearDown() => ConfigLoader.ResetForTests();
 
-    /// <summary>A playing AI with only the Opening (its HQ) and Builder managers, and open, explored ground.</summary>
+    /// <summary>A playing AI with only the Builder manager (it places its HQ, v0.21.3), and open, explored ground.</summary>
     private static AiSandbox BuilderOnly(out int2 home)
     {
         var world = new AiSandbox(256, 5);
-        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, new OpeningManager(), new BuilderManager());
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, new BuilderManager());
         world.ThinkNow();
         world.Run(2.0);
         Assert.That(world.Count(world.Ai, BuildingType.Base), Is.EqualTo(1), "the HQ is placed");
@@ -176,45 +176,6 @@ public class PlannerTests
     // ---------- phase 2: strategy and the timeline (§5, §6) ----------
 
     [Test]
-    public void ARushExpectedStartsADefendGoalAtOnce()
-    {
-        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced);
-        AiContext ai = world.Brain.Context;
-        ai.State.OpeningDone = true;
-        // The Strategy manager sets RushExpected from what it sees each think: set it before every think.
-        bool defended = false;
-        for (int i = 0; i < 40 && !defended; i++)
-        {
-            ai.State.RushExpected = true;
-            ai.Goals.Think(ai);
-            defended = ai.Goals.Has(GoalKind.Defend);
-            world.Run(0.1);
-        }
-        Assert.That(defended, Is.True, "a rush expected is a Defend goal");
-    }
-
-    [Test]
-    public void TheTimelinePlacesNoMoreThanItsBuildersCanStartAndNothingFarAway()
-    {
-        AiSandbox world = BuilderOnly(out int2 home);
-        world.Resources = 100000;
-        world.AddUnit(world.Ai, UnitType.Builder, (float2)home + new float2(3, 3));
-        world.ThinkNow();
-        AiContext ai = world.Brain.Context;
-        AiState state = ai.State;
-        state.Wants.Clear();
-        state.BuildRequests.Clear();
-        for (int k = 0; k < 4; k++)
-            state.Want(WantCategory.Defence, BuildingType.GunTurret, home + new int2(6 + 3 * k, 0), 4f, 1f, AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, 700 + k));
-        state.Want(WantCategory.Defence, BuildingType.GunTurret, home + new int2(0, 180), 4f, 1f, AiKeys.Of(AiKeys.Place, (int)BuildingType.GunTurret, 799));
-        ai.Timeline.Plan(ai);
-        int unstarted = state.Blueprints.Count(i => world.View.Buildings[i].Progress == 0) + state.Pending.Count;
-        Assert.That(state.BuildRequests.Count, Is.LessThanOrEqualTo(System.Math.Max(0, state.Builders.Count - unstarted)), "no more new blueprints than Builders free to start them");
-        Assert.That(state.BuildRequests.Any(r => r.Near.y >= home.y + 100), Is.False, "nothing its Builders can't reach soon");
-        Assert.That(ai.Timeline.Items.Any(it => it.Waiting == "Builder"), Is.True, "the rest wait on a Builder");
-    }
-
-    [Test]
     public void EachStyleBuildsItsFirstProducerFirst()
     {
         foreach (AiStyle style in new[] { AiStyle.Rusher, AiStyle.Turtle })
@@ -232,33 +193,6 @@ public class PlannerTests
     }
 
     // ---------- phase 3: expansion packages (§7.2) ----------
-
-    [Test]
-    public void AHeldExpansionWithAMinerWantsATurretOnItsLane()
-    {
-        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced);
-        AiContext ai = world.Brain.Context;
-        AiState state = ai.State;
-        int r = System.Array.FindIndex(world.View.Regions, g => g.Kind == AiRegionKind.Expansion);
-        Assume.That(r, Is.GreaterThanOrEqualTo(0), "the map has an expansion");
-        int2 centre = world.View.Regions[r].Centre;
-        world.AddBuilding(world.Ai, BuildingType.Miner, centre);
-        world.ThinkNow();
-        state.OpeningDone = true;
-        state.HeldExpansions.Clear();
-        state.HeldExpansions.Add(r);
-        state.Wants.Clear();
-        ExpansionPackages.Want(ai, world.Brain.Manager<BuilderManager>(), world.View, state);
-        Assert.That(state.Wants.Any(w => w.Type == BuildingType.GunTurret && w.Category == WantCategory.Expansion), Is.True, "its turret is wanted once a Miner stands");
-        world.AddBuilding(world.Ai, BuildingType.GunTurret, centre + new int2(3, 3));
-        world.ThinkNow();
-        state.OpeningDone = true;
-        state.HeldExpansions.Clear();
-        state.HeldExpansions.Add(r);
-        state.Wants.Clear();
-        ExpansionPackages.Want(ai, world.Brain.Manager<BuilderManager>(), world.View, state);
-        Assert.That(state.Wants.Any(w => w.Type == BuildingType.GunTurret && w.Category == WantCategory.Expansion), Is.False, "one is enough");
-    }
 
     // ---------- phase 4: alarms and responses (§8.3) ----------
 

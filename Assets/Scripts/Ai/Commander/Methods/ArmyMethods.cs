@@ -90,10 +90,10 @@ namespace WAR2D.Ai
             if (state.SiegeWanted)
                 foreach (UnitType t in SiegeTypes)
                     if ((int)t < mix.Length) mix[(int)t] *= 1.5f;
-            // The strategy's bias (AI overhaul §4.3), only on types the mix already has (a style's roster is kept).
-            float biased = 0f;
-            for (int t = 0; t < mix.Length && t < state.MixBias.Length; t++) { mix[t] *= state.MixBias[t]; biased += mix[t]; }
-            if (biased > 0f) for (int t = 0; t < mix.Length; t++) mix[t] /= biased;
+            // Shares summing to 1 again.
+            float total = 0f;
+            for (int t = 0; t < mix.Length; t++) total += mix[t];
+            if (total > 0f) for (int t = 0; t < mix.Length; t++) mix[t] /= total;
         }
 
         /// <summary>Adds the counters of one enemy's believed makeup (v0.21.3 §7: a Misread moves a share between the types it has seen) and returns their weight.</summary>

@@ -40,7 +40,7 @@ namespace WAR2D.Ai
         private readonly List<AiAlert> alerts = new List<AiAlert>(8);
         private readonly Dictionary<int, double> orderedAt = new Dictionary<int, double>();
         private double nextGather = double.NegativeInfinity;
-        private bool attackedOnce, hasThreat;
+        private bool hasThreat;
 
         /// <summary>What the army did (dev reads: the bench and <c>aistate</c>), newest last, at most 40 lines.</summary>
         public readonly List<string> Log = new List<string>(40);
@@ -104,7 +104,7 @@ namespace WAR2D.Ai
         // ---- AI overhaul §4.1: learning from its attacks ----
         /// <summary>Factor on the advantage it wants: up after bad trades, down after good ones (the Eliminate ambition reads its trades).</summary>
         public float Caution { get; private set; } = 1f;
-        /// <summary>Bad trades in a row (the Strategy manager's style switch reads it).</summary>
+        /// <summary>Bad trades in a row (dev reads).</summary>
         public int BadTradeStreak { get; private set; }
         /// <summary>The last attack's trade (enemy worth lost over its own), or NaN before one ended.</summary>
         public float LastTrade { get; private set; } = float.NaN;
@@ -119,7 +119,7 @@ namespace WAR2D.Ai
         /// <summary>Retreats because an attack lost <c>RetreatLossShare</c> of its worth at a bad trade (dev reads).</summary>
         public int BleedRetreats { get; private set; }
 
-        private static bool Busy(AiState state, int id) => state.Scouts.Contains(id) || state.Raiders.Contains(id) || state.Posted.Contains(id) || state.Responding.Contains(id) || state.Tasked.Contains(id);
+        private static bool Busy(AiState state, int id) => state.Scouts.Contains(id) || state.Responding.Contains(id) || state.Tasked.Contains(id);
 
         public void Think(AiContext ai)
         {
@@ -157,13 +157,10 @@ namespace WAR2D.Ai
             int guard = 0;
             foreach (int i in state.Combat) if (!Busy(state, view.OwnUnits[i].Id)) guard++;
             GuardCount = guard;
-            state.BreachWanted = main != null && main.Breach.Count > 0;
             state.Defending = Mode == ArmyMode.Defend;
             state.InAttack.Clear();
             foreach (AttackRun r in runs.Values) foreach (int id in r.Units) state.InAttack.Add(id);
             state.AttackTarget = Target;
-            state.AttackedOnce = attackedOnce;
-            state.BadTradeStreak = BadTradeStreak;
             if (orderedAt.Count > 64) orderedAt.Clear();
         }
 

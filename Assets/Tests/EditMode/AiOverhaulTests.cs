@@ -126,7 +126,6 @@ public class AiOverhaulTests
         AiStyleConfig style = ai.GetStyle(AiStyle.Balanced), varied = variation.Apply(style);
         Assert.That(variation.Varies, Is.False);
         Assert.AreEqual((style.FirstAttackSeconds, style.AttackArmySize, style.AttackIntervalSeconds), (varied.FirstAttackSeconds, varied.AttackArmySize, varied.AttackIntervalSeconds));
-        Assert.That(varied.Lean, Is.EqualTo(style.Lean));
         Assert.That(varied.ArmyMix, Is.EqualTo(style.ArmyMix));
         Assert.That(variation.GatherAngle, Is.Zero);
     }
@@ -143,7 +142,6 @@ public class AiOverhaulTests
             Assert.That(s.FirstAttackSeconds, Is.InRange(style.FirstAttackSeconds * (1f - v) - 1e-3f, style.FirstAttackSeconds * (1f + v) + 1e-3f));
             Assert.That(s.AttackArmySize, Is.InRange((int)math.floor(style.AttackArmySize * (1f - v)), (int)math.ceil(style.AttackArmySize * (1f + v))));
             foreach (KeyValuePair<UnitType, float> w in style.ArmyMix) Assert.That(s.ArmyMix[w.Key], Is.InRange(w.Value * (1f - v) - 1e-4f, w.Value * (1f + v) + 1e-4f));
-            for (int k = 0; k < s.Lean.Length; k++) Assert.That(s.Lean[k], Is.InRange(style.Lean[k] * (1f - v) - 1e-4f, style.Lean[k] * (1f + v) + 1e-4f), "v0.21 part 2: leanings vary like the rest");
         }
         AiStyleConfig a = new AiVariation(new AiDice(42, 0f, 10f, ai.Policy.Mistakes), ai.Policy).Apply(style), b = new AiVariation(new AiDice(42, 0f, 10f, ai.Policy.Mistakes), ai.Policy).Apply(style);
         Assert.AreEqual((a.FirstAttackSeconds, a.AttackArmySize), (b.FirstAttackSeconds, b.AttackArmySize), "same seed, same AI");
@@ -317,67 +315,4 @@ public class AiOverhaulTests
 
     // ---------- §3.5, §4.3: raids and the strategy ----------
 
-    [Test]
-    public void ARaidGoesForAnUndefendedMiner()
-    {
-        AiSandbox world = Playing(AiDifficulty.Hard, AiStyle.Rusher);
-        world.RevealAll();
-        AiContext ai = world.Brain.Context;
-        world.Run(3.0);
-        Assert.That(ai.State.HasGatherPoint, Is.True);
-        ai.State.OpeningDone = true;
-        float2 gather = (float2)ai.State.GatherPoint + 0.5f;
-        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Scout, gather + new float2(i * 0.5f, 0f));
-        AiBuilding hq = HqOf(world, world.Ai);
-        int2 minerAt = world.Sites.OrderByDescending(s => math.distance(s, hq.Anchor)).First();
-        int miner = world.AddBuilding(world.Enemy, BuildingType.Miner, minerAt);
-        int spotter = world.AddUnit(world.Ai, UnitType.Scout, (float2)minerAt + new float2(0, 4));
-        world.Run(0.5);
-        world.Units.RemoveAll(u => u.Id == spotter);
-        RaidManager raid = world.Brain.Manager<RaidManager>();
-        for (int i = 0; i < 40 && !raid.Active; i++) world.Run(0.25);
-        Assert.That(raid.Active, Is.True, "four Scouts at home and an undefended Miner it knows: a raid");
-        Assert.That(raid.TargetId, Is.EqualTo(miner));
-        Assert.That(ai.State.Raiders.Count, Is.InRange(2, ai.Policy.RaidSize), "the raiders are out of the army");
-    }
-
-    [Test]
-    public void TurtleNeverRaids()
-    {
-        AiSandbox world = Playing(AiDifficulty.Hard, AiStyle.Turtle);
-        Assert.That(world.Game.Ai.GetStyle(AiStyle.Turtle).Raids, Is.False);
-        world.Run(5.0);
-        Assert.That(world.Brain.Manager<RaidManager>().Raids, Is.Zero);
-    }
-
-    [Test]
-    public void ARushExpectedAddsATurretAndHoldsTheFirstAttack()
-    {
-        AiSandbox world = Playing(AiDifficulty.Hard, AiStyle.Balanced);
-        AiBuilding hq = HqOf(world, world.Ai);
-        float2 near = (float2)hq.Anchor + new float2(2f, 6f);
-        for (int i = 0; i < world.Game.Ai.Policy.RushUnits; i++) world.AddUnit(world.Enemy, UnitType.Tank, near + new float2(i, 0f));
-        world.ThinkNow();
-        AiState state = world.Brain.Context.State;
-        Assert.That(state.RushExpected, Is.True);
-        Assert.That(state.ExtraTurrets, Is.EqualTo(1));
-        Assert.That(state.HoldFirstAttack, Is.True);
-        Assert.That(state.MixBias[(int)UnitType.Flamethrower], Is.GreaterThan(1f));
-    }
-
-    [Test]
-    public void TwoBadTradesTurnARusherIntoAnExpander()
-    {
-        AiSandbox world = Playing(AiDifficulty.Hard, AiStyle.Rusher);
-        AiContext ai = world.Brain.Context;
-        ai.State.BadTradeStreak = 2;
-        // The Army manager writes its streak each think; a strategy-only brain shows the switch on its own.
-        var strategy = new StrategyManager();
-        strategy.Think(ai);
-        Assert.That(ai.StyleName, Is.EqualTo(AiStyle.Expander));
-        Assert.That(strategy.Switches, Has.Count.EqualTo(1));
-        ai.State.BadTradeStreak = 2;
-        strategy.Think(ai);
-        Assert.That(strategy.Switches, Has.Count.EqualTo(1), "at most one switch per StyleSwitchSeconds");
-    }
 }

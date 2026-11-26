@@ -11,9 +11,6 @@ namespace WAR2D.Ai
     /// </summary>
     public static class AiDebugView
     {
-        private static readonly List<int2> points = new List<int2>(8);
-        private static readonly List<(int2 site, int units)> posts = new List<(int2, int)>(4);
-        private static readonly List<string> lines = new List<string>(16);
 
         public static void Fill(AiBrain brain, AiDebugSnapshot into)
         {
@@ -40,10 +37,6 @@ namespace WAR2D.Ai
             var exp = ExpansionPackages.Readout(ai);
             into.Rows.Add(("expansions", $"{exp.turreted} of {exp.held} held have a turret"));
             if (ai.Alarms != null) into.Rows.Add(("alarms", $"{ai.Alarms.Open.Count} open, {ai.Alarms.Opened} so far"));
-            ai.Timeline.Describe(into.Timeline);
-            lines.Clear();
-            ai.Goals.Describe(lines);
-            foreach (string l in lines) into.Sections.Add(("Goals", l));
             brain.FillSections(into);
 
             if (view == null || !state.HasHq) return;
@@ -62,17 +55,20 @@ namespace WAR2D.Ai
                 }
                 foreach (int2 t in army.Breach) into.Marks.Add(new AiDebugMark { Kind = "breach", At = (float2)t + 0.5f, Radius = 0.6f, Label = "breach" });
             }
-            posts.Clear();
-            brain.Manager<PostManager>()?.Positions(posts);
-            foreach (var (site, units) in posts)
-                into.Marks.Add(new AiDebugMark { Kind = "post", At = (float2)site + 0.5f, Radius = ai.Config.Warpath.PostRadius, Label = $"post ({units})" });
-            points.Clear();
-            brain.Manager<RaidManager>()?.Targets(points);
-            foreach (int2 t in points)
-            {
-                into.Marks.Add(new AiDebugMark { Kind = "raid", At = (float2)t + 0.5f, Radius = 2f, Label = "raid" });
-                into.Links.Add((state.Home, (float2)t + 0.5f, "raid"));
-            }
+            // Posts and raids: the force commander's Post and Raid forces (a Strike objective's methods).
+            ForceCommander forceCommander = brain.Manager<ForceCommander>();
+            if (forceCommander != null)
+                foreach (ForceGroup f in forceCommander.Groups)
+                {
+                    if (f.Objective == 0) continue;
+                    if (f.Kind == ForceKind.Post && f.HasStation)
+                        into.Marks.Add(new AiDebugMark { Kind = "post", At = (float2)f.Station + 0.5f, Radius = ai.Config.Warpath.PostRadius, Label = $"post ({f.Units.Count})" });
+                    else if (f.Kind == ForceKind.Raid)
+                    {
+                        into.Marks.Add(new AiDebugMark { Kind = "raid", At = (float2)f.Target + 0.5f, Radius = 2f, Label = "raid" });
+                        into.Links.Add((state.Home, (float2)f.Target + 0.5f, "raid"));
+                    }
+                }
             EconomyManager economy = brain.Manager<EconomyManager>();
             if (economy != null)
                 foreach (int r in economy.Claimed)
@@ -125,13 +121,10 @@ namespace WAR2D.Ai
                 }
             foreach (int r in state.AllyClaims)
                 if (r >= 0 && r < view.Regions.Length) into.Marks.Add(new AiDebugMark { Kind = "claim", At = (float2)view.Regions[r].Centre + 0.5f, Radius = view.Regions[r].Radius, Label = "ally's" });
-            foreach (Goal g in ai.Goals.All)
-                if (g.Running && g.Kind != GoalKind.Staff) into.Marks.Add(new AiDebugMark { Kind = "goal", At = (float2)g.At + 0.5f, Radius = 2.5f, Label = g.ToString() });
-            for (int k = 0; k < ai.Timeline.Items.Count; k++)
-            {
-                Timeline.Item it = ai.Timeline.Items[k];
-                into.Marks.Add(new AiDebugMark { Kind = "plan", At = (float2)it.Want.Near + 0.5f, Radius = 1f, Label = $"{k + 1}. {it.Want.Type}" });
-            }
+            // v0.21.3 §10: the commander's running objectives where they are about (the "goal" mark kind the overlay draws).
+            if (ai.Commander != null)
+                foreach (Objective o in ai.Commander.All)
+                    if (o.Running) into.Marks.Add(new AiDebugMark { Kind = "goal", At = (float2)o.At + 0.5f, Radius = 2.5f, Label = $"{o}{(o.Plan != null ? " · " + o.Plan.Method.Name : "")} · {o.Value:0.00}" });
             float top = 0f;
             foreach (float w in state.DefenceWeights) top = math.max(top, w);
             for (int s = 0; s < state.DefenceSpots.Count && s < state.DefenceDirs.Count; s++)

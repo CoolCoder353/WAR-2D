@@ -60,9 +60,6 @@ namespace WAR2D.Ai
         /// <summary>The policy every difficulty plays (AI overhaul §2).</summary>
         public AiPolicyConfig Policy => Config.Policy;
 
-        /// <summary>Switches the style it plays (the brain's <see cref="AiBrain.SetStyle"/>; AI overhaul §4.4).</summary>
-        internal System.Action<AiStyle> SwitchStyle;
-
         /// <summary>False on a think whose army micro slipped (a <c>Mistakes</c> roll; Hard never slips).</summary>
         public bool Attentive { get; internal set; } = true;
 
@@ -108,12 +105,6 @@ namespace WAR2D.Ai
         /// </summary>
         public float WallCost(int index) =>
             View != null && View.Walls.TryGetValue(index, out AiWall w) ? Game.Siege.WallHealth * w.Health / 100f : Game.Siege.WallHealth;
-
-        /// <summary>v0.21 §6.2: posts it may hold (every difficulty).</summary>
-        public int MaxPosts => Config.Warpath.MaxPosts;
-
-        /// <summary>v0.21 §6.3: raids it may have out at once (at least one).</summary>
-        public int MaxRaids => System.Math.Max(1, Config.Warpath.MaxRaids);
 
         /// <summary>v0.21 §7.2: forward bases it may grow (every difficulty).</summary>
         public int MaxForwardBases => Config.Warpath.MaxForwardBases;
@@ -169,14 +160,8 @@ namespace WAR2D.Ai
         /// <summary>The brain thinking (v0.21 part 3: managers reach each other through it; null in a bare context).</summary>
         public AiBrain Brain { get; internal set; }
 
-        /// <summary>Its goals (v0.21 part 3 §4; set by the brain, the goal planner it runs).</summary>
-        public GoalPlanner Goals { get; internal set; } = new GoalPlanner();
-
         /// <summary>v0.21.3 §6.1: its commander (set by the brain to the one it runs; a fresh one without it).</summary>
         public CommanderManager Commander { get; internal set; } = new CommanderManager();
-
-        /// <summary>Its build timeline (v0.21 part 2 §6).</summary>
-        public Timeline Timeline { get; } = new Timeline();
 
         /// <summary>Its decision log (v0.21 part 2 §3.1).</summary>
         public AiLog Log { get; internal set; } = new AiLog(1);

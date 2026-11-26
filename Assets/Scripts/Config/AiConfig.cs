@@ -20,11 +20,6 @@ public enum AiStyle : byte
     Balanced,
 }
 
-/// <summary>v0.21 part 2 §5: what an AI is about now; it weighs what it builds next (the planner's strategy).</summary>
-
-/// <summary>v0.21 part 2 §6.1: what kind of thing a want is, for the strategy's and style's weights.</summary>
-public enum WantCategory : byte { Economy, Production, Army, Defence, Intel, Expansion }
-
 /// <summary>
 /// Who may join the host's lobby (v0.14): a public or friends-only Steam lobby, or a private match nobody can join.
 /// Friends is 0 so a default <see cref="MatchSettings"/> (dev starts, older replay headers) keeps today's behaviour.
@@ -167,8 +162,6 @@ namespace Config
         public int Spotters;
         /// <summary>True when its Diggers tunnel through enemy walls near its attacking army.</summary>
         public bool DigsPastWalls;
-        /// <summary>v0.21: true when it attacks targets behind walls by breaching them.</summary>
-        public bool Breaches;
         /// <summary>How it scouts.</summary>
         public AiScouting Scouting;
         /// <summary>Seconds between re-scouting runs (Regular scouting).</summary>
@@ -193,7 +186,7 @@ namespace Config
         public bool GiftsSurplus;
 
         // ---- v0.21 part 3 §3: planning depth and unit control (the commander's numbers) ----
-        public int MaxGoals, MaxForces, MaxBuilders, ExpansionBuilders;
+        public int MaxBuilders, ExpansionBuilders;
         public float GoalHorizonSeconds, ForecastSeconds;
         public bool Forecasts, AttackMemory, Allied;
         public bool MatchupTargeting, PullsBack, KeepsRange, PartialRetreat;
@@ -369,18 +362,6 @@ namespace Config
         public float RushSeconds;
         /// <summary>An enemy expansion before this much play marks an expander.</summary>
         public float FastExpandSeconds;
-        /// <summary>Factor on its first attack's time against a greedy enemy.</summary>
-        public float PunishFactor;
-        /// <summary>Factor on its army mix's counters to what scouting found (a rush: Flamethrowers and Tanks; a Turtle: Artillery and Diggers).</summary>
-        public float ReactionBias;
-        /// <summary>Factor on the wait between raids against an enemy it guesses is a Turtle.</summary>
-        public float TurtleRaidFactor;
-        /// <summary>Seconds after the last threat at its base that a rush counts as seen off.</summary>
-        public float RushOverSeconds;
-        /// <summary>Seconds between two style switches.</summary>
-        public float StyleSwitchSeconds;
-        /// <summary>Play time after which a Turtle with the advantage breaks out.</summary>
-        public float TurtleBreakoutSeconds;
 
         // ---- the brain (AI overhaul §2.3, §5.1, §6.1) ----
         /// <summary>Seconds within which a slip of one kind is rolled at most once.</summary>
@@ -398,8 +379,6 @@ namespace Config
     {
         /// <summary>v0.21 part 2 §5: the producer it builds first (the build orders' role).</summary>
         public BuildingType FirstProducer;
-        /// <summary>v0.21 part 2 §5: its leaning per <see cref="WantCategory"/> (1 neutral), multiplying the strategy's weights.</summary>
-        public float[] Lean = { 1f, 1f, 1f, 1f, 1f, 1f };
         /// <summary>Army composition weights by unit type (before counters).</summary>
         public Dictionary<UnitType, float> ArmyMix = new Dictionary<UnitType, float>();
         /// <summary>Producers it keeps by type (the HQ aside).</summary>
@@ -447,8 +426,6 @@ namespace Config
         public float IdleFloor;
         /// <summary>v0.21 §6.2: the most of its fighting units it keeps at posts (holding ground away from its base).</summary>
         public float PostShare;
-        /// <summary>v0.21 §7.2: producers a forward base gets (one more while money piles up).</summary>
-        public int ForwardProducers;
         /// <summary>v0.21 §4.2: how many of its defended lanes (top threat axes first) it walls across.</summary>
         public int WallLanes;
         /// <summary>v0.21 §4.2: wall lines per walled lane while money piles up (1: no extra layers).</summary>
@@ -479,7 +456,6 @@ namespace Config
         public AiStyleConfig Clone()
         {
             var copy = (AiStyleConfig)MemberwiseClone();
-            copy.Lean = (float[])Lean.Clone();
             copy.AmbitionLean = (float[])AmbitionLean.Clone();
             copy.Opening = (float[])Opening.Clone();
             copy.MethodLean = new Dictionary<string, float>(MethodLean);
@@ -617,8 +593,6 @@ namespace Config
         public float StragglerRadius;
         /// <summary>An attack that has lost this share of the group's worth at a bad trade so far retreats (2026-11-23).</summary>
         public float RetreatLossShare;
-        /// <summary>A target's score is divided by 1 + this × (what defends it over its own force): weakly defended targets first.</summary>
-        public float DefenceWeight;
     }
 
     /// <summary>The AI's diplomacy (spec §7, O5, O6).</summary>
@@ -673,25 +647,16 @@ namespace Config
     }
 
     /// <summary>
-    /// v0.21 Warpath (§5 to §7), the same at every style. The Max counts are Hard's; Normal and Easy scale them (see
-    /// <c>AiContext.MaxPosts</c> and the others).
+    /// v0.21 Warpath (§5 to §7), the same at every style and difficulty: threat axes, posts, forward bases, walls.
     /// </summary>
     public class AiWarpathConfig
     {
         /// <summary>Seconds over which what it saw come through a lane counts half as much (§5).</summary>
         public float AxisHalfLifeSeconds;
-        /// <summary>Most posts.</summary>
-        public int MaxPosts;
-        /// <summary>Units a post holds.</summary>
-        public int PostSize;
         /// <summary>Tiles round a post site its group guards.</summary>
         public float PostRadius;
         /// <summary>Seconds between post site choices.</summary>
         public float PostSeconds;
-        /// <summary>Most raids out at once.</summary>
-        public int MaxRaids;
-        /// <summary>Expansions beyond its most while money piles up (§7.1).</summary>
-        public int BankedExpansions;
         /// <summary>Most forward bases.</summary>
         public int MaxForwardBases;
         /// <summary>An expansion's score is divided by 1 + this × the enemy pressure near it (§7.3).</summary>
@@ -704,16 +669,9 @@ namespace Config
         public float WallGraceSeconds;
         /// <summary>Seconds a wall blueprint waits before a Builder is sent to it ahead of building blueprints.</summary>
         public float WallBuilderWaitSeconds;
-        /// <summary>Mines added per defended spot while it fortifies (§7.1 rung 5).</summary>
-        public int FortifyMines;
-        /// <summary>
-        /// §7.1: the late rungs (more expansions, forward bases, fortifying) wait until it is overflowing: banked, its opening
-        /// done, and at least this many seconds of income in hand (and four times <c>BankHigh</c>).
-        /// </summary>
-        public float OverflowSeconds;
     }
 
-    /// <summary>v0.21 part 2: the planner, the decision log and the blueprint rules (spec 2026-11-22-v0.21-planner).</summary>
+    /// <summary>v0.21 part 2: the decision log, the blueprint rules and the opening's length (v0.21.3: the rest of the planner is the commander's).</summary>
     public class AiPlannerConfig
     {
         /// <summary>Decision log lines kept per AI (dev only).</summary>
@@ -721,31 +679,8 @@ namespace Config
         /// <summary>Times in a row a blueprint's Builders may stop short of it before it is cancelled as unreachable.</summary>
         public int UnreachableTries;
 
-        // ---- goal triggers (part 3: the stance is gone; these feed the Defend, Recover, Tech and Open proposers) ----
-        /// <summary>Enemy army near its bases over its own by this much: a Defend goal.</summary>
-        public float HoldRatio;
-        /// <summary>Share of its buildings' worth lost within <see cref="RecoverSeconds"/>: Recover.</summary>
-        public float RecoverLoss;
-        public float RecoverSeconds;
-        /// <summary>Income per producer over which, with no threat and a producer type its style wants missing, it techs.</summary>
-        public float TechIncome;
-        /// <summary>Most seconds of Open (it leaves when its first producer and home Miners stand, or after this).</summary>
+        /// <summary>Most seconds of its opening (it ends when its first producer and its style's Miners stand, or after this; <c>AiState.OpeningDone</c>).</summary>
         public float OpenSeconds;
-
-        // ---- the timeline (§6) ----
-        /// <summary>Items the timeline keeps.</summary>
-        public int TimelineLength;
-        /// <summary>Seconds of income it counts on when reserving money for items ahead.</summary>
-        public float ProjectSeconds;
-        /// <summary>An item is placed only when a Builder can start it within this many seconds.</summary>
-        public float StartWithinSeconds;
-        /// <summary>Items waiting this long on Builders (not money) count towards the Staff goal's backlog.</summary>
-        public float BuilderWaitSeconds;
-        /// <summary>v0.21 part 3: weight per category of a want no goal claims (by <see cref="WantCategory"/>).</summary>
-        public float[] BaseWeights = new float[6];
-
-        /// <summary>The weight of a category for a want no goal claims.</summary>
-        public float Weight(WantCategory category) => BaseWeights[(int)category];
     }
 
     /// <summary>
@@ -754,21 +689,20 @@ namespace Config
     /// </summary>
     public class AiCommanderConfig
     {
-        // ---- goals (§4) ----
+        // ---- objectives (§4; v0.21.3 §6.1) ----
         public float GoalSeconds, SwitchMargin, DeadlineSlack;
         /// <summary>Seconds a started goal runs before a newcomer may outscore it (commitment).</summary>
         public float CommitSeconds;
-        /// <summary>Goals at once, forces besides guards, plan horizon, forecast reach.</summary>
-        public int MaxGoals, MaxForces;
+        /// <summary>Plan horizon, forecast reach.</summary>
         public float GoalHorizonSeconds, ForecastSeconds;
         // ---- Builders and expansions (§5, §6) ----
-        /// <summary>Most Builders; share of a Builder's time spent building; Builders an expansion claims; escort radius.</summary>
+        /// <summary>Most Builders; Builders an expansion claims.</summary>
         public int MaxBuilders, ExpansionBuilders;
-        public float BuilderUse, EscortRadius;
         // ---- walls (§13) ----
         public float WallReach, MaxWallSpan, WallThreat;
         // ---- forces (§7) ----
-        public float PincerShare, PincerSlack;
+        /// <summary>Seconds apart two arrivals (a joint push and its ally) count as together; a forecast's window is three of these.</summary>
+        public float PincerSlack;
         // ---- production (§8) ----
         public float StyleLean, TechGain;
         /// <summary>v0.21.3 §4.3: units a Capability's Tech method makes first (Produce after its producer stands).</summary>
@@ -877,6 +811,8 @@ namespace Config
         public float DefendMargin;
         /// <summary>A Defend objective's value (very high: it always starts).</summary>
         public float DefendValue;
+        /// <summary>Seconds over which buildings' worth lost counts (LossWeight's window).</summary>
+        public float RecoverSeconds;
     }
 
     /// <summary>

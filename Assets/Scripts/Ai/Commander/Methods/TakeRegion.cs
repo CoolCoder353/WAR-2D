@@ -119,8 +119,8 @@ namespace WAR2D.Ai
     /// <summary>
     /// Take region, Forward: Full's steps, then a producer on a production plot (else at the centre): a forward base, paid
     /// from the bank. It applies only while the bank is over <c>BankHigh</c> (the policy's "money piling up" line, the
-    /// forward bases' own trigger) and it has fewer than <c>MaxForwardBases</c> forward bases (the Spending manager's, plus
-    /// running Take region objectives using this method). The producer is the style's <c>FirstProducer</c>, unless it
+    /// forward bases' own trigger) and it has fewer than <c>MaxForwardBases</c> forward bases (those standing,
+    /// <see cref="AiState.ForwardRegions"/>, plus running Take region objectives using this method). The producer is the style's <c>FirstProducer</c>, unless it
     /// already has a finished producer of every type; then the type whose units its army mix weighs most.
     /// </summary>
     public sealed class TakeRegionForward : TakeRegionMethod
@@ -150,7 +150,7 @@ namespace WAR2D.Ai
             return p;
         }
 
-        /// <summary>Its forward bases: the Spending manager's, and the other running Take region objectives planned by this method.</summary>
+        /// <summary>Its forward bases: those standing (<see cref="AiState.ForwardRegions"/>), and the other running Take region objectives planned by this method.</summary>
         private int ForwardBases(AiContext ai, Objective o)
         {
             int n = ai.State.ForwardRegions.Count;

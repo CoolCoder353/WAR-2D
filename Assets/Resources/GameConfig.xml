@@ -253,7 +253,7 @@
          Producers: producer buildings kept (the HQ aside). Turrets, Jammers and Bombs: per defended spot. -->
     <Style name="Rusher">  <!-- early Barracks, Scouts and Tanks, attacks early and often, expands late -->
       <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Economy>0.9</Economy><Production>1.3</Production><Army>1.4</Army><Defence>0.6</Defence><Intel>0.6</Intel><Expansion>0.7</Expansion><Ambitions><Eliminate>1.3</Eliminate></Ambitions></Lean>  <!-- v0.21 part 2: leaning per want category (early Barracks and army, little defence); multiplies the strategy weights -->
+      <Lean><Ambitions><Eliminate>1.3</Eliminate></Ambitions></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
       <Opening><Eliminate>1.5</Eliminate></Opening>  <!-- v0.21.3 §4.3: ambition factors during the opening (OpeningSeconds); missing 1 -->
       <ArmyMix>Scout:2 Tank:6 Flamethrower:2 Bomber:1 Heavy:1</ArmyMix>
       <Producers>Barracks:3 HeavyFactory:1 SiegeWorkshop:1</Producers>
@@ -277,13 +277,12 @@
       <IdlePatienceSeconds>60</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
       <IdleFloor>0.6</IdleFloor>
       <PostShare>0.1</PostShare>            <!-- v0.21: the most of its army it keeps at posts -->
-      <ForwardProducers>2</ForwardProducers>  <!-- v0.21: producers per forward base (one more when banked) -->
       <WallLanes>0</WallLanes>              <!-- v0.21: defended lanes it walls, top threat first -->
       <MaxWallLayers>1</MaxWallLayers>      <!-- v0.21: wall lines per walled lane while money piles up -->
     </Style>
     <Style name="Turtle">  <!-- walls, turrets, Jammers and bombs at its chokepoints; a big Heavy and Artillery army later -->
       <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Economy>1.0</Economy><Production>0.9</Production><Army>0.9</Army><Defence>1.5</Defence><Intel>1.2</Intel><Expansion>0.8</Expansion><Ambitions><Survive>1.3</Survive></Ambitions></Lean>  <!-- v0.21 part 2: leaning per want category (defence and watching first); multiplies the strategy weights -->
+      <Lean><Ambitions><Survive>1.3</Survive></Ambitions></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
       <ArmyMix>Tank:2 Heavy:4 Artillery:4 Sniper:2 Flamethrower:1 Digger:1</ArmyMix>
       <Producers>Barracks:1 HeavyFactory:2 SiegeWorkshop:1</Producers>
       <Miners>6</Miners>
@@ -306,13 +305,12 @@
       <IdlePatienceSeconds>300</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
       <IdleFloor>0.9</IdleFloor>
       <PostShare>0.1</PostShare>            <!-- v0.21: the most of its army it keeps at posts -->
-      <ForwardProducers>0</ForwardProducers>  <!-- v0.21: producers per forward base (one more when banked) -->
       <WallLanes>4</WallLanes>              <!-- v0.21: defended lanes it walls, top threat first -->
       <MaxWallLayers>3</MaxWallLayers>      <!-- v0.21: wall lines per walled lane while money piles up -->
     </Style>
     <Style name="Expander">  <!-- takes expansions early, more Miners, a mid-game army -->
       <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Economy>1.3</Economy><Production>0.9</Production><Army>0.9</Army><Defence>0.9</Defence><Intel>0.8</Intel><Expansion>1.5</Expansion><Ambitions><Prosper>1.3</Prosper></Ambitions></Lean>  <!-- v0.21 part 2: leaning per want category (Miners and expansions first); multiplies the strategy weights -->
+      <Lean><Ambitions><Prosper>1.3</Prosper></Ambitions></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
       <ArmyMix>Scout:1 Tank:5 Flamethrower:2 Heavy:2 Artillery:1 Sniper:1</ArmyMix>
       <Producers>Barracks:2 HeavyFactory:1 SiegeWorkshop:1</Producers>
       <Miners>6</Miners>
@@ -335,13 +333,11 @@
       <IdlePatienceSeconds>180</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
       <IdleFloor>0.8</IdleFloor>
       <PostShare>0.3</PostShare>            <!-- v0.21: the most of its army it keeps at posts -->
-      <ForwardProducers>1</ForwardProducers>  <!-- v0.21: producers per forward base (one more when banked) -->
       <WallLanes>1</WallLanes>              <!-- v0.21: defended lanes it walls, top threat first -->
       <MaxWallLayers>2</MaxWallLayers>      <!-- v0.21: wall lines per walled lane while money piles up -->
     </Style>
     <Style name="Balanced">  <!-- a bit of each; what Random picks by default -->
       <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Economy>1</Economy><Production>1</Production><Army>1</Army><Defence>1</Defence><Intel>1</Intel><Expansion>1</Expansion></Lean>  <!-- v0.21 part 2: leaning per want category (even); multiplies the strategy weights -->
       <ArmyMix>Scout:1 Tank:4 Flamethrower:2 Heavy:2 Artillery:1 Sniper:1 Digger:1 Bomber:1</ArmyMix>
       <Producers>Barracks:2 HeavyFactory:1 SiegeWorkshop:1</Producers>
       <Miners>5</Miners>
@@ -364,7 +360,6 @@
       <IdlePatienceSeconds>120</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
       <IdleFloor>0.75</IdleFloor>
       <PostShare>0.2</PostShare>            <!-- v0.21: the most of its army it keeps at posts -->
-      <ForwardProducers>1</ForwardProducers>  <!-- v0.21: producers per forward base (one more when banked) -->
       <WallLanes>1</WallLanes>              <!-- v0.21: defended lanes it walls, top threat first -->
       <MaxWallLayers>2</MaxWallLayers>      <!-- v0.21: wall lines per walled lane while money piles up -->
     </Style>
@@ -404,56 +399,35 @@
       <BreachSeconds>90</BreachSeconds>       <!-- a breach not open this long after its group reached the wall: the target is given up -->
       <BreachStage>6</BreachStage>            <!-- the group stages this many tiles short of the first wall to break -->
     </Reach>
-    <Warpath>  <!-- v0.21 Warpath: threat axes, posts, raids, spending, forward bases, walls (Max counts are Hard's) -->
+    <Warpath>  <!-- v0.21 Warpath: threat axes, posts, forward bases, walls -->
       <AxisHalfLifeSeconds>180</AxisHalfLifeSeconds> <!-- what it saw come through a lane counts half after this -->
-      <MaxPosts>3</MaxPosts>                   <!-- posts holding ground (every difficulty) -->
-      <PostSize>6</PostSize>                   <!-- units per post -->
       <PostRadius>12</PostRadius>              <!-- tiles round a post site it guards -->
       <PostSeconds>30</PostSeconds>            <!-- seconds between post site choices -->
-      <MaxRaids>3</MaxRaids>                   <!-- raids out at once (every difficulty) -->
-      <BankedExpansions>3</BankedExpansions>   <!-- more expansions than its most while money piles up -->
       <MaxForwardBases>3</MaxForwardBases>     <!-- expansions grown into bases with producers once banked -->
       <SafetyWeight>1</SafetyWeight>           <!-- an expansion's score / (1 + this x enemy pressure near it) -->
       <WallAhead>3</WallAhead>                 <!-- its wall line crosses a lane this many tiles ahead of the turret -->
       <WallCheckSeconds>15</WallCheckSeconds>  <!-- seconds between checks for wall tiles to put back -->
       <WallGraceSeconds>120</WallGraceSeconds>  <!-- a started wall line stays wanted this long after its lane stops asking -->
       <WallBuilderWaitSeconds>60</WallBuilderWaitSeconds>  <!-- a wall blueprint waiting this long gets a Builder before building blueprints -->
-      <FortifyMines>2</FortifyMines>           <!-- Mines added per defended spot while it fortifies -->
-      <OverflowSeconds>60</OverflowSeconds>    <!-- more expansions, forward bases and fortifying wait for this much income in hand (and 4 x BankHigh), past the opening -->
     </Warpath>
-    <Planner>  <!-- v0.21 part 2: the planner, the decision log, blueprint rules -->
+    <Planner>  <!-- v0.21 part 2: the decision log, blueprint rules, the opening's length (v0.21.3: the rest is the commander's) -->
       <LogSize>512</LogSize>                   <!-- decision log lines kept per AI (dev only) -->
       <UnreachableTries>2</UnreachableTries>   <!-- a blueprint's Builders stopping short of it this many times in a row cancel it as unreachable -->
-      <HoldRatio>1.3</HoldRatio>               <!-- enemy army near its bases over its own by this: a Defend goal -->
-      <RecoverLoss>0.25</RecoverLoss>          <!-- this share of its buildings' worth lost ... -->
-      <RecoverSeconds>90</RecoverSeconds>      <!-- ... within this many seconds: a Recover goal -->
-      <TechIncome>120</TechIncome>             <!-- income per producer over which (no threat, a producer type missing) a Tech goal comes up -->
-      <OpenSeconds>180</OpenSeconds>           <!-- the Open goal ends when its first producer and its style's Miners stand, or after this -->
-      <TimelineLength>8</TimelineLength>       <!-- items on its build timeline -->
-      <ProjectSeconds>60</ProjectSeconds>      <!-- seconds of income it counts on when reserving money ahead -->
-      <StartWithinSeconds>20</StartWithinSeconds> <!-- it places a blueprint only when a Builder can start it this soon -->
-      <BuilderWaitSeconds>30</BuilderWaitSeconds> <!-- items waiting this long on Builders count as backlog for the Staff goal -->
-      <!-- v0.21 part 3: weight per category (Economy, Production, Army, Defence, Intel, Expansion) of a want no goal claims; a goal's wants weigh by its score -->
-      <BaseWeights><Economy>1.5</Economy><Production>1.2</Production><Army>1</Army><Defence>0.8</Defence><Intel>0.6</Intel><Expansion>1</Expansion></BaseWeights>
+      <OpenSeconds>180</OpenSeconds>           <!-- its opening ends when its first producer and its style's Miners stand, or after this (building upkeep is held to BuildingUpkeepShare from then) -->
     </Planner>
     <Commander>  <!-- v0.21 part 3: goals, Builders, walls, forces, production, unit control, forecasts, memory, allies. Every difficulty plays them -->
       <GoalSeconds>3</GoalSeconds>             <!-- seconds between goal choices -->
       <SwitchMargin>0.25</SwitchMargin>        <!-- a new goal must beat the weakest running one by this share to replace it -->
       <DeadlineSlack>1.5</DeadlineSlack>       <!-- a goal's deadline is its steps' estimated time times this -->
       <CommitSeconds>60</CommitSeconds>        <!-- a started goal runs this long before a newcomer may outscore it -->
-      <MaxGoals>6</MaxGoals>                   <!-- goals at once -->
-      <MaxForces>4</MaxForces>                 <!-- forces besides home guards -->
       <GoalHorizonSeconds>240</GoalHorizonSeconds> <!-- how far ahead it plans steps and Builders -->
       <ForecastSeconds>90</ForecastSeconds>    <!-- how far ahead it forecasts attacks -->
       <MaxBuilders>24</MaxBuilders>            <!-- most Builders -->
       <ExpansionBuilders>2</ExpansionBuilders> <!-- Builders an expansion claims until its package stands -->
-      <BuilderUse>0.7</BuilderUse>             <!-- share of a Builder's time spent building (the rest walking, waiting) -->
-      <EscortRadius>20</EscortRadius>          <!-- an enemy force this close to an expansion's route gets its Builders an escort -->
       <WallReach>18</WallReach>                <!-- a lane's wall stands at most this far out from its base's edge -->
       <MaxWallSpan>16</MaxWallSpan>            <!-- a lane wider than this (rock to rock) gets no wall -->
       <WallThreat>0.3</WallThreat>             <!-- a lane's threat over the top one's from which it is walled -->
-      <PincerShare>0.35</PincerShare>          <!-- share of a pincer push in its second force -->
-      <PincerSlack>10</PincerSlack>            <!-- seconds apart two forces (or allies) may arrive at one target -->
+      <PincerSlack>10</PincerSlack>            <!-- seconds apart two arrivals (a joint push and its ally) count as together; a forecast's window is three of these -->
       <StyleLean>0.5</StyleLean>               <!-- how much a style's mix share lifts a unit type's fight-model gain -->
       <TechGain>1.5</TechGain>                 <!-- a type it can't make gaining this much more than the best it can: a Tech goal -->
       <PullBackHealth>0.35</PullBackHealth>    <!-- health share under which a unit is pulled out of a fight that holds without it -->
@@ -483,7 +457,7 @@
       <Ambitions>  <!-- v0.21.3 §4.1: each ambition valued every AmbitionSeconds from the situation x the style's leaning; phase 8 tunes these -->
         <OpeningSeconds>30</OpeningSeconds>    <!-- seconds of play from the start during which the styles' <Opening> factors apply (§4.3) -->
         <Eliminate><Base>1</Base><DefenceWeight>1</DefenceWeight><AllyPushBonus>0.5</AllyPushBonus><ArmyLeadSeconds>150</ArmyLeadSeconds><KnowFreshSeconds>120</KnowFreshSeconds><ArmyWorth>1</ArmyWorth><KnowWorth>0.6</KnowWorth><StrikeWorth>0.5</StrikeWorth><BreachWorth>0.8</BreachWorth></Eliminate>  <!-- per enemy, r = our strength now / max(1, their army + DefenceWeight x their defence): Base x 2r/(1+r), + AllyPushBonus when an ally pushes them; its Army is wanted ArmyLeadSeconds ahead; a base unseen for KnowFreshSeconds is scouted again; each objective is worth the ambition x its Worth (Destroy base 1) -->
-        <Survive><Base>0.3</Base><ThreatWeight>1</ThreatWeight><ForecastWeight>1</ForecastWeight><LossWeight>1</LossWeight><ThreatMin>90</ThreatMin><HoldThreat>0.25</HoldThreat><DefendMargin>1.2</DefendMargin><DefendValue>100</DefendValue></Survive>  <!-- Base + ThreatWeight x top lane threat (enemy strength near a lane, over ThreatMin = 3 x a Scout's worth, over its own) + ForecastWeight x trusted forecast / own strength + LossWeight x worth lost in RecoverSeconds / worth; a lane over HoldThreat is held; its Army is the threat x DefendMargin; a Defend is worth DefendValue -->
+        <Survive><Base>0.3</Base><ThreatWeight>1</ThreatWeight><ForecastWeight>1</ForecastWeight><LossWeight>1</LossWeight><ThreatMin>90</ThreatMin><HoldThreat>0.25</HoldThreat><DefendMargin>1.2</DefendMargin><DefendValue>100</DefendValue><RecoverSeconds>90</RecoverSeconds></Survive>  <!-- Base + ThreatWeight x top lane threat (enemy strength near a lane, over ThreatMin = 3 x a Scout's worth, over its own) + ForecastWeight x trusted forecast / own strength + LossWeight x worth lost in the last RecoverSeconds / worth; a lane over HoldThreat is held; its Army is the threat x DefendMargin; a Defend is worth DefendValue -->
         <Prosper><Base>1</Base><IncomeWantAt0>20</IncomeWantAt0><IncomeWantPerMinute>60</IncomeWantPerMinute><BankWeight>0.5</BankWeight><BankRef>5000</BankRef><ExpandCandidates>3</ExpandCandidates></Prosper>  <!-- Base x income short of IncomeWant (At0 + PerMinute x minutes) + BankWeight x bank / BankRef; the best ExpandCandidates regions are proposed -->
         <Support><AllyAttacked>1.5</AllyAttacked><AllyPush>0.8</AllyPush></Support>  <!-- per ally: AllyAttacked x its worth threatened / its worth + AllyPush for a push it could join -->
       </Ambitions>
@@ -586,7 +560,6 @@
       <StageMinShare>0.35</StageMinShare>               <!-- the staging timer starts a fight only with this share of the group there -->
       <StragglerRadius>3</StragglerRadius>             <!-- past the march limit, units farther than this many army radii from the stage are let go -->
       <RetreatLossShare>0.6</RetreatLossShare>        <!-- an attack that lost this share of its worth at a bad trade retreats -->
-      <DefenceWeight>1</DefenceWeight>                 <!-- a target's score / (1 + this x its known defence over its own force) -->
     </Play>
     <Policy>  <!-- AI overhaul: the best play the managers know; every difficulty plays it, at its own speed and with its own mistakes -->
       <Builders>7</Builders>                         <!-- Builders at its base -->
@@ -653,12 +626,6 @@
       <RushUnits>4</RushUnits>                       <!-- this many enemy combat units seen at once ... -->
       <RushSeconds>240</RushSeconds>                 <!-- ... before this much play: a rusher -->
       <FastExpandSeconds>360</FastExpandSeconds>     <!-- an enemy expansion before this: an expander -->
-      <PunishFactor>0.75</PunishFactor>              <!-- its first attack comes this much sooner against a greedy enemy -->
-      <ReactionBias>1.5</ReactionBias>               <!-- what scouting found shifts its mix this much (a rush: Flamethrowers, Tanks; a Turtle: Artillery, Diggers) -->
-      <TurtleRaidFactor>0.5</TurtleRaidFactor>       <!-- against a Turtle it raids this much more often -->
-      <RushOverSeconds>30</RushOverSeconds>          <!-- a rush is seen off this long after the last threat at its base -->
-      <StyleSwitchSeconds>180</StyleSwitchSeconds>   <!-- at most one style switch this often -->
-      <TurtleBreakoutSeconds>900</TurtleBreakoutSeconds> <!-- a Turtle with the advantage this late becomes Balanced -->
       <SlipSeconds>10</SlipSeconds>                  <!-- a slip of one kind is rolled at most once this often -->
       <EconomyShare>0.5</EconomyShare>               <!-- share of its actions per minute kept for the economy -->
       <Variation>0.2</Variation>                     <!-- per match, its style's numbers vary by up to this share -->

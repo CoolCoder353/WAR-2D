@@ -53,111 +53,13 @@ public class CommanderTests
         foreach (AiDifficulty level in new[] { AiDifficulty.Easy, AiDifficulty.Normal, AiDifficulty.Hard })
         {
             AiDifficultyConfig d = c.Ai.GetDifficulty(level);
-            Assert.That((d.MaxGoals, d.MaxForces), Is.EqualTo((c.Ai.Commander.MaxGoals, c.Ai.Commander.MaxForces)), $"{level}");
             Assert.That(d.GoalHorizonSeconds, Is.EqualTo(c.Ai.Commander.GoalHorizonSeconds), $"{level}");
             Assert.That(d.Forecasts && d.AttackMemory && d.Allied && d.MatchupTargeting && d.PullsBack && d.KeepsRange, Is.True, $"{level}");
         }
         Assert.That(c.Ai.GetDifficulty(AiDifficulty.Hard).ActionsPerMinute, Is.EqualTo(300), "Hard's budget went up (owner, 2026-11-23)");
     }
 
-    // ---------- §4 goals ----------
-
-    [Test]
-    public void GoalsCompeteForMaxGoalsAndTheAlwaysKeptOnesStay()
-    {
-        var planner = new GoalPlanner();
-        var proposer = new Proposer();
-        AiSandbox world = Laid(AiDifficulty.Easy, AiStyle.Balanced, 5, proposer, planner);
-        AiContext ai = world.Brain.Context;
-        Assert.That(ai.Goals, Is.SameAs(planner));
-        int max = ai.Difficulty.MaxGoals;
-        proposer.Do = c =>
-        {
-            for (int lane = 0; lane < 8; lane++) planner.Propose(GoalKind.Fortify, new int2(10 + lane, 10), 1f + lane * 0.1f, 0f, 1, lane);
-            planner.Propose(GoalKind.Defend, new int2(5, 5), 2f, 0f, 0, detail: "test");
-        };
-        world.Run(ai.Config.Commander.GoalSeconds * 3 + 0.5);
-        int fortify = planner.All.Count(g => g.Running && g.Kind == GoalKind.Fortify);
-        Assert.That(fortify, Is.EqualTo(max), "MaxGoals of the competing goals run");
-        Assert.That(planner.Has(GoalKind.Defend), Is.True, "Defend is always kept");
-        Assert.That(planner.Has(GoalKind.Staff), Is.True, "Staff is always kept");
-        Assert.That(planner.All.Where(g => g.Running && g.Kind == GoalKind.Fortify).Min(g => g.Lane), Is.EqualTo(8 - max), "the best ones won");
-    }
-
-    [Test]
-    public void AGoalNotProposedAgainIsDoneOrDroppedWithItsReasonLogged()
-    {
-        var planner = new GoalPlanner();
-        var proposer = new Proposer();
-        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced, 5, proposer, planner);
-        AiContext ai = world.Brain.Context;
-        ((IAiBrainDebug)world.Brain).DebugEnabled = true;
-        proposer.Do = c => planner.Propose(GoalKind.Push, new int2(50, 50), 1.4f, 0f, 3, target: 99);
-        world.Run(ai.Config.Commander.GoalSeconds + 0.5);
-        Assert.That(planner.Has(GoalKind.Push), Is.True);
-        proposer.Do = null;
-        world.Run(ai.Config.Commander.GoalSeconds * 2 + 0.5); // a proposal made after the last choice still counts once
-        Assert.That(planner.Has(GoalKind.Push), Is.False, string.Join("; ", planner.All.Select(g => $"{g} {g.State}")));
-        Assert.That(planner.Drops.GetValueOrDefault(GoalDrop.NoLongerNeeded), Is.GreaterThan(0));
-        var lines = new List<AiLogLine>();
-        ((IAiBrainDebug)world.Brain).ReadLog(0, AiLogKind.Goal, 50, lines);
-        Assert.That(lines.Any(l => l.Text.Contains("Push") && l.Text.Contains("drop")), Is.True, string.Join(" | ", lines.Select(l => l.Text)));
-    }
-
-    [Test]
-    public void AGoalPastItsDeadlineIsDropped()
-    {
-        var planner = new GoalPlanner();
-        var proposer = new Proposer { Do = null };
-        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced, 5, proposer, planner);
-        AiContext ai = world.Brain.Context;
-        proposer.Do = c => planner.Propose(GoalKind.Tech, new int2(5, 5), 1.6f, 2f, 0, building: BuildingType.SiegeWorkshop);
-        world.Run(ai.Config.Commander.GoalSeconds * 4);
-        Assert.That(planner.Drops.GetValueOrDefault(GoalDrop.Deadline), Is.GreaterThan(0), "2 s × slack passed");
-    }
-
-    [Test]
-    public void ANewGoalReplacesTheWeakestOnlyPastTheMargin()
-    {
-        var planner = new GoalPlanner();
-        var proposer = new Proposer();
-        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced, 5, proposer, planner);
-        AiContext ai = world.Brain.Context;
-        ai.Difficulty.MaxGoals = 2; // room for two of the three
-        float third = 0.5f;
-        proposer.Do = c =>
-        {
-            planner.Propose(GoalKind.Fortify, new int2(1, 1), 1.0f, 0f, 1, 0);
-            planner.Propose(GoalKind.Fortify, new int2(2, 2), 1.1f, 0f, 1, 1);
-            planner.Propose(GoalKind.Fortify, new int2(3, 3), third, 0f, 1, 2);
-        };
-        world.Run(ai.Config.Commander.GoalSeconds * 2);
-        third = 1.1f; // under the margin over the weakest (1.0 × 1.25)
-        world.Run(ai.Config.Commander.GoalSeconds * 2);
-        Assert.That(planner.Find(GoalKind.Fortify, 1, 2), Is.Null, "1.1 doesn't beat 1.0 by 25%");
-        third = 2f;
-        world.Run(ai.Config.Commander.GoalSeconds * 2);
-        Assert.That(planner.Find(GoalKind.Fortify, 1, 2), Is.Null, "not before the running ones' CommitSeconds");
-        world.Run(ai.Config.Commander.CommitSeconds);
-        Assert.That(planner.Find(GoalKind.Fortify, 1, 2), Is.Not.Null, "2.0 does, once they are past it");
-        Assert.That(planner.Drops.GetValueOrDefault(GoalDrop.Outscored), Is.GreaterThan(0));
-    }
-
     // ---------- §5, §6 Builders and expansions ----------
-
-    [Test]
-    public void TheBuilderTargetFollowsTheWork()
-    {
-        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced);
-        AiContext ai = world.Brain.Context;
-        ai.State.Wants.Clear();
-        int quiet = Staffing.Target(ai, out _, out _, out _);
-        for (int i = 0; i < 400; i++) ai.State.Want(WantCategory.Production, BuildingType.Barracks, (int2)math.floor(ai.State.Home) + new int2(i % 40, i / 40), 10f, 1f, 1000 + i);
-        int busy = Staffing.Target(ai, out float work, out _, out _);
-        Assert.That(busy, Is.GreaterThan(quiet), $"400 producers wanted ({work:0} s of work) want more Builders than none");
-        Assert.That(quiet, Is.GreaterThanOrEqualTo(ai.Difficulty.Builders), "never under its difficulty's Builders");
-        Assert.That(busy, Is.LessThanOrEqualTo(ai.Difficulty.MaxBuilders));
-    }
 
     [Test]
     public void AClaimedBuilderWorksOnlyInItsExpansionsArea()
@@ -309,26 +211,6 @@ public class CommanderTests
     // ---------- §12 allies ----------
 
     [Test]
-    public void AnAllysClaimKeepsItOutOfThatRegion()
-    {
-        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Expander);
-        AiContext ai = world.Brain.Context;
-        int mate = world.AddPlayer(9, 0);
-        world.SharesWithAi.Add(mate);
-        // Every expandable region is claimed by the ally.
-        TeamPost post = TeamBoard.PostOf(mate);
-        for (int r = 0; r < world.Regions.Length; r++) post.Claims.Add(r);
-        for (int t = 0; t < 300; t += 3)
-        {
-            post.Time = world.Time;
-            world.Resources = math.max(world.Resources, 4000f);
-            world.Run(3.0);
-            Assert.That(ai.Goals.Has(GoalKind.Expand), Is.False, $"no Expand goal into an ally's region (claims {ai.State.AllyClaims.Count})");
-        }
-        Assert.That(world.Brain.Manager<AllyManager>().Allies, Does.Contain(mate));
-    }
-
-    [Test]
     public void AnAllyLosingAFightAtItsBaseGetsHelp()
     {
         AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced);
@@ -346,7 +228,6 @@ public class CommanderTests
         for (int t = 0; t < 30 && allies.HelpSent == 0; t++) { world.RevealAll(); world.Run(1.0); }
         Assert.That(allies.HelpSent, Is.GreaterThan(0), $"Support starts a Defend for its ally (allies {string.Join(",", allies.Allies)}, alarms {ai.Alarms?.Open.Count}, view team {ai.View.Team})");
         Assert.That(ai.Commander.All.Any(o => o.Kind == ObjectiveKind.Defend && o.Ally && o.Owner == mate), Is.True, "an ally's Defend objective");
-        Assert.That(ai.State.Holding, Is.False, "an ally's Defend doesn't put its own defences first");
     }
 
     [Test]
@@ -400,33 +281,4 @@ public class CommanderTests
 
     // ---------- §7 forces ----------
 
-    [Test]
-    public void AnEnemyWithNoArmyAndFewBuildingsGetsAClearGoalAndForces()
-    {
-        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced);
-        world.SeeAll = true;
-        AiContext ai = world.Brain.Context;
-        ai.State.OpeningDone = true;
-        int2 site = world.Sites.OrderByDescending(s => math.distance((float2)s, ai.State.Home)).First();
-        world.AddBuilding(world.Enemy, BuildingType.Barracks, site);
-        world.AddBuilding(world.Enemy, BuildingType.Miner, site + new int2(6, 0));
-        // It saw more of them before (the end-game: at most half its peak is left).
-        var lost = new List<int>();
-        for (int i = 0; i < 4; i++) lost.Add(world.AddBuilding(world.Enemy, BuildingType.Radar, site + new int2(-6, 4 * i - 6)));
-        world.Run(3.0);
-        world.Buildings.RemoveAll(b => lost.Contains(b.Id));
-        for (int i = 0; i < 16; i++) world.AddUnit(world.Ai, UnitType.Tank, ai.State.Home + new float2(8f + i % 4, i / 4));
-        ForceCommander forces = world.Brain.Manager<ForceCommander>();
-        bool clear = false;
-        for (int t = 0; t < 40 && !clear; t++)
-        {
-            world.RevealAll();
-            world.Run(1.0);
-            clear = ai.Goals.Has(GoalKind.Clear) || forces.Formed.GetValueOrDefault(ForceKind.Clear) > 0;
-        }
-        Assert.That(clear, Is.True, $"a Clear goal for the last buildings (goals: {string.Join("; ", ai.Goals.All.Select(g => g.ToString()))}; known {ai.Board.EnemyBuildings.Count} enemy buildings, armies {ai.Board.Armies.Count}, holding {ai.State.Holding}, opening {ai.State.OpeningDone})");
-        // Every unit in at most one force it runs.
-        var seen = new HashSet<int>();
-        foreach (ForceGroup f in forces.Groups) foreach (int id in f.Units) Assert.That(seen.Add(id), Is.True, $"unit {id} in two forces");
-    }
 }

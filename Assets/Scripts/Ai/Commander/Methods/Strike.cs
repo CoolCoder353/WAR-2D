@@ -8,8 +8,7 @@ namespace WAR2D.Ai
     /// <summary>
     /// v0.21.3 §4.3: what the Strike methods share. A Strike objective is about a target (<c>o.Target</c>, a building it
     /// believes in, at <c>o.At</c>). A force of fast units (the Needs only count strength: the executor picks the units)
-    /// of the target's defence × <c>AttackAdvantage</c> is formed and sent. The helpers are static so the Raid manager can
-    /// share them.
+    /// of the target's defence × <c>AttackAdvantage</c> is formed and sent.
     /// </summary>
     public abstract class StrikeMethod : MethodBase
     {

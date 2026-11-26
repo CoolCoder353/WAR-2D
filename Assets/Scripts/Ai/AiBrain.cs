@@ -29,10 +29,7 @@ namespace WAR2D.Ai
             Budget = new ActionBudget(Difficulty.ActionsPerMinute, config.Brain.BudgetBurstSeconds, config.Brain.ProposalWaitSeconds, config.Policy.EconomyShare);
             Board = new Blackboard(owner, Difficulty.ReactionSeconds, config.Brain, config.Brain.ArmyMemorySeconds * Difficulty.ArmyMemoryScale);
             Context = new AiContext(owner, Difficulty, start, Style, config, game, Board, Budget, Dice, Variation);
-            Context.SwitchStyle = SetStyle;
             this.managers = managers ?? StandardManagers();
-            // v0.21 part 3 §4: the goal planner it runs is the one every manager proposes to (a fresh one without it).
-            foreach (IAiManager m in this.managers) if (m is GoalPlanner g) Context.Goals = g;
             // v0.21.3 §6.1: the commander it runs drives every manager that carries out steps.
             foreach (IAiManager m in this.managers)
             {
@@ -82,20 +79,11 @@ namespace WAR2D.Ai
         public AiDice Dice { get; private set; }
         public AiVariation Variation { get; }
 
-        /// <summary>Plays another style from now on (its varied copy; AI overhaul §4.4). Everything built stays.</summary>
-        public void SetStyle(AiStyle style)
-        {
-            if (!styles.TryGetValue(style, out AiStyleConfig s)) return;
-            Style = s;
-            Context.Style = s;
-            Context.StyleName = style;
-        }
-
         /// <summary>The managers every brain runs, in the order they propose (spec §5.3; v0.21.3 §6.1: the commander first).</summary>
         public static IAiManager[] StandardManagers() => new IAiManager[]
         {
-            new CommanderManager(), new OpeningManager(), new StrategyManager(), new GoalPlanner(), new EconomyManager(), new SpendingManager(), new BuilderManager(), new ProductionManager(),
-            new ScoutingManager(), new ForecastManager(), new AllyManager(), new ForceCommander(), new RaidManager(), new PostManager(), new AlarmManager(), new ArmyManager(), new DiplomacyManager(), new ConcedeManager(),
+            new CommanderManager(), new EconomyManager(), new BuilderManager(), new ProductionManager(),
+            new ScoutingManager(), new ForecastManager(), new AllyManager(), new ForceCommander(), new AlarmManager(), new ArmyManager(), new DiplomacyManager(), new ConcedeManager(),
         };
 
         public int Owner { get; }
@@ -159,18 +147,15 @@ namespace WAR2D.Ai
                 ["conceded"] = Manager<ConcedeManager>()?.Conceded ?? false,
                 ["scout"] = Manager<ScoutingManager>()?.Stops ?? "",
                 ["armyLog"] = army != null ? army.Log.ToArray() : new string[0],
-                ["blueprints"] = s.Blueprints.Count, ["idleBuilders"] = s.IdleBuilders.Count, ["requests"] = s.BuildRequests.Count,
+                ["blueprints"] = s.Blueprints.Count, ["idleBuilders"] = s.IdleBuilders.Count,
                 ["requestList"] = RequestList(s), ["free"] = s.Free,
                 ["expansions"] = $"{Manager<EconomyManager>()?.Held ?? 0}/{Manager<EconomyManager>()?.Claimed.Count ?? 0}",
                 // AI overhaul: what it plays now, what it learned and reacts to.
                 ["style"] = Context.StyleName.ToString(),
-                ["switches"] = Manager<StrategyManager>()?.Switches.ToArray() ?? new string[0],
-                ["strategy"] = Manager<StrategyManager>()?.Reacting ?? "",
                 ["caution"] = army?.Caution ?? 1f,
                 ["trades"] = army != null ? army.Trades.ToArray() : new string[0],
                 ["sieging"] = army?.Sieging ?? false,
-                ["raids"] = Manager<RaidManager>()?.Raids ?? 0,
-                ["raiding"] = Manager<RaidManager>()?.Active ?? false,
+                ["raids"] = Manager<ForceCommander>()?.Raids ?? 0,
                 ["banked"] = s.Banked,
                 ["slips"] = Dice.Total,
                 ["killed"] = Board.EnemyLost,
@@ -181,13 +166,10 @@ namespace WAR2D.Ai
                 ["earned"] = Earned,
                 ["reach"] = Context.Reach != null ? $"v{Context.Reach.Version} {Context.Reach.Components} parts{(Context.Reach.Pending ? " relabelling" : "")}" : "",
                 ["breach"] = army?.BreachStatus ?? "",
-                ["posts"] = Manager<PostManager>()?.Sites ?? "",
-                ["raidsOut"] = Manager<RaidManager>()?.Out ?? 0,
                 ["axes"] = Axes(),
-                ["fortify"] = s.Fortify,
                 ["forward"] = string.Join(",", s.ForwardRegions),
-                ["forwardStarted"] = Manager<SpendingManager>()?.ForwardBasesStarted ?? 0,
-                ["postsTaken"] = Manager<PostManager>()?.Taken ?? 0,
+                ["forwardStarted"] = Manager<EconomyManager>()?.ForwardBasesStarted ?? 0,
+                ["postsTaken"] = Manager<ForceCommander>()?.PostsTaken ?? 0,
                 ["breaches"] = army?.BreachesStarted ?? 0,
                 ["managerMs"] = ManagerMs(),
                 ["builderPartsMs"] = BuilderParts(),
@@ -196,9 +178,11 @@ namespace WAR2D.Ai
                 ["waitFirstMean"] = WaitFirst(mean: true),
                 ["waitFirstMax"] = WaitFirst(mean: false),
                 ["oldRuleCancels"] = Manager<BuilderManager>()?.OldRuleCancels ?? 0,
-                ["goals"] = GoalLines(), ["goalsStarted"] = Context.Goals.Started, ["goalsDone"] = Context.Goals.Finished, ["goalsDropped"] = Context.Goals.Dropped,
-                ["goalDrops"] = GoalDrops(), ["goalStarts"] = GoalStarts(), ["holding"] = s.Holding,
-                ["timeline"] = TimelineLines(), ["layouts"] = Context.Layouts.All.Count, ["layoutsDrawn"] = Context.Layouts.Drawn,
+                // v0.21.3 §10: the commander's ambitions and objectives, its plan steps a think, its mistakes by kind and its Speed.
+                ["ambitions"] = AmbitionValues(), ["objectives"] = ObjectiveLines(),
+                ["planSteps"] = Difficulty.PlanSteps, ["planStepsSpent"] = Context.Commander?.StepsSpentLastThink ?? 0,
+                ["mistakes"] = MistakeCounts(), ["speed"] = Difficulty.Speed,
+                ["layouts"] = Context.Layouts.All.Count, ["layoutsDrawn"] = Context.Layouts.Drawn,
                 ["expansionsTurreted"] = ExpansionPackages.Readout(Context).turreted, ["expansionsHeld"] = ExpansionPackages.Readout(Context).held,
                 ["claimToTurret"] = Round(ExpansionPackages.Readout(Context).claimToTurret),
                 ["alarmsOpened"] = Manager<AlarmManager>()?.Opened ?? 0, ["alarmsOpen"] = Manager<AlarmManager>()?.Open.Count ?? 0,
@@ -241,8 +225,8 @@ namespace WAR2D.Ai
             ProductionManager production = Manager<ProductionManager>();
             // How developed its expansions are at the end: Miners on held expansions, producers on its forward bases.
             int expansionMiners = 0, forwardProducers = 0;
-            int expandRunning = 0;
-            foreach (Goal g in Context.Goals.All) if (g.Running && g.Kind == GoalKind.Expand) expandRunning++;
+            int takesRunning = 0;
+            if (Context.Commander != null) foreach (Objective o in Context.Commander.All) if (o.Running && o.Kind == ObjectiveKind.TakeRegion) takesRunning++;
             if (Context.View?.Regions != null)
             {
                 foreach (int r in s.HeldExpansions)
@@ -261,16 +245,16 @@ namespace WAR2D.Ai
             if (forces != null) foreach (var kv in forces.Formed) formed[kv.Key.ToString()] = kv.Value;
             return new System.Collections.Generic.Dictionary<string, object>
             {
-                ["goalsStarted"] = Context.Goals.Started, ["goalsDone"] = Context.Goals.Finished, ["goalsDropped"] = Context.Goals.Dropped,
-                ["goalDrops"] = GoalDrops(), ["goalStarts"] = GoalStarts(),
-                ["builders"] = s.Builders.Count, ["builderTarget"] = s.BuilderTarget, ["claimedBuilders"] = s.ClaimedBuilders.Count,
-                ["expansionsStarted"] = eco?.ExpansionsStarted ?? 0, ["expansionsBuilt"] = eco?.ExpansionsBuilt ?? 0, ["expansionsDropped"] = eco?.ExpansionsDropped ?? 0, ["expansionsLost"] = eco?.ExpansionsLost ?? 0, ["expansionGoalsRunning"] = expandRunning, ["eliminated"] = !s.HasHq,
+                ["objectivesStarted"] = Context.Commander?.Started ?? 0, ["objectivesDone"] = Context.Commander?.Finished ?? 0, ["objectivesDropped"] = Context.Commander?.Dropped ?? 0,
+                ["objectiveEnds"] = ObjectiveEnds(), ["objectiveStarts"] = ObjectiveStarts(),
+                ["builders"] = s.Builders.Count, ["builderTarget"] = Difficulty.Builders, ["claimedBuilders"] = s.ClaimedBuilders.Count,
+                ["expansionsStarted"] = eco?.ExpansionsStarted ?? 0, ["expansionsBuilt"] = eco?.ExpansionsBuilt ?? 0, ["expansionsDropped"] = eco?.ExpansionsDropped ?? 0, ["expansionsLost"] = eco?.ExpansionsLost ?? 0, ["takeRegionsRunning"] = takesRunning, ["eliminated"] = !s.HasHq,
                 ["expansionsHeldNow"] = s.HeldExpansions.Count, ["expansionMiners"] = expansionMiners, ["forwardBasesNow"] = s.ForwardRegions.Count, ["forwardProducers"] = forwardProducers,
                 ["startToPackage"] = eco != null && eco.ExpansionsBuilt > 0 ? System.Math.Round(eco.StartToPackageSum / eco.ExpansionsBuilt, 1) : -1.0,
                 ["wallsWanted"] = builder?.WallsWanted ?? 0, ["wallsFinished"] = builder?.WallsFinished ?? 0, ["wallTilesMissing"] = builder?.WallTilesMissing ?? 0, ["wallTilesUnbuilt"] = builder?.WallTilesUnbuilt ?? 0, ["wallTilesBlocked"] = builder?.WallTilesBlocked ?? 0, ["wallsOverdue"] = builder?.WallsOverdue ?? 0, ["wallsOverduePeak"] = builder?.WallsOverduePeak ?? 0,
                 ["wallsRemoved"] = builder?.WallsRemoved ?? 0, ["wallsRebuilt"] = builder?.RebuiltWalls ?? 0,
                 ["wallTilesRetried"] = builder?.WallTilesRetried ?? 0, ["wallOrdersDropped"] = builder?.WallOrdersDropped ?? 0, ["wallBlueprintsRested"] = builder?.WallBlueprintsRested ?? 0, ["wallTilesRefused"] = builder?.WallTilesRefused ?? 0, ["wallTilesUnseen"] = builder?.WallTilesUnseen ?? 0, ["wallLooks"] = builder?.WallLooks ?? 0, ["wallBuildersEarly"] = builder?.WallBuildersEarly ?? 0, ["wallsKeptByGrace"] = builder?.WallsKeptByGrace ?? 0,
-                ["forcesFormed"] = formed, ["forcesNow"] = forces?.Groups.Count ?? 0, ["pincersTimed"] = forces?.PincersTimed ?? 0, ["idleForceSeconds"] = forces?.IdleForceSeconds ?? 0.0,
+                ["forcesFormed"] = formed, ["forcesNow"] = forces?.Groups.Count ?? 0,
                 ["forecastsMade"] = forecast?.Made ?? 0, ["forecastHits"] = forecast?.Hits ?? 0, ["forecastAttacks"] = forecast?.Attacks ?? 0, ["forecastsPassed"] = forecast?.Passed ?? 0,
                 ["forecastLead"] = forecast != null && forecast.Hits > 0 ? System.Math.Round(forecast.LeadSum / forecast.Hits, 1) : -1.0,
                 ["controlActions"] = s.ControlActions, ["produceStepsFailed"] = Manager<ProductionManager>()?.ProduceStepsFailed ?? 0,
@@ -284,26 +268,68 @@ namespace WAR2D.Ai
             };
         }
 
-        private string[] GoalLines()
+        /// <summary>v0.21.3 §10: each ambition's value now, by name.</summary>
+        private System.Collections.Generic.Dictionary<string, double> AmbitionValues()
         {
-            var lines = new System.Collections.Generic.List<string>(8);
-            Context.Goals.Describe(lines);
-            return lines.ToArray();
-        }
-
-        private System.Collections.Generic.Dictionary<string, int> GoalDrops()
-        {
-            var d = new System.Collections.Generic.Dictionary<string, int>();
-            foreach (var kv in Context.Goals.Drops) d[kv.Key.ToString()] = kv.Value;
+            var d = new System.Collections.Generic.Dictionary<string, double>();
+            CommanderManager c = Context.Commander;
+            if (c == null) return d;
+            foreach (AmbitionKind k in (AmbitionKind[])Enum.GetValues(typeof(AmbitionKind))) d[k.ToString()] = System.Math.Round(c.AmbitionValue(k), 3);
             return d;
         }
 
-        private System.Collections.Generic.Dictionary<string, string> GoalStarts()
+        /// <summary>v0.21.3 §10: each objective the commander holds (running, and ended lately): its kind and place, state, method, value and the step it is on.</summary>
+        private System.Collections.Generic.List<object> ObjectiveLines()
+        {
+            var list = new System.Collections.Generic.List<object>();
+            CommanderManager c = Context.Commander;
+            if (c == null) return list;
+            foreach (Objective o in c.All)
+            {
+                string step = "";
+                if (o.Plan != null)
+                {
+                    int done = 0;
+                    Step current = null;
+                    foreach (Step st in o.Plan.Steps) { if (st.Done) done++; else if (current == null) current = st; }
+                    step = current != null ? $"{done + 1}/{o.Plan.Steps.Count} {current.Kind} {current.State}" : $"{done}/{o.Plan.Steps.Count} done";
+                }
+                list.Add(new System.Collections.Generic.Dictionary<string, object>
+                {
+                    ["kind"] = o.ToString(), ["state"] = o.State.ToString(), ["method"] = o.Plan?.Method.Name ?? "",
+                    ["value"] = System.Math.Round(o.Value, 3), ["step"] = step,
+                });
+            }
+            return list;
+        }
+
+        /// <summary>v0.21.3 §10: its mistakes so far by kind.</summary>
+        private System.Collections.Generic.Dictionary<string, int> MistakeCounts()
+        {
+            var d = new System.Collections.Generic.Dictionary<string, int>();
+            foreach (AiMistake k in (AiMistake[])Enum.GetValues(typeof(AiMistake)))
+            {
+                int n = Dice.Mistakes(k);
+                if (n > 0) d[k.ToString()] = n;
+            }
+            return d;
+        }
+
+        private System.Collections.Generic.Dictionary<string, int> ObjectiveEnds()
+        {
+            var d = new System.Collections.Generic.Dictionary<string, int>();
+            if (Context.Commander != null) foreach (var kv in Context.Commander.Ends) d[kv.Key.ToString()] = kv.Value;
+            return d;
+        }
+
+        private System.Collections.Generic.Dictionary<string, string> ObjectiveStarts()
         {
             var d = new System.Collections.Generic.Dictionary<string, string>();
-            foreach (var kv in Context.Goals.StartedByKind)
+            CommanderManager c = Context.Commander;
+            if (c == null) return d;
+            foreach (var kv in c.StartedByKind)
             {
-                Context.Goals.DoneByKind.TryGetValue(kv.Key, out int done);
+                c.DoneByKind.TryGetValue(kv.Key, out int done);
                 d[kv.Key.ToString()] = $"{kv.Value}/{done}";
             }
             return d;
@@ -332,7 +358,7 @@ namespace WAR2D.Ai
         private static string RequestList(AiState s)
         {
             var sb = new System.Text.StringBuilder();
-            foreach (BuildRequest r in s.BuildRequests) { if (sb.Length > 0) sb.Append(','); sb.Append(r.Type); if (s.IsSaturated(r.Key)) sb.Append("(full)"); }
+            foreach (Want w in s.Wants) { if (sb.Length > 0) sb.Append(','); sb.Append(w.Type); if (s.IsSaturated(w.Key)) sb.Append("(full)"); }
             foreach (UnitRequest r in s.UnitRequests) { if (sb.Length > 0) sb.Append(','); sb.Append('u').Append(r.Type); }
             return sb.ToString();
         }
@@ -369,7 +395,7 @@ namespace WAR2D.Ai
             for (int i = 0; i < managers.Length; i++)
             {
                 IAiManager manager = managers[i];
-                Context.ArmyPool = manager is ArmyManager || manager is ScoutingManager || manager is RaidManager || manager is PostManager || manager is AlarmManager || manager is ForceCommander;
+                Context.ArmyPool = manager is ArmyManager || manager is ScoutingManager || manager is AlarmManager || manager is ForceCommander;
                 Context.Manager = managerNames[i];
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 manager.Think(Context);
@@ -397,13 +423,6 @@ namespace WAR2D.Ai
                 string title = sections.Describe(Context, lines);
                 foreach (string l in lines) into.Sections.Add((title, l));
             }
-        }
-
-        private string[] TimelineLines()
-        {
-            var lines = new System.Collections.Generic.List<string>();
-            Context.Timeline.Describe(lines);
-            return lines.ToArray();
         }
 
         private static double Mean(double sum, int n) => n > 0 ? sum / n : double.NaN;
