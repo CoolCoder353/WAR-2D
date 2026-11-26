@@ -134,6 +134,43 @@ public class PlannerTests
             Assert.That(math.dot(Footprint.VisualCenter(p.Anchor, p.Size) - (float2)home.Centre, top), Is.LessThan(0.5f), "production stands behind the HQ, away from the top lane");
     }
 
+    [Test]
+    public void EveryLaneGetsItsTurretPlotsOffItsWallLine()
+    {
+        // v0.21.3 fix wave: the wall lines are drawn before the plots, so no turret plot lands on a line tile (a turret there
+        // left the line a tile short for good) and no lane loses a turret plot to its line. Two homes: the one the AI picks,
+        // and the first site, whose lane 0 line crosses where its turret plot used to be.
+        AiSandbox picked = Laid(AiDifficulty.Hard, AiStyle.Balanced);
+        var first = new AiSandbox(256, 5);
+        first.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, new BuilderManager());
+        first.AddBuilding(first.Ai, BuildingType.Base, first.Sites[0]);
+        first.State = GameState.Playing;
+        first.RevealAll();
+        first.Run(5.0);
+        int lines = 0;
+        foreach (AiSandbox world in new[] { picked, first })
+        {
+            BaseLayout home = world.Brain.Context.Layouts.Home;
+            Assert.That(home, Is.Not.Null, "drawn in its first thinks");
+            for (int lane = 0; lane < home.LaneDirs.Count; lane++)
+            {
+                var plots = home.Plots.Where(p => p.Kind == PlotKind.Defence && p.Lane == lane && !p.Dropped).ToList();
+                Assert.That(plots.Count, Is.EqualTo(2), $"lane {lane} at {home.Centre} has its two turret plots");
+                WallLine line = lane < home.Walls.Count ? home.Walls[lane] : null;
+                if (line == null) continue;
+                lines++;
+                foreach (Plot p in plots)
+                foreach (int2 t in Footprint.Tiles(p.Anchor, p.Size))
+                    Assert.That(line.Tiles.Contains(t) || line.Gate.Contains(t), Is.False, $"lane {lane}'s turret plot at {p.Anchor} is off its wall line (tile {t})");
+            }
+            foreach (Plot p in home.Plots)
+            foreach (WallLine line in home.Walls.Where(w => w != null))
+            foreach (int2 t in Footprint.Tiles(p.Anchor, p.Size))
+                Assert.That(line.Tiles.Contains(t) || line.Gate.Contains(t), Is.False, $"{p.Kind} plot at {p.Anchor} is off every wall line (tile {t})");
+        }
+        Assert.That(lines, Is.GreaterThan(0), "some lane has a wall line to check against");
+    }
+
     /// <summary>
     /// A believed enemy force on the home region's top lane, a little way out (Hard sees all of it): Survive proposes Hold lane
     /// there, whose turrets (and wall, for a walling style) the Builder executor places. Nothing else makes a Turtle turtle now

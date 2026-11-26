@@ -165,6 +165,29 @@ namespace WAR2D.Ai
             float hqHalf = home ? math.cmax(hqSize) * 0.5f : 0f;
             int gap = math.max(1, ai.Config.Play.BuildingGap);
 
+            // Each lane's defence point: where it leaves the base, within reach of the base's buildings.
+            int2 turret = state.SizeOf(BuildingType.GunTurret);
+            var defenceAt = new float2[layout.LaneDirs.Count];
+            for (int lane = 0; lane < layout.LaneDirs.Count; lane++)
+            {
+                float2 d = layout.LaneDirs[lane];
+                float reach = Furthest(ai, view, centre, d, radius) + cfg.DefenceReach;
+                float along = math.min(math.dot((float2)(layout.Exits[lane] - centre), d), reach);
+                along = math.max(along, hqHalf + 3f);
+                defenceAt[lane] = (float2)centre + d * along;
+                layout.DefencePoints.Add((int2)math.floor(defenceAt[lane]));
+            }
+
+            // v0.21 part 3 §13: each lane's wall line, at its narrowest cross-section within reach of its defences. Drawn
+            // before the plots: nothing is built on a wall line or its gate, so no plot lands on one (a turret on a line tile
+            // would leave the line a tile short for good) and each lane still gets its full set of turret plots.
+            for (int lane = 0; lane < layout.LaneDirs.Count; lane++)
+            {
+                WallLine line = FindWall(ai, view, state, layout, lane, half);
+                layout.Walls.Add(line);
+                if (line != null) { foreach (int2 t in line.Tiles) layout.Corridor.Add(t); foreach (int2 t in line.Gate) layout.Corridor.Add(t); }
+            }
+
             // Production: rows behind the centre, a free row every second one.
             int2 prod = math.max(math.max(state.SizeOf(BuildingType.Barracks), state.SizeOf(BuildingType.HeavyFactory)), state.SizeOf(BuildingType.SiegeWorkshop));
             float pitch = math.cmax(prod) + gap;
@@ -176,16 +199,12 @@ namespace WAR2D.Ai
                     TryAdd(ai, layout, PlotKind.Production, -1, AnchorFor(at, prod), prod, radius, gap);
                 }
 
-            // Defence: two turret plots at each lane exit, beside its corridor, within reach of the base's buildings.
-            int2 turret = state.SizeOf(BuildingType.GunTurret);
+            // Defence: two turret plots at each lane's defence point, beside its corridor (further back when a wall line or
+            // another plot is in the way).
             for (int lane = 0; lane < layout.LaneDirs.Count; lane++)
             {
                 float2 d = layout.LaneDirs[lane], perp = new float2(-d.y, d.x);
-                float reach = Furthest(ai, view, centre, d, radius) + cfg.DefenceReach;
-                float along = math.min(math.dot((float2)(layout.Exits[lane] - centre), d), reach);
-                along = math.max(along, hqHalf + 3f);
-                float2 at = (float2)centre + d * along;
-                layout.DefencePoints.Add((int2)math.floor(at));
+                float2 at = defenceAt[lane];
                 float off = half + 1.5f + math.cmax(turret) * 0.5f;
                 for (int k = 0; k < 3; k++)
                 {
@@ -195,18 +214,6 @@ namespace WAR2D.Ai
                     if (CountLane(layout, lane) >= 2) break;
                 }
             }
-
-            // v0.21 part 3 §13: each lane's wall line, at its narrowest cross-section within reach of its defences.
-            for (int lane = 0; lane < layout.LaneDirs.Count; lane++)
-            {
-                WallLine line = FindWall(ai, view, state, layout, lane, half);
-                layout.Walls.Add(line);
-                // Nothing is built on a wall line or its gate.
-                if (line != null) { foreach (int2 t in line.Tiles) layout.Corridor.Add(t); foreach (int2 t in line.Gate) layout.Corridor.Add(t); }
-            }
-            // The plots above were laid out before the wall lines: one a line crosses is dropped (a turret on it would leave
-            // the line a tile short for good).
-            foreach (Plot p in layout.Plots) if (!p.Dropped && layout.OnCorridor(p.Anchor, p.Size)) p.Dropped = true;
 
             // Intel: between production and the top lane.
             int2 radar = math.max(state.SizeOf(BuildingType.Radar), state.SizeOf(BuildingType.Jammer));
