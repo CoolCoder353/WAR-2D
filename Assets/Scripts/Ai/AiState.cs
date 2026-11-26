@@ -229,6 +229,12 @@ namespace WAR2D.Ai
         /// </summary>
         public readonly Dictionary<int, int> ClaimedBuilders = new Dictionary<int, int>();
         public readonly Dictionary<int, (float2 centre, float radius)> ClaimAreas = new Dictionary<int, (float2, float)>();
+        /// <summary>
+        /// v0.21.3 §6.4: regions a commander objective took (region → its objective id; 0 once that ended with the region
+        /// held). The Builder executor keeps it; they count in <see cref="Claimed"/> and, once a Miner of its own stands there,
+        /// in <see cref="HeldExpansions"/>, like the Economy manager's expansions.
+        /// </summary>
+        public readonly Dictionary<int, int> PlanRegions = new Dictionary<int, int>();
         /// <summary>v0.21 part 3 §6: Expand goals (id → where) whose Builders want an escort (the force commander sends one).</summary>
         public readonly Dictionary<int, float2> EscortWanted = new Dictionary<int, float2>();
         /// <summary>v0.21 part 3 §12.3: regions its allies claimed or mine (it doesn't expand there).</summary>

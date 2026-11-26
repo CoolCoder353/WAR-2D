@@ -715,6 +715,9 @@ namespace Config
                 m.BucketSeconds = Float(commander, "BucketSeconds", c, errors, min: 1, max: 600);
                 if (m.BucketSeconds > m.GoalHorizonSeconds) errors.Add($"{c}: <BucketSeconds> {m.BucketSeconds} is longer than <GoalHorizonSeconds> {m.GoalHorizonSeconds}.");
                 m.RestSeconds = Float(commander, "RestSeconds", c, errors, min: 0, max: 3600);
+                m.CommitMaxSeconds = Float(commander, "CommitMaxSeconds", c, errors, min: 0, max: 7200);
+                m.PlaceRefusals = Int(commander, "PlaceRefusals", c, errors, min: 1, max: 32);
+                m.ClaimMargin = Float(commander, "ClaimMargin", c, errors, min: 0, max: 128);
                 MethodWeights(commander, m, errors);
                 AmbitionWeights(commander, m.Ambitions, errors);
                 // v0.21.3 §4.3: a style may lean only on a method <Methods> lists (which is every method, checked above).

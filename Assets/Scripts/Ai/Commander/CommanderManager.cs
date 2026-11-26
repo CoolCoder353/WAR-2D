@@ -197,7 +197,7 @@ namespace WAR2D.Ai
                     End(ai, o, ObjectiveEnd.Done);
                     if (o.Seen) doneKeys.Add(key);
                 }
-                else if (!o.Seen && !o.Committed) End(ai, o, ObjectiveEnd.NoLongerNeeded);
+                else if (!o.Seen && !CommitHolds(ai, o)) End(ai, o, ObjectiveEnd.NoLongerNeeded);
             }
 
             scratch.Clear();
@@ -300,6 +300,14 @@ namespace WAR2D.Ai
                 ai.Log.Add(ai.Now, AiLogKind.Drop, Name, o.Id, o.At, () => $"drop {o}: {why}");
             }
         }
+
+        /// <summary>
+        /// v0.21.3 §6.1: true while an objective's commitment (Builders or a force on their way) keeps it running past its
+        /// deadline and while no longer proposed: committed, and started at most <c>CommitMaxSeconds</c> ago. Commitment
+        /// blocks outscoring for as long as it lasts (<see cref="Weakest"/>).
+        /// </summary>
+        private static bool CommitHolds(AiContext ai, Objective o) =>
+            o.Committed && !(ai.Now - o.Started > ai.Config.Commander.CommitMaxSeconds);
 
         /// <summary>Lets go of the running steps of a plan through their executors.</summary>
         private void ReleaseRunning(AiContext ai, Objective o, Plan plan)

@@ -472,6 +472,9 @@
       <AmbitionSeconds>3</AmbitionSeconds>     <!-- seconds between ambition rounds (objectives proposed and chosen) -->
       <BucketSeconds>10</BucketSeconds>        <!-- seconds per bucket of the projection over GoalHorizonSeconds -->
       <RestSeconds>60</RestSeconds>            <!-- a dropped objective is not started again for this long -->
+      <CommitMaxSeconds>600</CommitMaxSeconds> <!-- a committed objective (Builders or a force on their way) outlives its deadline at most this long after it started -->
+      <PlaceRefusals>3</PlaceRefusals>         <!-- a building step whose placement is refused (or finds no spot) this often fails -->
+      <ClaimMargin>10</ClaimMargin>            <!-- tiles past a region's radius its claimed Builders work in and count as arrived -->
       <CapabilityFirstUnits>2</CapabilityFirstUnits> <!-- units of the capability's type its Tech method makes once the producer stands -->
       <ProbeStrength>120</ProbeStrength>       <!-- strength of a Know probe's force (about two Tanks) -->
       <DefendClearSeconds>15</DefendClearSeconds> <!-- a Defend's attack is beaten once no enemy force it believes in is within the base this long -->

@@ -798,6 +798,18 @@ namespace Config
         /// <summary>Seconds a dropped objective's key rests before it may start again.</summary>
         public float RestSeconds;
         /// <summary>
+        /// v0.21.3 §6.1: seconds after an objective started during which commitment (Builders or a force on their way) keeps
+        /// it past its deadline; after that its deadline applies again (part 3's Expand goals waited as long).
+        /// </summary>
+        public float CommitMaxSeconds = 600f;
+        /// <summary>v0.21.3 §6.4: placements of a Place step refused (or searches without a spot) before the step fails.</summary>
+        public int PlaceRefusals = 3;
+        /// <summary>
+        /// Tiles past a region's radius that Builders claimed for it (an expansion, a Take region plan) may work in, and count
+        /// as arrived within.
+        /// </summary>
+        public float ClaimMargin = 10f;
+        /// <summary>
         /// v0.21.3 §4.3: the name of every method the commander has (<c>MethodLibrary.Standard</c> registers exactly these;
         /// <c>MethodLibrary.Names</c> is this array). &lt;Methods&gt; must list each of them once and nothing else. Kept here so
         /// the parser, which can't see the AI assembly, checks the config against it.

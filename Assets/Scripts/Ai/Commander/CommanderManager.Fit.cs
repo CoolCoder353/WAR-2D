@@ -29,13 +29,16 @@ namespace WAR2D.Ai
 
         // ---- deadlines (step 4) ----
 
-        /// <summary>A running objective past its deadline ends Deadline unless committed (or its plan is complete: it ends Done at the next round).</summary>
+        /// <summary>
+        /// A running objective past its deadline ends Deadline, unless its commitment holds (<see cref="CommitHolds"/>) or its
+        /// plan is complete (it ends Done at the next round).
+        /// </summary>
         private void Deadlines(AiContext ai)
         {
             double now = ai.Now;
             foreach (Objective o in objectives)
             {
-                if (!o.Running || o.Committed || !(now > o.Deadline)) continue;
+                if (!o.Running || !(now > o.Deadline) || CommitHolds(ai, o)) continue;
                 if (o.Plan != null && o.Plan.Complete) continue;
                 End(ai, o, ObjectiveEnd.Deadline);
             }

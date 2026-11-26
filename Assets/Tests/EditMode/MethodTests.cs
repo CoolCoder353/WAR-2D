@@ -412,6 +412,59 @@ public class MethodTests
     }
 
     [Test]
+    public void ACommittedTakeRegionWhoseMinerCantBeAffordedEndsAtItsDeadlineAfterCommitMaxSeconds()
+    {
+        // v0.21.3 §6.1 (Task 5.1 fix): commitment keeps an objective past its deadline only for CommitMaxSeconds after it started.
+        var world = new AiSandbox(256, 5);
+        const float commitMax = 150f; // 600 in the config: shortened so the test runs quickly
+        world.Game.Ai.Commander.CommitMaxSeconds = commitMax;
+        var c = new CommanderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, new BuilderManager());
+        world.Brain.SetDials(1f, 0f);
+        var quick = new MethodLibrary();
+        quick.Add(new TakeRegionQuick());
+        c.Methods = quick;
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        for (int i = 0; i < 2; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)world.Sites[0] + new float2(4f + i, 0f));
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        int region = -1;
+        c.Ambitions = new FakeAmbitions
+        {
+            Do = (ai, cm) =>
+            {
+                if (region < 0) region = NearestFreeRegion(ai);
+                cm.Propose(ObjectiveKind.TakeRegion, AmbitionKind.Prosper, 1f, ai.View.Regions[region].Centre, region);
+            },
+        };
+        Objective o = null;
+        for (int t = 0; t < 120 && (o == null || !o.Committed); t++)
+        {
+            world.Run(0.25);
+            o = c.All.FirstOrDefault(x => x.Kind == ObjectiveKind.TakeRegion && x.Running);
+        }
+        Assert.That(o, Is.Not.Null, "the Take region objective started");
+        Assert.That(o.Committed, Is.True, "its Builders are claimed: it is committed");
+        double started = o.Started;
+        Assert.That(o.Deadline, Is.LessThan(started + commitMax - 10), "its deadline comes well before CommitMaxSeconds");
+
+        // From now on it never has the 50 a Miner costs (passive income is 20 a second, the bank emptied every quarter second).
+        bool keptPastDeadline = false;
+        while (o.Running && world.Time < started + commitMax + 20)
+        {
+            world.Resources = 0f;
+            world.Run(0.25);
+            if (o.Running && world.Time > o.Deadline + 1 && world.Time < started + commitMax - 1) keptPastDeadline = true;
+        }
+        Assert.That(world.Count(world.Ai, BuildingType.Miner), Is.Zero, "no Miner could be afforded");
+        Assert.That(keptPastDeadline, Is.True, "commitment kept it past its deadline at first");
+        Assert.That(o.Running, Is.False, "it ended");
+        Assert.That(o.End, Is.EqualTo(ObjectiveEnd.Deadline));
+        Assert.That(o.Ended - started, Is.GreaterThan(commitMax).And.LessThan(commitMax + 5), "at its deadline once CommitMaxSeconds had passed");
+    }
+
+    [Test]
     public void ArmyProduceMakesOneStepPerTypeOfTheMakeupAtOnce()
     {
         var (_, ai) = Brain();

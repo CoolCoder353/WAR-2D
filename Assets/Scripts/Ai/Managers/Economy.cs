@@ -60,14 +60,16 @@ namespace WAR2D.Ai
             bool more = (ai.Difficulty.SaturatesMiners || state.Banked) && minersBuilding < minersAtOnce;
             int baseKey = AiKeys.Of(AiKeys.Place, (int)BuildingType.Miner, -1);
             bool baseFull = state.IsSaturated(baseKey);
-            int held = UpdateExpansions(ai, view, state, capped, baseFull);
+            UpdateExpansions(ai, view, state, capped, baseFull);
             SyncExpandGoals(ai, view, state);
-            Held = held;
             state.Claimed.Clear();
             state.Claimed.AddRange(claimed);
+            // v0.21.3 §6.4: regions the commander's plans took count as claimed (and held) too.
+            foreach (int r in state.PlanRegions.Keys) if (!state.Claimed.Contains(r)) state.Claimed.Add(r);
             state.HeldExpansions.Clear();
-            foreach (int index in claimed)
+            foreach (int index in state.Claimed)
                 if (state.FinishedNear(BuildingType.Miner, view.Regions[index].Centre, view.Regions[index].Radius + 4f) > 0) state.HeldExpansions.Add(index);
+            Held = state.HeldExpansions.Count; // v0.21.3: plan regions held count too
 
             // v0.21 part 3 §5: the Builders its work needs (the timeline's count from last think), a lost one replaced first.
             int builders = state.BuilderTarget > 0 ? state.BuilderTarget : ai.Difficulty.Builders;
@@ -100,6 +102,18 @@ namespace WAR2D.Ai
                 if (there < ai.Style.MinersPerExpansion || ((capped || more) && !state.IsSaturated(key)))
                     state.Want(WantCategory.Expansion, BuildingType.Miner, region.Centre, region.Radius + 4f,
                         there < ai.Style.MinersPerExpansion ? 1f - 0.5f * there / math.max(1, ai.Style.MinersPerExpansion) : 0.5f, key, urgency: state.Deficit ? 3f : 0f, goal: goal?.Id ?? 0);
+            }
+            // v0.21.3 §6.4: a region a commander plan took is mined like its own expansions once held (its first Miner is
+            // the plan's step, so none is wanted before one stands).
+            foreach (int index in state.HeldExpansions)
+            {
+                if (claimed.Contains(index)) continue;
+                AiRegion region = view.Regions[index];
+                int key = AiKeys.Of(AiKeys.Place, (int)BuildingType.Miner, index);
+                int there = state.CountNear(BuildingType.Miner, region.Centre, region.Radius + 4f);
+                if (there < ai.Style.MinersPerExpansion || ((capped || more) && !state.IsSaturated(key)))
+                    state.Want(WantCategory.Expansion, BuildingType.Miner, region.Centre, region.Radius + 4f,
+                        there < ai.Style.MinersPerExpansion ? 1f - 0.5f * there / math.max(1, ai.Style.MinersPerExpansion) : 0.5f, key, urgency: state.Deficit ? 3f : 0f);
             }
         }
 
@@ -144,7 +158,7 @@ namespace WAR2D.Ai
             float bestScore = 0f;
             for (int i = 0; i < regions.Length; i++)
             {
-                if (!regions[i].Expandable || claimed.Contains(i)) continue;
+                if (!regions[i].Expandable || claimed.Contains(i) || state.PlanRegions.ContainsKey(i)) continue;
                 // v0.21 part 3 §12.3: a region an ally claimed (or mines) is theirs.
                 if (state.AllyClaims.Contains(i)) continue;
                 // Gem worth over distance, less where enemies are; 0 with an enemy building there (v0.21.3: shared with Prosper).
@@ -228,7 +242,7 @@ namespace WAR2D.Ai
             // Already built (a goal proposed again before its last step was seen): done, not counted twice.
             if (state.PackagedExpansions.Contains(g.Region)) { ai.Goals.Done(g, "its package already stands"); return; }
             float2 centre = (float2)region.Centre + 0.5f;
-            float area = region.Radius + 10f;
+            float area = region.Radius + ai.Config.Commander.ClaimMargin;
             state.ClaimAreas[g.Id] = (centre, area);
             int want = ai.Difficulty.ExpansionBuilders, have = 0, there = 0;
             ids.Clear();
