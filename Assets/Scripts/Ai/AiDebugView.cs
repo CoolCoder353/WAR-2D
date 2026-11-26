@@ -128,7 +128,7 @@ namespace WAR2D.Ai
                     if (o.Running) into.Marks.Add(new AiDebugMark { Kind = "goal", At = (float2)o.At + 0.5f, Radius = 2.5f, Label = $"{o.Kind} · {(o.Plan != null ? o.Plan.Method.Name : "no method")} · {o.Value:0.00}" });
             FillCommanderMap(ai, state, view, forces, into);
             foreach (BelievedBuilding b in ai.Beliefs.Buildings)
-                if (b.Stale) into.Hallucinated.Add(new AiDebugFootprint { Lo = Footprint.Start(b.Anchor, state.SizeOf(b.Type)), Size = state.SizeOf(b.Type), Label = b.Type.ToString() });
+                if (b.Stale) into.Hallucinated.Add(new AiDebugFootprint { Lo = Footprint.Start(b.Anchor, state.SizeOf(b.Type)), Size = state.SizeOf(b.Type) });
             float top = 0f;
             foreach (float w in state.DefenceWeights) top = math.max(top, w);
             for (int s = 0; s < state.DefenceSpots.Count && s < state.DefenceDirs.Count; s++)
@@ -138,26 +138,18 @@ namespace WAR2D.Ai
             }
         }
 
-        private static readonly System.Collections.Generic.List<AiLogLine> mistakeLines = new System.Collections.Generic.List<AiLogLine>(64);
+        private static readonly Config.AiMistake[] MistakeKinds = (Config.AiMistake[])System.Enum.GetValues(typeof(Config.AiMistake));
 
-        /// <summary>v0.21.3 §10: the panel's Mistakes section: counts by kind this minute and in all, and how many things it believes that aren't so.</summary>
+        /// <summary>v0.21.3 §10: the panel's Mistakes section: counts by kind this minute and in all (the dice's own counters), and how many things it believes that aren't so.</summary>
         private static void FillMistakes(AiContext ai, AiDebugSnapshot into)
         {
             const string name = "Mistakes";
-            var minute = new int[System.Enum.GetValues(typeof(Config.AiMistake)).Length];
-            mistakeLines.Clear();
-            ai.Log.Read(ai.Now - 60, AiLogKind.Mistake, 1000, mistakeLines);
-            foreach (AiLogLine l in mistakeLines) if (l.Key >= 0 && l.Key < minute.Length) minute[l.Key]++;
-            var sb = new System.Text.StringBuilder();
-            foreach (Config.AiMistake k in System.Enum.GetValues(typeof(Config.AiMistake)))
+            foreach (Config.AiMistake k in MistakeKinds)
             {
                 int total = ai.Dice.Mistakes(k);
-                if (total == 0) continue;
-                if (sb.Length > 0) sb.Append(", ");
-                sb.Append(k).Append(' ').Append(minute[(int)k]).Append(" this minute / ").Append(total);
+                if (total > 0) into.Sections.Add((name, $"{k}: {ai.Dice.MistakesThisMinute(k, ai.Now)} this minute, {total} in all"));
             }
-            into.Sections.Add((name, sb.Length > 0 ? sb.ToString() : "none so far"));
-            into.Sections.Add((name, $"total {ai.Dice.Total}"));
+            into.Sections.Add((name, ai.Dice.Total == 0 ? "none so far" : $"total {ai.Dice.Total}"));
             int h = ai.Beliefs.Hallucinated;
             if (h > 0) into.Sections.Add((name, $"believes {h} thing{(h == 1 ? "" : "s")} that aren't so"));
         }
@@ -171,10 +163,15 @@ namespace WAR2D.Ai
                 if (!o.Running || o.Plan == null) continue;
                 foreach (Step s in o.Plan.Steps)
                 {
-                    if (s.Kind == StepKind.Place && !s.IsWall && (s.State == StepState.Waiting || s.State == StepState.Due || s.State == StepState.Failed))
+                    bool pending = s.State == StepState.Waiting || s.State == StepState.Due || s.State == StepState.Failed;
+                    if (s.Kind == StepKind.Place && s.IsWall && pending)
+                        into.Marks.Add(new AiDebugMark { Kind = "wallplan", At = (float2)s.At + 0.5f, Radius = 1f, Label = "wall (centre)" });
+                    else if (s.Kind == StepKind.Place && s.Building == BuildingType.Miner && pending)
+                        into.Marks.Add(new AiDebugMark { Kind = "minerplan", At = (float2)s.At + 0.5f, Radius = 2f, Label = "Miner (region)" });
+                    else if (s.Kind == StepKind.Place && !s.IsWall && (s.State == StepState.Waiting || s.State == StepState.Due || s.State == StepState.Failed))
                     {
                         int2 size = state.SizeOf(s.Building);
-                        into.Planned.Add(new AiDebugFootprint { Lo = Footprint.Start(s.At, size), Size = size, Label = s.Building.ToString() });
+                        into.Planned.Add(new AiDebugFootprint { Lo = Footprint.Start(s.At, size), Size = size });
                     }
                     else if (s.ForceId != 0 && s.State == StepState.Running && forces != null)
                         foreach (ForceGroup f in forces.Groups)

@@ -14,7 +14,11 @@ namespace WAR2D.Ai
         private readonly float mistakes, slipSeconds;
         private readonly IReadOnlyDictionary<AiMistake, AiMistakeConfig> kinds;
         private readonly Dictionary<AiMistake, double> nextRoll = new Dictionary<AiMistake, double>();
-        private readonly int[] counts = new int[System.Enum.GetValues(typeof(AiMistake)).Length];
+        private static readonly int KindCount = System.Enum.GetValues(typeof(AiMistake)).Length;
+        private readonly int[] counts = new int[KindCount];
+        /// <summary>Mistakes per kind per second of the last minute: 60 slots a kind, slot = second mod 60.</summary>
+        private readonly int[] recent = new int[60 * KindCount];
+        private long recentSecond = long.MinValue;
 
         /// <param name="seed">The seat's variation seed (0: no variation).</param>
         /// <param name="mistakes">The difficulty's open Mistakes dial (any number from 0).</param>
@@ -39,6 +43,25 @@ namespace WAR2D.Ai
 
         /// <summary>Mistakes of one kind made so far (dev reads).</summary>
         public int Mistakes(AiMistake kind) => counts[(int)kind];
+
+        /// <summary>Mistakes of one kind in the last 60 s up to <paramref name="now"/> (dev reads; same counters as <see cref="Mistakes"/>).</summary>
+        public int MistakesThisMinute(AiMistake kind, double now)
+        {
+            Advance(now);
+            int sum = 0, o = (int)kind * 60;
+            for (int i = 0; i < 60; i++) sum += recent[o + i];
+            return sum;
+        }
+
+        private void Advance(double now)
+        {
+            long sec = (long)System.Math.Floor(now);
+            if (sec <= recentSecond) return;
+            long from = recentSecond == long.MinValue || sec - recentSecond >= 60 ? sec - 59 : recentSecond + 1;
+            for (long t = from; t <= sec; t++)
+                for (int k = 0; k < KindCount; k++) recent[k * 60 + (int)(((t % 60) + 60) % 60)] = 0;
+            recentSecond = sec;
+        }
 
         /// <summary>A number in [0, 1).</summary>
         public float Next() => random.NextFloat();
@@ -76,7 +99,7 @@ namespace WAR2D.Ai
                 nextRoll[kind] = now + slipSeconds;
             }
             bool hit = Next() < p;
-            if (hit) { counts[(int)kind]++; Total++; }
+            if (hit) { counts[(int)kind]++; Total++; Advance(now); recent[(int)kind * 60 + (int)(recentSecond % 60)]++; }
             return hit;
         }
 

@@ -71,7 +71,7 @@ namespace WAR2D.Dev.Overlays
         private static readonly Color32 Grey = new Color32(170, 170, 170, 255), Yellow = new Color32(255, 220, 40, 255),
             White = new Color32(255, 255, 255, 255), Green = new Color32(60, 220, 90, 255), Red = new Color32(255, 60, 60, 255),
             Blue = new Color32(80, 160, 255, 255), Orange = new Color32(255, 150, 40, 255), Purple = new Color32(190, 110, 255, 255),
-            Teal = new Color32(60, 220, 220, 255), Magenta = new Color32(255, 80, 220, 255), Dim = new Color32(200, 200, 200, 90),
+            Teal = new Color32(60, 220, 220, 255), Magenta = new Color32(255, 80, 220, 255), Cyan = new Color32(60, 230, 255, 255), Dim = new Color32(200, 200, 200, 90),
             PlotProduction = new Color32(80, 150, 255, 140), PlotDefence = new Color32(255, 90, 90, 140), PlotIntel = new Color32(190, 110, 255, 140);
 
         /// <summary>The colour of a blueprint in a state (the panel's legend uses the same).</summary>
@@ -100,7 +100,7 @@ namespace WAR2D.Dev.Overlays
                 Box(canvas, lo, hi, ColourOf(b.State));
                 if (b.State == AiBlueprintState.Cancelled) canvas.Line(lo, hi, Red); // crossed out
             }
-            foreach (AiDebugFootprint f in s.Planned) Box(canvas, f.Lo, f.Lo + f.Size, Yellow); // planned, not yet placed
+            foreach (AiDebugFootprint f in s.Planned) Box(canvas, f.Lo, f.Lo + f.Size, Cyan); // planned, not yet placed
             foreach (AiDebugFootprint f in s.Hallucinated) Box(canvas, f.Lo, f.Lo + f.Size, Magenta); // hollow: believed, not so
             foreach (AiDebugLane l in s.Lanes)
                 canvas.Line(l.Spot, l.Spot + l.Dir * (4f + 12f * math.saturate(l.Score)), Orange);
@@ -109,7 +109,7 @@ namespace WAR2D.Dev.Overlays
                 Color32 c = m.Kind switch
                 {
                     "target" => Red, "gather" => Blue, "post" => Purple, "raid" => Orange, "breach" => Red, "expansion" => Teal, "alarm" => Red, "plan" => Yellow,
-                    "goal" => White, "force" => Green, "forecast" => Orange, "claim" => Teal, "wall" => Grey, "wallgap" => Red, _ => White,
+                    "goal" => White, "force" => Green, "forecast" => Orange, "claim" => Teal, "wall" => Grey, "wallgap" => Red, "minerplan" => Cyan, "wallplan" => Grey, _ => White,
                 };
                 Circle(canvas, m.At, math.max(0.5f, m.Radius), c);
             }

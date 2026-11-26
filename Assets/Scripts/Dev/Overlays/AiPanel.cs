@@ -57,7 +57,8 @@ namespace WAR2D.Dev.Overlays
             GUILayout.Space(6);
             GUILayout.Label("Blueprints: yellow no Builder · white Builder coming · green building · red cancelled", text);
             GUILayout.Label("Plots: blue production · red defence · purple Radar/Jammer (crossed: free) · grey ticks: corridors", text);
-            GUILayout.Label("Commander: objective rings white (Kind · method · value) · yellow outlines planned, not yet placed · yellow line force to its step · magenta hollow: a building it believes that isn't there", text);
+            GUILayout.Label("Commander: objective rings white (Kind · method · value) · cyan outlines planned buildings not yet placed · yellow line force to its step", text);
+            GUILayout.Label("Cyan ring \"Miner (region)\": near here, site not chosen · grey ring \"wall (centre)\": wall line to build · magenta hollow: a building it believes that isn't there", text);
             GUILayout.Label("Objectives white · forces green (lines to their task) · forecasts orange · ally claims teal · walls: grey line, red missing", text);
             GUILayout.Space(6);
             GUILayout.Label("Log", title);

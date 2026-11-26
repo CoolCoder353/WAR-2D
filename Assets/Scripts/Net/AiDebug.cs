@@ -74,11 +74,10 @@ public struct AiDebugLane
     public float Score;
 }
 
-/// <summary>v0.21.3 §10: a footprint the overlay outlines (a planned Place step not yet placed, or a hallucinated building): its low corner, size and a label.</summary>
+/// <summary>v0.21.3 §10: a footprint the overlay outlines (a planned Place step not yet placed, or a hallucinated building): its low corner and size.</summary>
 public struct AiDebugFootprint
 {
     public int2 Lo, Size;
-    public string Label;
 }
 
 /// <summary>Everything the F10 overlay and panel show of one AI after its last think (dev only, plain data).</summary>
