@@ -388,6 +388,6 @@ public class CommanderTests
         Assert.That(clear, Is.True, $"a Clear goal for the last buildings (goals: {string.Join("; ", ai.Goals.All.Select(g => g.ToString()))}; known {ai.Board.EnemyBuildings.Count} enemy buildings, armies {ai.Board.Armies.Count}, holding {ai.State.Holding}, opening {ai.State.OpeningDone})");
         // Every unit in at most one force it runs.
         var seen = new HashSet<int>();
-        foreach (ForceGroup f in forces.Run) foreach (int id in f.Units) Assert.That(seen.Add(id), Is.True, $"unit {id} in two forces");
+        foreach (ForceGroup f in forces.Groups) foreach (int id in f.Units) Assert.That(seen.Add(id), Is.True, $"unit {id} in two forces");
     }
 }

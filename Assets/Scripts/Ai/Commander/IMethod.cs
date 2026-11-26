@@ -82,7 +82,7 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Our force will beat theirs (a plan that raises its army first: Destroy base). Until its force is formed (its
-        /// <c>FormForce</c> under <c>ShareKeys.Force(o.Id)</c> not yet under way) it is <see cref="StrongerThere"/> with its own
+        /// <c>FormForce</c> under <c>ShareKeys.Force(o.Id)</c> not yet done: a force still forming would break the plan) it is <see cref="StrongerThere"/> with its own
         /// strength the larger of its army now and what the plan raises (<see cref="PlannedStrength"/>): it breaks when the
         /// enemy believed there outgrows what the plan was sized for (the plan is rebuilt for the new size). Once the force is
         /// formed its own strength is that force's (its units alive now: <see cref="ForceStrength"/>; its whole army now
@@ -109,7 +109,7 @@ namespace WAR2D.Ai
             float own = StrengthEstimate.Own(ai.Game, view, float2.zero, 0f);
             if (!projected) return own >= enemy * math.max(1f, ai.Policy.AttackAdvantage);
             Step form = FormStep(o);
-            if (form != null && (form.Done || form.State == StepState.Running))
+            if (form != null && form.Done)
             {
                 float force = ForceStrength(ai, form.Handle);
                 if (!float.IsNaN(force)) own = force;
@@ -137,7 +137,7 @@ namespace WAR2D.Ai
         {
             ForceCommander forces = handle != 0 ? ai.Brain?.Manager<ForceCommander>() : null;
             if (forces == null) return float.NaN;
-            IReadOnlyList<ForceGroup> run = forces.Run;
+            IReadOnlyList<ForceGroup> run = forces.Groups;
             for (int i = 0; i < run.Count; i++)
             {
                 if (run[i].Id != handle) continue;
@@ -173,11 +173,14 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Target where we believe: <c>o.Target</c> is still among the enemy buildings it believes in (Stale and Forget act
-        /// here); without a target, some building of <c>o.Owner</c> is (holds with neither).
+        /// here), or the plan's attack on it (an Attack step on <c>o.Target</c>) is under way or done, so a target gone from
+        /// its beliefs is taken as destroyed and the plan goes on (plans are checked before steps run: on the think the target
+        /// goes, its Attack step can't have finished yet; v0.21.3 Task 5.3, as <see cref="BaseBelieved"/>); without a
+        /// target, some building of <c>o.Owner</c> is (holds with neither).
         /// </summary>
         public static readonly IAssumption TargetBelieved = new Check("target believed", (ai, o) =>
         {
-            if (o.Target != 0) return ai.Beliefs.Knows(o.Target);
+            if (o.Target != 0) return ai.Beliefs.Knows(o.Target) || AttackOn(o, o.Target);
             if (o.Owner == 0) return true;
             foreach (AiBuilding b in ai.Beliefs.EnemyBuildings) if (b.OwnerId == o.Owner) return true;
             return false;
@@ -192,13 +195,16 @@ namespace WAR2D.Ai
         /// none do, the plan's closing wait ends the objective Done (this assumption doesn't break on success).
         /// </summary>
         public static readonly IAssumption BaseBelieved = new Check("base believed", (ai, o) =>
+            o.Target == 0 || ai.Beliefs.Knows(o.Target) || AttackOn(o, o.Target));
+
+        /// <summary>True when the objective's plan has an Attack step on <paramref name="target"/> under way or done.</summary>
+        private static bool AttackOn(Objective o, int target)
         {
-            if (o.Target == 0 || ai.Beliefs.Knows(o.Target)) return true;
             if (o.Plan == null) return false;
             foreach (Step s in o.Plan.Steps)
-                if (s.Kind == StepKind.Attack && s.Target == o.Target && (s.Done || s.State == StepState.Running)) return true;
+                if (s.Kind == StepKind.Attack && s.Target == target && (s.Done || s.State == StepState.Running)) return true;
             return false;
-        });
+        }
 
         /// <summary>
         /// Reachable: its units get from home to <c>o.At</c> over the ground it knows (the reach map): an open path, or one

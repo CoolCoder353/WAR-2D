@@ -820,6 +820,64 @@ public class MethodTests
         }
     }
 
+    [Test]
+    public void StrikeRaidOnASandboxMinerDestroysIt()
+    {
+        // v0.21.3 §6.4 (Task 5.3): the commander with the real force executors (ForceCommander: FormForce and Move;
+        // ArmyManager: Attack), Strike.Raid only. The sandbox has no combat: a unit of its own beside the Miner destroys it.
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        var forces = new ForceCommander();
+        var army = new ArmyManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, forces, army);
+        world.Brain.SetDials(1f, 0f);
+        var raidOnly = new MethodLibrary();
+        raidOnly.Add(new StrikeRaid());
+        c.Methods = raidOnly;
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        float2 home = (float2)world.Sites[0];
+        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Scout, home + new float2(6f + i, 6f));
+        int2 site = world.Sites.Skip(1).OrderBy(x => math.distance((float2)x, home)).First();
+        int miner = world.AddBuilding(world.Enemy, BuildingType.Miner, site);
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.SeeAll = true;
+        c.Ambitions = new FakeAmbitions
+        {
+            Do = (ai, cm) =>
+            {
+                if (ai.Beliefs.Knows(miner)) cm.Propose(ObjectiveKind.Strike, AmbitionKind.Eliminate, 1f, site, owner: world.Enemy, target: miner);
+            },
+        };
+        float2 minerAt = Footprint.VisualCenter(site, world.Size(BuildingType.Miner));
+        bool destroyed = false;
+        double start = world.Time;
+        while (world.Time - start < 300.0 && c.Finished == 0)
+        {
+            world.Run(1.0);
+            if (!destroyed && world.Units.Any(u => u.OwnerId == world.Ai && math.distance(u.Position, minerAt) <= 3f))
+            {
+                world.Buildings.RemoveAll(b => b.Id == miner);
+                destroyed = true;
+            }
+        }
+
+        Objective o = c.All.FirstOrDefault(x => x.Kind == ObjectiveKind.Strike);
+        Assert.That(o, Is.Not.Null, "the Strike objective started");
+        string steps = o.Plan == null ? "no plan" : string.Join(", ", o.Plan.Steps.Select(st => $"{st.Kind} {st.State} (fails {st.Fails})"));
+        Assert.That(destroyed, Is.True, $"its raid reached the Miner and destroyed it ({o.State} {o.End}; {steps}; army log: {string.Join(" | ", army.Log)})");
+        Assert.That(world.Buildings.Any(b => b.Id == miner), Is.False);
+        Assert.That(forces.Formed.GetValueOrDefault(ForceKind.Raid), Is.GreaterThanOrEqualTo(1), "a Raid force was formed for it");
+        Assert.That(army.Attacks, Is.GreaterThanOrEqualTo(1), "the Army executor ran its Attack");
+        Assert.That(world.Actions.Any(a => a.Kind == AiActionKind.Order && a.Order == OrderKind.AttackMove && a.Tile.Equals(site)), Is.True, "it attack-moved onto the Miner");
+        Assert.That(o.End, Is.EqualTo(ObjectiveEnd.Done), $"the strike is done once its target is destroyed and its force is home ({steps})");
+        Assert.That(o.Plan.Method.Name, Is.EqualTo("Strike.Raid"));
+        Assert.That(o.Plan.Steps.All(st => st.Done), Is.True, steps);
+        world.Run(2.0);
+        Assert.That(forces.Groups.Any(f => f.Objective == o.Id), Is.False, "its force is let go once the objective is done");
+    }
+
     // ---- Task 4.9: the library ----
 
     [Test]

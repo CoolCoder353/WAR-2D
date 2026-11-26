@@ -339,7 +339,7 @@ namespace WAR2D.Ai
         {
             ForceCommander forces = ai.Brain?.Manager<ForceCommander>();
             if (forces == null) return false;
-            foreach (ForceGroup f in forces.Run) if (f.Kind == ForceKind.Join && math.distancesq((float2)f.Target, (float2)target) < 400f) return true;
+            foreach (ForceGroup f in forces.Groups) if (f.Kind == ForceKind.Join && math.distancesq((float2)f.Target, (float2)target) < 400f) return true;
             return false;
         }
 

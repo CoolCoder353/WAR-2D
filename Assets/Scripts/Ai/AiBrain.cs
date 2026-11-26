@@ -176,13 +176,11 @@ namespace WAR2D.Ai
                 ["killed"] = Board.EnemyLost,
                 ["lost"] = Board.OwnLost,
                 ["enemyGuess"] = Guesses(),
-                // v0.21 phase 0: the idle army clock, give-ups and what its income earned.
-                ["idleArmy"] = army?.IdleArmySeconds ?? 0.0,
+                // v0.21 phase 0: give-ups and what its income earned (v0.21.3: no idle army clock, the commander times attacks).
                 ["giveUps"] = army?.GiveUps ?? 0,
                 ["earned"] = Earned,
                 ["reach"] = Context.Reach != null ? $"v{Context.Reach.Version} {Context.Reach.Components} parts{(Context.Reach.Pending ? " relabelling" : "")}" : "",
                 ["breach"] = army?.BreachStatus ?? "",
-                ["idle"] = army?.Idle ?? 0.0,
                 ["posts"] = Manager<PostManager>()?.Sites ?? "",
                 ["raidsOut"] = Manager<RaidManager>()?.Out ?? 0,
                 ["axes"] = Axes(),
@@ -206,7 +204,6 @@ namespace WAR2D.Ai
                 ["alarmsOpened"] = Manager<AlarmManager>()?.Opened ?? 0, ["alarmsOpen"] = Manager<AlarmManager>()?.Open.Count ?? 0,
                 ["alarmResponse"] = Round(Mean(Manager<AlarmManager>()?.ResponseSum ?? 0, Manager<AlarmManager>()?.Responses ?? 0)),
                 ["alarmArrival"] = Round(Mean(Manager<AlarmManager>()?.ArrivalSum ?? 0, Manager<AlarmManager>()?.Arrivals ?? 0)),
-                ["need"] = army != null ? army.Need(Context) : 0f,
                 ["part3"] = Part3(),
             };
         }
@@ -273,7 +270,7 @@ namespace WAR2D.Ai
                 ["wallsWanted"] = builder?.WallsWanted ?? 0, ["wallsFinished"] = builder?.WallsFinished ?? 0, ["wallTilesMissing"] = builder?.WallTilesMissing ?? 0, ["wallTilesUnbuilt"] = builder?.WallTilesUnbuilt ?? 0, ["wallTilesBlocked"] = builder?.WallTilesBlocked ?? 0, ["wallsOverdue"] = builder?.WallsOverdue ?? 0, ["wallsOverduePeak"] = builder?.WallsOverduePeak ?? 0,
                 ["wallsRemoved"] = builder?.WallsRemoved ?? 0, ["wallsRebuilt"] = builder?.RebuiltWalls ?? 0,
                 ["wallTilesRetried"] = builder?.WallTilesRetried ?? 0, ["wallOrdersDropped"] = builder?.WallOrdersDropped ?? 0, ["wallBlueprintsRested"] = builder?.WallBlueprintsRested ?? 0, ["wallTilesRefused"] = builder?.WallTilesRefused ?? 0, ["wallTilesUnseen"] = builder?.WallTilesUnseen ?? 0, ["wallLooks"] = builder?.WallLooks ?? 0, ["wallBuildersEarly"] = builder?.WallBuildersEarly ?? 0, ["wallsKeptByGrace"] = builder?.WallsKeptByGrace ?? 0,
-                ["forcesFormed"] = formed, ["forcesNow"] = forces?.Run.Count ?? 0, ["pincersTimed"] = forces?.PincersTimed ?? 0, ["idleForceSeconds"] = forces?.IdleForceSeconds ?? 0.0,
+                ["forcesFormed"] = formed, ["forcesNow"] = forces?.Groups.Count ?? 0, ["pincersTimed"] = forces?.PincersTimed ?? 0, ["idleForceSeconds"] = forces?.IdleForceSeconds ?? 0.0,
                 ["forecastsMade"] = forecast?.Made ?? 0, ["forecastHits"] = forecast?.Hits ?? 0, ["forecastAttacks"] = forecast?.Attacks ?? 0, ["forecastsPassed"] = forecast?.Passed ?? 0,
                 ["forecastLead"] = forecast != null && forecast.Hits > 0 ? System.Math.Round(forecast.LeadSum / forecast.Hits, 1) : -1.0,
                 ["controlActions"] = s.ControlActions, ["modelPicks"] = 0,

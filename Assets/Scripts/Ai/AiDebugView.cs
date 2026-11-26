@@ -106,7 +106,7 @@ namespace WAR2D.Ai
             // v0.21 part 3 §14: forces (outline and a line to their task), forecasts, allies' claims.
             ForceCommander forces = brain.Manager<ForceCommander>();
             if (forces != null)
-                foreach (ForceGroup f in forces.Run)
+                foreach (ForceGroup f in forces.Groups)
                 {
                     float2 c = 0f;
                     int n = 0;

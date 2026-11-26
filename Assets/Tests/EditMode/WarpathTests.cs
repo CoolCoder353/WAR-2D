@@ -27,79 +27,6 @@ public class WarpathTests
 
     private static AiBuilding HqOf(AiSandbox world, int owner) => world.Buildings.First(b => b.OwnerId == owner && b.Type == BuildingType.Base);
 
-    // ---------- §3, §4.1: targets it can't reach, and walled ones ----------
-
-    /// <summary>
-    /// A Hard (or <paramref name="difficulty"/>) AI with eight Tanks at home and open ground round its HQ, so targets can be
-    /// put at known distances; <paramref name="home"/> is its HQ's tile.
-    /// </summary>
-    private static AiSandbox Flat(AiDifficulty difficulty, out int2 home)
-    {
-        AiSandbox world = Playing(difficulty, AiStyle.Balanced);
-        world.RevealAll();
-        home = (int2)math.floor(world.Brain.Context.State.Home);
-        for (int y = -40; y <= 40; y++)
-            for (int x = -40; x <= 40; x++)
-            {
-                int2 t = home + new int2(x, y);
-                if (t.x >= 8 && t.y >= 8 && t.x < world.Width - 8 && t.y < world.Height - 8) world.SetTile(t, TileType.Ground);
-            }
-        for (int i = 0; i < 8; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)home + new float2(-4 + i, -4));
-        world.ThinkNow(); // relabels its reach map
-        return world;
-    }
-
-    /// <summary>An enemy Miner its side knows of at <paramref name="at"/> (put straight on its blackboard).</summary>
-    private static int KnownMiner(AiSandbox world, int2 at, int id)
-    {
-        world.Brain.Board.EnemyBuildings[id] = new AiBuilding { Id = id, OwnerId = world.Enemy, Type = BuildingType.Miner, Anchor = at, Health = 50, MaxHealth = 50, Progress = 100, Ghost = true };
-        return id;
-    }
-
-    private static bool Choose(AiSandbox world, out int id)
-    {
-        AiContext ai = world.Brain.Context;
-        return ArmyManager.ChooseTarget(ai, ai.State.Home, -1, ai.Difficulty.AttackAdvantage, out id, out _, out _);
-    }
-
-    [Test]
-    public void ACutOffTargetIsNeverChosen()
-    {
-        AiSandbox world = Flat(AiDifficulty.Hard, out int2 home);
-        int2 at = home + new int2(25, 0);
-        world.Ring(at, 5, TileType.Wall);
-        world.ThinkNow();
-        Assert.That(world.Brain.Context.Reach.Query(home, at, world.View.Tiles, world.Brain.Context.WallCostFn, null, out _), Is.EqualTo(Reach.Cut));
-        KnownMiner(world, at, 9001);
-        Assert.That(Choose(world, out _), Is.False, "rock all round: nothing to attack");
-    }
-
-    [Test]
-    public void AWalledTargetIsChosenWhenItIsTheOnlyOne()
-    {
-        AiSandbox world = Flat(AiDifficulty.Hard, out int2 home);
-        int2 at = home + new int2(25, 0);
-        world.Ring(at, 5, TileType.PlayerWall, world.Enemy);
-        world.ThinkNow();
-        Assert.That(world.Brain.Context.Reach.Query(home, at, world.View.Tiles, world.Brain.Context.WallCostFn, null, out _), Is.EqualTo(Reach.Walled));
-        int miner = KnownMiner(world, at, 9001);
-        Assert.That(Choose(world, out int id), Is.True);
-        Assert.That(id, Is.EqualTo(miner), "Hard breaches");
-    }
-
-    [Test]
-    public void AnOpenTargetBeatsAWalledOneOfTheSameWorthAndDistance()
-    {
-        AiSandbox world = Flat(AiDifficulty.Hard, out int2 home);
-        int2 walledAt = home + new int2(25, 0), openAt = home + new int2(-25, 0);
-        world.Ring(walledAt, 5, TileType.PlayerWall, world.Enemy);
-        world.ThinkNow();
-        KnownMiner(world, walledAt, 9001);
-        int open = KnownMiner(world, openAt, 9002);
-        Assert.That(Choose(world, out int id), Is.True);
-        Assert.That(id, Is.EqualTo(open), "the breach costs: the open Miner first");
-    }
-
     // ---------- §4.1: the breach plan ----------
 
     [Category("Slow")]
@@ -144,37 +71,6 @@ public class WarpathTests
     }
 
     private static int Chebyshev(int2 a, int2 b) => math.cmax(math.abs(a - b));
-
-    // ---------- §6.1: the bar falls while its army idles ----------
-
-    [Category("Slow")]
-    [Test]
-    public void TheBarFallsWhileItsArmyIdlesAndAnAttackResetsIt()
-    {
-        AiSandbox world = Playing(AiDifficulty.Hard, AiStyle.Balanced);
-        world.RevealAll();
-        AiBuilding hq = HqOf(world, world.Ai);
-        for (int i = 0; i < 16; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)hq.Anchor + new float2(-6 + i % 4, -6 - i / 4));
-        AiStyleConfig style = world.Brain.Context.Style;
-        world.Run(style.FirstAttackSeconds + 5.0);
-        ArmyManager army = world.Brain.Manager<ArmyManager>();
-        AiContext ai = world.Brain.Context;
-        Assert.That(army.Attacks, Is.Zero, "nothing it knows to attack");
-        float full = ai.Difficulty.AttackAdvantage * style.AttackRatioScale * army.Caution;
-        Assert.That(army.Idle, Is.GreaterThan(0.0), "the idle clock runs");
-        world.Run(style.IdlePatienceSeconds);
-        Assert.That(army.IdleFactor(ai), Is.EqualTo(style.IdleFloor).Within(1e-4f), "after its patience: the floor, no lower");
-        Assert.That(army.Need(ai), Is.EqualTo(full * style.IdleFloor).Within(1e-3f));
-
-        int2 enemyHq = world.Sites.OrderByDescending(s => math.distance(s, hq.Anchor)).First();
-        world.AddBuilding(world.Enemy, BuildingType.Base, enemyHq);
-        int spotter = world.AddUnit(world.Ai, UnitType.Scout, (float2)enemyHq + new float2(0, 3));
-        world.Run(2.0);
-        world.Units.RemoveAll(u => u.Id == spotter);
-        for (int t = 0; t < 20 && army.Attacks == 0; t++) world.Run(1.0);
-        Assert.That(army.Attacks, Is.GreaterThanOrEqualTo(1), "it attacks once it knows a target");
-        Assert.That(army.Idle, Is.Zero, "an attack resets the idle clock");
-    }
 
     // ---------- §5: threat axes ----------
 

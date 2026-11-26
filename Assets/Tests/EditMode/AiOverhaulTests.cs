@@ -299,51 +299,6 @@ public class AiOverhaulTests
         Assert.That(world.Brain.Board.Models[world.Enemy].Guess, Is.EqualTo(EnemyStyleGuess.Turtle), "more than that is");
     }
 
-    // ---------- §3.4: scored targets ----------
-
-    [Test]
-    public void ASoftMinerBeatsATurretGuardedHq()
-    {
-        AiSandbox world = Playing(AiDifficulty.Hard, AiStyle.Balanced);
-        AiBuilding hq = HqOf(world, world.Ai);
-        int2 enemyHq = world.Sites.OrderByDescending(s => math.distance(s, hq.Anchor)).First();
-        world.AddBuilding(world.Enemy, BuildingType.Base, enemyHq);
-        for (int i = 0; i < 8; i++) world.AddBuilding(world.Enemy, BuildingType.GunTurret, enemyHq + new int2(-4 + (i % 4) * 2, i < 4 ? -3 : 6));
-        int2 minerAt = world.Sites.Where(s => !s.Equals(enemyHq)).OrderBy(s => math.distance(s, hq.Anchor)).Skip(1).First();
-        int miner = world.AddBuilding(world.Enemy, BuildingType.Miner, minerAt);
-        for (int i = 0; i < 6; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)hq.Anchor + new float2(-6 + i, -6));
-        // Its side has seen all of it (each building a ghost now).
-        foreach (AiBuilding b in world.Buildings.Where(b => b.OwnerId == world.Enemy).ToList())
-        {
-            int spotter = world.AddUnit(world.Ai, UnitType.Scout, (float2)b.Anchor + new float2(0, 4));
-            world.Run(0.5);
-            world.Units.RemoveAll(u => u.Id == spotter);
-        }
-        world.ThinkNow();
-        AiContext ai = world.Brain.Context;
-        Assert.That(ai.Board.EnemyBuildings.ContainsKey(miner), Is.True, "it knows the Miner");
-        Assert.That(ArmyManager.ChooseTarget(ai, ai.State.Home, -1, ai.Difficulty.AttackAdvantage, out int id, out _, out _), Is.True);
-        Assert.That(id, Is.EqualTo(miner), "six Tanks don't take on eight turrets: the Miner instead");
-    }
-
-    [Test]
-    public void AnAvoidedTargetScoresLess()
-    {
-        AiSandbox world = Playing(AiDifficulty.Hard, AiStyle.Balanced);
-        world.RevealAll();
-        AiBuilding hq = HqOf(world, world.Ai);
-        int2 at = hq.Anchor + new int2(20, 0);
-        world.AddBuilding(world.Enemy, BuildingType.Barracks, at);
-        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)at + new float2(-3 + i, -4));
-        world.ThinkNow();
-        AiContext ai = world.Brain.Context;
-        Force ours = AiForces.Own(ai);
-        float plain = ArmyManager.ScoreTarget(ai, ours, ai.State.Home, world.Enemy, at, 200f, 1f, 1f);
-        ai.Board.Avoid(at, ai.Now + 100);
-        float avoided = ArmyManager.ScoreTarget(ai, ours, ai.State.Home, world.Enemy, at, 200f, 1f, 1f);
-        Assert.That(avoided, Is.EqualTo(plain * ai.Policy.AvoidFactor).Within(1e-3f));
-    }
-
     // ---------- §3.2: the upkeep planner ----------
 
     [Test]

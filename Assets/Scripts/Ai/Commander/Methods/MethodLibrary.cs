@@ -80,6 +80,8 @@ namespace WAR2D.Ai
         public static long Force(int objective) => 4L << 60 | (uint)objective;
         /// <summary>Forming a force to strike one target (a Starve method's expansion).</summary>
         public static long ForceFor(int target) => 5L << 60 | (uint)target;
+        /// <summary>True for a <see cref="ForceFor"/> key (a force for one target, not the objective's own).</summary>
+        public static bool IsForceFor(long key) => key >> 60 == 5L;
         /// <summary>Attacking one target (a Starve method's expansion).</summary>
         public static long Hit(int target) => 6L << 60 | (uint)target;
     }

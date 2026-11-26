@@ -5,8 +5,8 @@ using WAR2D.AiView;
 
 namespace WAR2D.Ai
 {
-    /// <summary>v0.21 part 3 §7: what a force is for.</summary>
-    public enum ForceKind : byte { Guard, Main, Raid, Post, Response, Escort, Clear, Pincer, Help, Join }
+    /// <summary>v0.21 part 3 §7: what a force is for (v0.21.3: <see cref="Probe"/>, a Know objective's small force there and back).</summary>
+    public enum ForceKind : byte { Guard, Main, Raid, Post, Response, Escort, Clear, Pincer, Help, Join, Probe }
 
     /// <summary>Where a force the commander runs is in its task.</summary>
     public enum ForceStage : byte { Gather, Wait, March, Fight, Return }
@@ -31,20 +31,32 @@ namespace WAR2D.Ai
         public float2 Stage2;
         public string Text = "";
         internal bool SquadDirty = true;
+        /// <summary>v0.21.3 §6.4: the objective whose <c>FormForce</c> step made it (0: a force the commander forms on its own).</summary>
+        public int Objective;
+        /// <summary>v0.21.3 §6.4: a Defend's Recall that has taken it over (0: none); its own objective's Move and Attack steps fail meanwhile.</summary>
+        public int TakenBy;
+        /// <summary>Where its last Move took it (a post's or a guard's spot; valid once <see cref="HasStation"/>).</summary>
+        public int2 Station;
+        public bool HasStation;
+        /// <summary>When a step last drove it (on thinks no step does, its kind's idle behaviour runs).</summary>
+        internal double DrivenAt = double.NegativeInfinity;
     }
 
     /// <summary>
-    /// The force commander (v0.21 part 3 §7). Its army is in forces, each unit in exactly one: the <b>Main</b> force is the
-    /// Army manager's group (part 1's fight logic: stage, march, breach, siege, regroup, retreat), <b>Guard</b> its home
-    /// guard, <b>Raid</b>, <b>Post</b> and <b>Response</b> the raids, posts and alarm responses (each still run by its
-    /// manager), and the forces it runs itself: an <b>Escort</b> for an expansion's Builders on a dangerous route, a
+    /// The force commander (v0.21 part 3 §7). Its army is in forces, each unit in exactly one. v0.21.3 §6.4: with the Army
+    /// manager it carries out the commander's force steps (<c>ForceCommander.Steps.cs</c>): a <c>FormForce</c> makes a
+    /// force for its objective (<b>Main</b> for a Destroy base, <b>Raid</b> and <b>Post</b> for a Strike, <b>Response</b>
+    /// for a Defend, <b>Guard</b> for a Hold lane, <b>Probe</b> for a Know), a <c>Move</c> marches it, and the Army
+    /// manager's <c>Attack</c> fights with it (part 1's fight logic: stage, march, breach, siege, regroup, retreat).
+    /// Units in no force are the home guard (the Army manager gathers them and meets threats at home with them). Besides
+    /// those it runs forces of its own: an <b>Escort</b> for an expansion's Builders on a dangerous route, a
     /// <b>Clear</b> force per last enemy building, a <b>Pincer</b> (a second force at the Main force's target from another
     /// side, arriving with it), and from part 3 §12 <b>Help</b> for an ally and <b>Join</b> for an ally's push. A force is
     /// filled by strength (fight-model value), nearest free units first, and is one squad. Up to the difficulty's
-    /// <c>MaxForces</c> run besides the guard. Every unit in a force it runs is in <see cref="AiState.Tasked"/>, which
-    /// every other manager leaves alone.
+    /// <c>MaxForces</c> of its own run besides the guard and the objectives' forces. Every unit in a force it runs is in
+    /// <see cref="AiState.Tasked"/>, which every other manager leaves alone.
     /// </summary>
-    public sealed class ForceCommander : IAiManager, IAiSections
+    public sealed partial class ForceCommander : IAiManager, IAiSections, IStepExecutor
     {
         private readonly List<ForceGroup> forces = new List<ForceGroup>(8);
         private readonly HashSet<int> alive = new HashSet<int>();
@@ -55,11 +67,11 @@ namespace WAR2D.Ai
         private double nextClearCheck;
 
         /// <summary>Forces it runs (dev reads).</summary>
-        public IReadOnlyList<ForceGroup> Run => forces;
+        public IReadOnlyList<ForceGroup> Groups => forces;
         /// <summary>Forces formed by kind so far, and pincers that arrived within the slack (dev reads).</summary>
         public readonly Dictionary<ForceKind, int> Formed = new Dictionary<ForceKind, int>();
         public int PincersTimed { get; private set; }
-        /// <summary>Force-seconds with units and nothing to do (a force waiting more than a minute) (dev reads).</summary>
+        /// <summary>Force-seconds with units and nothing to do (a force of its own waiting more than a minute) (dev reads).</summary>
         public double IdleForceSeconds { get; private set; }
         private double lastThink = double.NaN;
 
@@ -79,7 +91,7 @@ namespace WAR2D.Ai
         /// <summary>The running force for a goal of a kind, or null.</summary>
         public ForceGroup ForGoal(ForceKind kind, int goalId)
         {
-            foreach (ForceGroup f in forces) if (f.Kind == kind && f.GoalId == goalId) return f;
+            foreach (ForceGroup f in forces) if (f.Objective == 0 && f.Kind == kind && f.GoalId == goalId) return f;
             return null;
         }
 
@@ -88,22 +100,24 @@ namespace WAR2D.Ai
             TeamView view = ai.View;
             AiState state = ai.State;
             if (view.State != GameState.Playing || !state.HasHq) { state.Tasked.Clear(); return; }
-            alive.Clear();
-            foreach (int i in state.Combat) alive.Add(view.OwnUnits[i].Id);
-            foreach (ForceGroup f in forces) f.Units.RemoveWhere(id => !alive.Contains(id));
+            Refresh(ai);
 
             ArmyManager army = ai.Brain?.Manager<ArmyManager>();
             ProposeClear(ai, view, state, army);
             Request(ai, view, state, army);
             ended.Clear();
-            foreach (ForceGroup f in forces) Step(ai, view, state, army, f);
+            foreach (ForceGroup f in forces)
+            {
+                if (f.Objective != 0) Maintain(ai, view, state, f);
+                else Step(ai, view, state, army, f);
+            }
             foreach (ForceGroup f in ended) Release(ai, f);
 
             state.Tasked.Clear();
             foreach (ForceGroup f in forces) foreach (int id in f.Units) state.Tasked.Add(id);
             if (!double.IsNaN(lastThink))
                 foreach (ForceGroup f in forces)
-                    if (f.Units.Count > 0 && f.Stage == ForceStage.Wait && ai.Now - f.Since > 60) IdleForceSeconds += ai.Now - lastThink;
+                    if (f.Objective == 0 && f.Units.Count > 0 && f.Stage == ForceStage.Wait && ai.Now - f.Since > 60) IdleForceSeconds += ai.Now - lastThink;
             lastThink = ai.Now;
         }
 
@@ -116,7 +130,7 @@ namespace WAR2D.Ai
             // Escorts for expansions whose Builders walk a dangerous route.
             foreach (KeyValuePair<int, float2> e in state.EscortWanted)
             {
-                if (ForGoal(ForceKind.Escort, e.Key) != null || forces.Count >= max) continue;
+                if (ForGoal(ForceKind.Escort, e.Key) != null || OwnCount() >= max) continue;
                 // One escort a goal at a time, and not again within 30 s of the last (the route's danger flickers).
                 if (escortAt.TryGetValue(e.Key, out double last) && ai.Now - last < 30.0) continue;
                 escortAt[e.Key] = ai.Now;
@@ -129,7 +143,7 @@ namespace WAR2D.Ai
                 if (!g.Running || g.Kind != GoalKind.Clear) continue;
                 foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
                 {
-                    if (forces.Count >= max) break;
+                    if (OwnCount() >= max) break;
                     if (b.OwnerId != g.Owner || Targeted(b.Id)) continue;
                     float2 at = state.CentreOf(b);
                     Force near = AiForces.EnemyNear(ai, at, ai.Config.Play.ArmyRadius);
@@ -141,7 +155,7 @@ namespace WAR2D.Ai
             if (army != null && army.Mode == ArmyMode.Attack && !army.Engaged && max >= 3 && ai.Config.Commander.PincerShare > 0f)
             {
                 Goal push = ai.Goals.Find(GoalKind.Push);
-                if (push != null && ForGoal(ForceKind.Pincer, push.Id) == null && forces.Count < max && !pincerTried.Contains(push.Id))
+                if (push != null && ForGoal(ForceKind.Pincer, push.Id) == null && OwnCount() < max && !pincerTried.Contains(push.Id))
                 {
                     pincerTried.Add(push.Id);
                     float2 target = (float2)army.Target + 0.5f;
@@ -161,7 +175,7 @@ namespace WAR2D.Ai
             // Allies (part 3 §12): help and joint pushes the ally manager asked for.
             foreach (ForceAsk ask in state.ForceAsks)
             {
-                if (forces.Count >= max) break;
+                if (OwnCount() >= max) break;
                 bool have = false;
                 foreach (ForceGroup g in forces) if (g.Kind == ask.Kind && g.Target.Equals(ask.Target)) have = true;
                 if (have) continue;
@@ -174,6 +188,14 @@ namespace WAR2D.Ai
         private readonly HashSet<int> pincerTried = new HashSet<int>();
         private readonly Dictionary<int, double> escortAt = new Dictionary<int, double>();
         private readonly Dictionary<int, int> peakBuildings = new Dictionary<int, int>();
+
+        /// <summary>Forces it runs of its own (not an objective's): what <c>MaxForces</c> counts.</summary>
+        private int OwnCount()
+        {
+            int n = 0;
+            foreach (ForceGroup f in forces) if (f.Objective == 0) n++;
+            return n;
+        }
 
         private bool Targeted(int buildingId)
         {
@@ -475,7 +497,7 @@ namespace WAR2D.Ai
             if (army != null) into.Add($"Main: {army.Group.Count} units, {army.Mode}{(army.Mode == ArmyMode.Attack ? $" at {army.Target.x},{army.Target.y}" : "")}, guard {army.GuardCount}");
             into.Add($"Raid {state.Raiders.Count} · Post {state.Posted.Count} · Response {state.Responding.Count} · scouts {state.Scouts.Count}");
             foreach (ForceGroup f in forces)
-                into.Add($"{f.Kind} {f.Id}: {f.Units.Count} units, {f.Strength:0} of {f.Wanted:0}, {f.Stage}: {f.Text}");
+                into.Add($"{f.Kind} {f.Id}{(f.Objective != 0 ? $" (objective {f.Objective}{(f.TakenBy != 0 ? $", taken by {f.TakenBy}" : "")})" : "")}: {f.Units.Count} units, {f.Strength:0} of {f.Wanted:0}, {f.Stage}: {f.Text}");
             return "Forces";
         }
     }
