@@ -20,7 +20,7 @@ namespace WAR2D.Ai
         private int peakBuilders;
         private readonly HashSet<int> aliveIds = new HashSet<int>();
         private readonly List<int> releaseScratch = new List<int>(8);
-        /// <summary>Dev reads (AiBrain's readouts), counted from the commander's Take region objectives: started, packaged (Miner and turret standing) and dropped (ended not Done).</summary>
+        /// <summary>Dev reads (AiBrain's readouts), counted from the commander's Take region objectives: started, built (its Take region ended Done, or Miner and turret standing; stall 1) and dropped (ended not Done).</summary>
         public int ExpansionsStarted, ExpansionsBuilt, ExpansionsDropped;
         /// <summary>built expansions later wiped out (un-packaged, so they may be taken again).</summary>
         public int ExpansionsLost;
@@ -157,6 +157,9 @@ namespace WAR2D.Ai
                 if (o == null || !o.Running)
                 {
                     if (o != null && o.End != ObjectiveEnd.Done) ExpansionsDropped++;
+                    // Stall 1: a Take region ending Done is an expansion built, turret or not (Quick has none; Full's may stand
+                    // past the region's edge), once per region until it is lost.
+                    else if (o != null && t.Region >= 0 && counted.Add(t.Region)) ExpansionsBuilt++;
                     takeScratch.Add(id);
                 }
             }

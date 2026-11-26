@@ -198,4 +198,27 @@ public class StallFixTests
         int units = ArmyMakeup.For(ai, 0, opening.Strength, only: BuildingType.Barracks).Sum(x => x.count);
         Assert.That(units, Is.GreaterThanOrEqualTo(ai.Style.AttackArmySize), "about AttackArmySize units");
     }
+
+    // ---- F6: the expansions readout ----
+
+    [Test]
+    public void ATakeRegionEndingDoneCountsAsBuilt()
+    {
+        var economy = new EconomyManager();
+        var (world, c, _, _) = Loop(ObjectiveKind.TakeRegion, economy);
+        c.Ambitions = new FakeAmbitions
+        {
+            Do = (ai, cm) =>
+            {
+                int home = ai.State.RegionAt(ai.State.Home);
+                int region = Enumerable.Range(0, ai.View.Regions.Length).First(r => r != home);
+                cm.Propose(ObjectiveKind.TakeRegion, AmbitionKind.Prosper, 1f, ai.View.Regions[region].Centre, region);
+            },
+        };
+        world.Run(5.0);
+        Assert.That(c.DoneByKind.GetValueOrDefault(ObjectiveKind.TakeRegion), Is.EqualTo(1), "the take ended Done (its one step done)");
+        Assert.That(economy.ExpansionsStarted, Is.EqualTo(1));
+        Assert.That(economy.ExpansionsBuilt, Is.EqualTo(1), "built: its Take region ended Done, turret or not");
+        Assert.That(economy.ExpansionsDropped, Is.Zero);
+    }
 }
