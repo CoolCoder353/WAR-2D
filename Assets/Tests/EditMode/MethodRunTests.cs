@@ -599,8 +599,11 @@ public partial class MethodTests
             $"it attack-moved to the wall before it fell (orders {string.Join(" ", orders.Select(x => $"{x.t:0}s@{x.a.Tile}"))})");
         // The sandbox lets units walk through walls, so the force may be inside the ring (the way open from where it stands) and
         // sent at the HQ before the stand-in breach: the order that matters is the wall first, then the HQ.
+        // The HQ order must also wait until the force has stood at the wall (the Breach aim's stage), so a breach that ended early
+        // while the walls stood would fail here.
         double firstAtWall = orders.Where(x => Chebyshev(x.a.Tile, at) is 4 or 6).Min(x => x.t);
-        Assert.That(orders.Any(x => x.t > firstAtWall && Chebyshev(x.a.Tile, at) <= 2), Is.True, "and on to the HQ after the wall");
+        Assert.That(orders.Any(x => x.t > firstAtWall && x.t >= stoodSince && Chebyshev(x.a.Tile, at) <= 2), Is.True,
+            $"and on to the HQ after the wall, once the force stood at it ({stoodSince:0} s)");
         Assert.That(r.World.Buildings.Any(b => b.Id == target), Is.False, "their HQ is gone");
         Assert.That(r.C.DoneByKind.GetValueOrDefault(ObjectiveKind.Capability), Is.GreaterThanOrEqualTo(1), "the Breach capability it waited for was made");
         Assert.That(o.Plan.Steps.Any(s => s.Kind == StepKind.Attack && s.Count > 0), Is.True, "it had an Attack on the wall tiles");

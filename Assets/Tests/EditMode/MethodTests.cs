@@ -347,7 +347,12 @@ public partial class MethodTests
         c.Register(exec);
         world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
         for (int i = 0; i < 2; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)world.Sites[0] + new float2(4f + i, 0f));
-        world.Resources = world.Game.Ai.Policy.BankHigh; // no piled-up bank (Forward needs one) and no shortfall (Quick's weight 1)
+        world.Resources = world.Game.Ai.Policy.BankHigh * 2f; // no shortfall, with room to spend: Quick's weight stays 1
+        // Full and Quick only, in the standard order: a bank over BankHigh would let Forward apply and win (its Situation).
+        var take = new MethodLibrary();
+        take.Add(new TakeRegionFull());
+        take.Add(new TakeRegionQuick());
+        c.Methods = take;
         world.State = GameState.Playing;
         world.RevealAll();
         int region = -1;
