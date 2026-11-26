@@ -10,7 +10,7 @@ using WAR2D.AiView;
 /// v0.21.3 §4.3: each method's plan shape (step kinds and order, needs, share keys). Executors come in phase 5; until then
 /// the plans are built directly on a playing Hard brain (Task 5.6 turns these into runs to done with the real executors).
 /// </summary>
-public class MethodTests
+public partial class MethodTests
 {
     [TearDown] public void TearDown() => ConfigLoader.ResetForTests();
 
