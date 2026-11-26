@@ -698,6 +698,12 @@ namespace Config
         // ---- Builders and expansions (§5, §6) ----
         /// <summary>Most Builders; Builders an expansion claims.</summary>
         public int MaxBuilders, ExpansionBuilders;
+        /// <summary>v0.21.3 §5: seconds ahead of the projection whose Builder work sets the Builder target.</summary>
+        public float BuilderHorizonSeconds;
+        /// <summary>v0.21.3 §5: the share of a Builder's time that is work (the rest is walking, waiting, idling).</summary>
+        public float BuilderWorkShare;
+        /// <summary>v0.21.3 §5: Builder-seconds of repair held per own building over the horizon.</summary>
+        public float RepairShare;
         // ---- walls (§13) ----
         public float WallReach, MaxWallSpan, WallThreat;
         // ---- forces (§7) ----

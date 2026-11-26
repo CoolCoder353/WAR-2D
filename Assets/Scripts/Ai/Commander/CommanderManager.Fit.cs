@@ -227,6 +227,21 @@ namespace WAR2D.Ai
             return last;
         }
 
+        /// <summary>
+        /// v0.21.3 §5: after the fit, the Builders and Miners it wants (<see cref="BuilderNeed"/>), for the Economy's Builder
+        /// request. The projection holds Builder work only when a plan was fitted this think; with none running there is none.
+        /// </summary>
+        private void SetBuilderTarget(AiContext ai)
+        {
+            AiState s = ai.State;
+            bool plans = false;
+            foreach (Objective o in objectives) if (o.Running && o.Plan != null) { plans = true; break; }
+            int own = 0;
+            foreach (AiBuilding b in ai.View.Buildings) if (b.OwnerId == ai.View.Owner && !b.Ghost) own++;
+            s.BuilderTarget = BuilderNeed.Builders(ai, plans ? projection : null, 0f, own);
+            s.MinerTarget = BuilderNeed.Miners(ai);
+        }
+
         // ---- dispatch (step 6) ----
 
         /// <summary>

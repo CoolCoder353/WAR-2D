@@ -673,6 +673,9 @@ namespace Config
                 m.ForecastSeconds = Float(commander, "ForecastSeconds", c, errors, min: 0, max: 3600);
                 m.MaxBuilders = Int(commander, "MaxBuilders", c, errors, min: 1, max: 200);
                 m.ExpansionBuilders = Int(commander, "ExpansionBuilders", c, errors, min: 1, max: 16);
+                m.BuilderHorizonSeconds = Float(commander, "BuilderHorizonSeconds", c, errors, min: 10, max: 3600);
+                m.BuilderWorkShare = Float(commander, "BuilderWorkShare", c, errors, min: 0.05f, max: 1);
+                m.RepairShare = Float(commander, "RepairShare", c, errors, min: 0, max: 100);
                 m.WallReach = Float(commander, "WallReach", c, errors, min: 1, max: 128);
                 m.MaxWallSpan = Float(commander, "MaxWallSpan", c, errors, min: 2, max: 128);
                 m.WallThreat = Float(commander, "WallThreat", c, errors, min: 0, max: 1);

@@ -98,8 +98,8 @@ namespace WAR2D.Ai
             Held = state.HeldExpansions.Count;
             UpdateForwardBases(view, state);
 
-            // Its difficulty's Builders, a lost one replaced first.
-            int builders = ai.Difficulty.Builders;
+            // v0.21.3 §5: the Builders the commander's plans want (its policy's count until it has thought), a lost one replaced first.
+            int builders = state.BuilderTarget > 0 ? state.BuilderTarget : ai.Difficulty.Builders;
             int alive = state.UnitCount[(int)UnitType.Builder];
             bool lost = alive < peakBuilders;
             peakBuilders = math.min(math.max(peakBuilders, alive), builders);

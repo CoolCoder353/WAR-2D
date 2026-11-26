@@ -148,6 +148,7 @@ namespace WAR2D.Ai
             SpendPlanSteps(ai);
             Deadlines(ai);
             FitStep(ai);
+            SetBuilderTarget(ai);
             Dispatch(ai);
         }
 

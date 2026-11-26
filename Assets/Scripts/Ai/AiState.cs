@@ -88,6 +88,10 @@ namespace WAR2D.Ai
         public AiBuilding Hq;
         /// <summary>The HQ's centre (world), or the map's centre before it has one.</summary>
         public float2 Home;
+        /// <summary>v0.21.3 §5: the Builders it wants (set by the commander each think from the plans' work; 0 until its first think).</summary>
+        public int BuilderTarget;
+        /// <summary>v0.21.3 §5: the workable gem tiles in the regions it holds (readout; the Miner reflex places the Miners).</summary>
+        public int MinerTarget;
         /// <summary>True from its HQ placement until its view shows the HQ (it never places two).</summary>
         public bool HqPending => pendingHq;
         private bool pendingHq;

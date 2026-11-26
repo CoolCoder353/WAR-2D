@@ -247,7 +247,7 @@ namespace WAR2D.Ai
             {
                 ["objectivesStarted"] = Context.Commander?.Started ?? 0, ["objectivesDone"] = Context.Commander?.Finished ?? 0, ["objectivesDropped"] = Context.Commander?.Dropped ?? 0,
                 ["objectiveEnds"] = ObjectiveEnds(), ["objectiveStarts"] = ObjectiveStarts(),
-                ["builders"] = s.Builders.Count, ["builderTarget"] = Difficulty.Builders, ["claimedBuilders"] = s.ClaimedBuilders.Count,
+                ["builders"] = s.Builders.Count, ["builderTarget"] = s.BuilderTarget > 0 ? s.BuilderTarget : Difficulty.Builders, ["minerTarget"] = s.MinerTarget, ["claimedBuilders"] = s.ClaimedBuilders.Count,
                 ["expansionsStarted"] = eco?.ExpansionsStarted ?? 0, ["expansionsBuilt"] = eco?.ExpansionsBuilt ?? 0, ["expansionsDropped"] = eco?.ExpansionsDropped ?? 0, ["expansionsLost"] = eco?.ExpansionsLost ?? 0, ["takeRegionsRunning"] = takesRunning, ["eliminated"] = !s.HasHq,
                 ["expansionsHeldNow"] = s.HeldExpansions.Count, ["expansionMiners"] = expansionMiners, ["forwardBasesNow"] = s.ForwardRegions.Count, ["forwardProducers"] = forwardProducers,
                 ["startToPackage"] = eco != null && eco.ExpansionsBuilt > 0 ? System.Math.Round(eco.StartToPackageSum / eco.ExpansionsBuilt, 1) : -1.0,

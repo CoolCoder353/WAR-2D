@@ -418,4 +418,25 @@ public class CommanderLoopTests
         Assert.That(started, Is.Not.NaN, "the Defend starts in the end");
         Assert.That(started, Is.GreaterThanOrEqualTo(opened + reaction - 1e-6), "Survive waited for the alarm's Late delay");
     }
+
+    private static Projection WithWork(int plans, float builderSeconds)
+    {
+        var p = new Projection(240f, 10f);
+        p.Reset(0, 100000f, 10f, 0f, 0f, 40, new Dictionary<BuildingType, int>(), 0f);
+        for (int i = 0; i < plans; i++) p.TryReserve(new Needs { Builders = 2, BuilderSeconds = builderSeconds, Seconds = 40f }, 0);
+        return p;
+    }
+
+    /// <summary>v0.21.3 §5: the Builder target follows the plans' Builder work between the policy's count and MaxBuilders.</summary>
+    [Test]
+    public void BuilderNeedFollowsTheReservedWorkWithinTheClamp()
+    {
+        var (world, c, exec, a, b) = Setup();
+        AiContext ai = world.Brain.Context;
+        int floor = ai.Difficulty.Builders, ceiling = System.Math.Max(floor, ai.Difficulty.MaxBuilders);
+        Assert.That(BuilderNeed.Builders(ai, WithWork(0, 0f), 0f, 0), Is.EqualTo(floor), "no plans: the policy's Builders");
+        Assert.That(BuilderNeed.Builders(ai, null, 0f, 0), Is.EqualTo(floor), "no projection: the policy's Builders");
+        Assert.That(BuilderNeed.Builders(ai, WithWork(2, 400f), 0f, 0), Is.GreaterThan(floor), "two Take region plans' work raises it");
+        Assert.That(BuilderNeed.Builders(ai, WithWork(2, 1e7f), 0f, 500), Is.EqualTo(ceiling), "never past MaxBuilders");
+    }
 }

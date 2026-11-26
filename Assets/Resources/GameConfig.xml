@@ -424,6 +424,9 @@
       <ForecastSeconds>90</ForecastSeconds>    <!-- how far ahead it forecasts attacks -->
       <MaxBuilders>24</MaxBuilders>            <!-- most Builders -->
       <ExpansionBuilders>2</ExpansionBuilders> <!-- Builders an expansion claims until its package stands -->
+      <BuilderHorizonSeconds>90</BuilderHorizonSeconds> <!-- the Builder target counts the plans' Builder work over this many seconds ahead -->
+      <BuilderWorkShare>0.6</BuilderWorkShare> <!-- the share of a Builder's time that is work (the rest: walking, waiting) -->
+      <RepairShare>1</RepairShare>             <!-- Builder-seconds of repair held per own building over the horizon -->
       <WallReach>18</WallReach>                <!-- a lane's wall stands at most this far out from its base's edge -->
       <MaxWallSpan>16</MaxWallSpan>            <!-- a lane wider than this (rock to rock) gets no wall -->
       <WallThreat>0.3</WallThreat>             <!-- a lane's threat over the top one's from which it is walled -->
