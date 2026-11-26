@@ -739,6 +739,7 @@ namespace Config
             {
                 const string c = "Ai play";
                 AiPlayConfig p = config.Play;
+                Removed(play, c, errors, "DefenceWeight");
                 p.OptionRadius = Float(play, "OptionRadius", c, errors, min: 1, max: 128);
                 p.OptionGemWeight = Float(play, "OptionGemWeight", c, errors, min: 0, max: 1000);
                 p.OptionOpenWeight = Float(play, "OptionOpenWeight", c, errors, min: 0, max: 1000);

@@ -616,6 +616,7 @@ public class ConfigParserTests
     [TestCase("<OpenSeconds>180</OpenSeconds>", "<OpenSeconds>180</OpenSeconds><RecoverSeconds>90</RecoverSeconds>", "moved to <Commander><Ambitions><Survive>")]
     [TestCase("<GoalSeconds>3</GoalSeconds>", "<GoalSeconds>3</GoalSeconds><MaxGoals>6</MaxGoals>", "removed in v0.21.3")]
     [TestCase("<PostRadius>12</PostRadius>", "<PostRadius>12</PostRadius><MaxRaids>3</MaxRaids>", "removed in v0.21.3")]
+    [TestCase("<Play><OptionRadius>18</OptionRadius>", "<Play><OptionRadius>18</OptionRadius><DefenceWeight>1</DefenceWeight>", "removed in v0.21.3")]
     [TestCase("<FirstProducer>Barracks</FirstProducer>", "<FirstProducer>Barracks</FirstProducer><Lean><Economy>1</Economy></Lean>", "removed in v0.21.3")]
     public void BadAiPlayValuesAreErrors(string from, string to, string expected) => BadAiValuesAreErrors(from, to, expected);
 
