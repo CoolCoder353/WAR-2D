@@ -2,6 +2,26 @@
 
 Bugs, mismatches and hygiene problems. The first three roadmaps (v0.2 to v0.9, v0.10 to v0.14 with v0.15 and v0.15.1, and v0.16 to v0.18) are complete; open items are backlog, and the sections after "Open" are the log of what past reviews and playtests found and fixed. Code-review findings that were triaged but not fixed are in [bug-review.md](bug-review.md). See the archived roadmaps ([v0.2 to v0.9](archive/roadmap-v0.2-v0.9.md), [v0.10 to v0.14](archive/roadmap-v0.10-v0.14.md), [v0.16 to v0.18](archive/roadmap-v0.16-v0.18.md)) for what each version delivered; the current plan is [roadmap.md](roadmap.md).
 
+## v0.21.3 the commander, built on `release/v0.21-commander` (2026-11-26): suites and benches pending
+
+Not yet run: the EditMode and PlayMode suites (the owner runs them once after the code phases) and the benches, so the exit criteria in the [spec](superpowers/specs/2026-11-25-v0.21.3-goal-commander-design.md) (section 12) are unmeasured. What a player or a tuner may notice, found while building (the rest is minor and lives in the build notes):
+
+| Item | State |
+| --- | --- |
+| The per-run trade readouts (a force's kills against its losses, which feed `Caution`, `BadTradeStreak` and the attack memory) count enemy kills AI-wide, not only the run's own | **Open.** Each run measures its own losses but the enemy-lost ledger is the blackboard's, so a run in a fight with others gets credit for their kills. Only the Destroy base's main force learns from it, and a bad trade is judged a little too kindly |
+| The Builder target has no hysteresis | **Open.** `AiState.BuilderTarget` follows the projection each think, so it can step up and down as plans start and finish. With the default numbers the policy's 7 is usually the floor (the plans' work is small), so it rarely shows; raising `BuilderWorkShare` or `RepairShare` makes it visible |
+| A plan that is waiting (it didn't fit before its deadline) doesn't look for a method again | **Open.** It keeps its place unreserved until it breaks, so a method that becomes possible later (a producer finished, the bank refilled) isn't picked up; it is re-fitted, not re-searched. A waiting plan can time out at its deadline instead |
+| A step that starts inside the 240 s horizon but runs past it reserves only its in-horizon buckets, and steps scheduled past the horizon reserve nothing | **By design.** Otherwise a far expansion or a long push never fits. Cost: money or production past the horizon is unchecked for that step, and a later step may find no room when time catches up, and waits |
+| A Stale mistake lasts longer than its `Seconds` suggest | **Accepted.** A Stale building stays believed until its time passes or the AI sees its place again after having lost sight of it since the loss: the mistake is not registering the loss, and a literal reading would almost never persist. `Forget` never drops an enemy HQ position once found, nor a force inside its own bases |
+| A Destroy base on a hallucinated HQ keeps marching | **Open.** `BaseBelieved` doesn't break once the HQ attack has started, so a Stale HQ is caught by the steps failing or the deadline, not by the believed building going |
+| A committed objective can't be replaced by a better one | **By design.** Commitment (Builders or a force on their way) blocks outscoring for the objective's life, bounded by `CommitMaxSeconds` (600 s) and its deadline; up to 10 minutes of a poor choice is possible |
+| A Recall takes over a running Destroy base's force | **By design.** The push is interrupted and re-forms its force afterwards; a push interrupted by a recall restarts its forming |
+| `Eliminate` leans on one believed HQ | **Open.** With no believed enemy HQ the Destroy base falls back to Know (scouting); a joint push needs a believed HQ too. An AI that lost track of every enemy base scouts before it attacks |
+| Easy's army micro is sharper than before | **Accepted.** `Skip`'s rate stayed 0.6 (it also gates plan checks), so Easy's skipped-micro share fell from 25% to about 14%. Revisit when the dials are calibrated |
+| The champion `part3.xml` can't be played | **By design.** Part 3's managers are gone; it is a record, and part 3 is compared through its recorded bench (`part3k`). The first live champion, `v0213-0`, is saved after the switch-over |
+| The tuner's guards need the commander's readouts | **Open.** They read `part3.managerMs` and the expansion and wall counts from the bench brief; a renamed field reads as missing and the guard row is "unmeasured" (a rejection) |
+| A candidate that starts no expansions is rejected | **Accepted.** The guard on expansions built of started can't measure it, and guards fail closed |
+
 ## AI walls in useless places, with gaps and stubs (owner report, 2026-11-23, on `release/v0.21-commander`)
 
 | Item | State |
