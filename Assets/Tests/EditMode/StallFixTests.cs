@@ -221,4 +221,32 @@ public class StallFixTests
         Assert.That(economy.ExpansionsBuilt, Is.EqualTo(1), "built: its Take region ended Done, turret or not");
         Assert.That(economy.ExpansionsDropped, Is.Zero);
     }
+
+    // ---- N1: two turret plots a lane ----
+
+    [Test]
+    public void ALaneWithOneSideBlockedStillGetsOnlyTwoTurretPlots()
+    {
+        // The first site's layout, then the same with rock on lane 0's first turret plot: the k = 0 pair loses one side,
+        // the k = 1 shift adds both, and before N1 the lane had three.
+        BaseLayout Draw(System.Action<AiSandbox> before)
+        {
+            var w = new AiSandbox(256, 5);
+            w.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, new BuilderManager());
+            w.AddBuilding(w.Ai, BuildingType.Base, w.Sites[0]);
+            before?.Invoke(w);
+            w.State = GameState.Playing;
+            w.RevealAll();
+            w.Run(5.0);
+            return w.Brain.Context.Layouts.Home;
+        }
+        BaseLayout plain = Draw(null);
+        Assert.That(plain, Is.Not.Null);
+        Plot first = plain.Plots.First(p => p.Kind == PlotKind.Defence && p.Lane == 0);
+        BaseLayout blocked = Draw(w => { foreach (int2 t in Footprint.Tiles(first.Anchor, first.Size)) w.SetTile(t, TileType.Wall); });
+        Assert.That(blocked, Is.Not.Null);
+        for (int lane = 0; lane < blocked.LaneDirs.Count; lane++)
+            Assert.That(blocked.Plots.Count(p => p.Kind == PlotKind.Defence && p.Lane == lane), Is.LessThanOrEqualTo(2), $"lane {lane} has at most two turret plots");
+        Assert.That(blocked.Plots.Count(p => p.Kind == PlotKind.Defence && p.Lane == 0), Is.EqualTo(2), "lane 0 still gets two, further back");
+    }
 }

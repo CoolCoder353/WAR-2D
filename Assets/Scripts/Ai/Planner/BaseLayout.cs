@@ -210,6 +210,7 @@ namespace WAR2D.Ai
                 {
                     float back2 = k * 2f;
                     TryAdd(ai, layout, PlotKind.Defence, lane, AnchorFor(at - d * back2 + perp * off, turret), turret, radius, 0);
+                    if (CountLane(layout, lane) >= 2) break; // never a third (one side blocked at k = 0, both clear at k = 1)
                     TryAdd(ai, layout, PlotKind.Defence, lane, AnchorFor(at - d * back2 - perp * off, turret), turret, radius, 0);
                     if (CountLane(layout, lane) >= 2) break;
                 }
