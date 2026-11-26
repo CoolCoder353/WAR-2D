@@ -31,14 +31,15 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// A running objective past its deadline ends Deadline, unless its commitment holds (<see cref="CommitHolds"/>) or its
-        /// plan is complete (it ends Done at the next round).
+        /// plan is complete (it ends Done at the next round). A Defend has no deadline (§4.2: it ends by its "attack beaten"
+        /// wait, or with the base): its plan's estimate is the wait's clear time, which says nothing of how long the attack lasts.
         /// </summary>
         private void Deadlines(AiContext ai)
         {
             double now = ai.Now;
             foreach (Objective o in objectives)
             {
-                if (!o.Running || !(now > o.Deadline) || CommitHolds(ai, o)) continue;
+                if (!o.Running || o.Kind == ObjectiveKind.Defend || !(now > o.Deadline) || CommitHolds(ai, o)) continue;
                 if (o.Plan != null && o.Plan.Complete) continue;
                 End(ai, o, ObjectiveEnd.Deadline);
             }
@@ -158,10 +159,16 @@ namespace WAR2D.Ai
             }
         }
 
-        /// <summary>A newly fitted objective's deadline: its plan's estimated time times <c>DeadlineSlack</c>.</summary>
+        /// <summary>
+        /// A newly fitted objective's deadline: its plan's estimated time times <c>DeadlineSlack</c>, and at least one
+        /// <c>BucketSeconds</c> past the estimate: the projection places steps by the bucket (steps sharing a producer or
+        /// Builders inside one bucket are all estimated from its start), so a short plan's estimate is only good to a bucket.
+        /// </summary>
         private static void SetDeadline(AiContext ai, Objective o, double last)
         {
-            if (double.IsPositiveInfinity(o.Deadline)) o.Deadline = ai.Now + (last - ai.Now) * ai.Config.Commander.DeadlineSlack;
+            if (!double.IsPositiveInfinity(o.Deadline)) return;
+            double span = last - ai.Now;
+            o.Deadline = ai.Now + math.max(span * ai.Config.Commander.DeadlineSlack, span + ai.Config.Commander.BucketSeconds);
         }
 
         /// <summary>Clears the estimates of the steps not yet under way (a plan that doesn't fit starts nothing).</summary>
