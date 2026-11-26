@@ -268,7 +268,6 @@ namespace WAR2D.Ai
                 BeginStage(ai);
             }
 
-            /// <summary>Ends the run without an outcome of its own (released, taken over, its force gone); <paramref name="learn"/> false: no lesson (a Recall took the force).</summary>
             /// <summary>
             /// True when the enemy it sees at its front beats it under <c>RetreatAdvantage</c>, as the retreat check reads it
             /// (engaged: the force within two fight radii of its front; else the whole force), with no mistake roll.
@@ -285,6 +284,7 @@ namespace WAR2D.Ai
                 return FightModel.Advantage(ours, theirs, ai.Policy.RangeWeight) / judged < ai.Difficulty.RetreatAdvantage;
             }
 
+            /// <summary>Ends the run without an outcome of its own (released, taken over, its force gone); <paramref name="learn"/> false: no lesson (a Recall took the force).</summary>
             public void End(AiContext ai, string why, bool learn = true)
             {
                 if (recording) army.Note(ai, $"attack ({aim}) at {Target.x},{Target.y} ended: {why}");

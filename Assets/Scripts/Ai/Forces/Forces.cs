@@ -124,12 +124,14 @@ namespace WAR2D.Ai
             forces.Remove(f);
             ForceGroup shown = f;
             ai.Log.Add(ai.Now, AiLogKind.Force, "Forces", f.Id, f.Target, () => $"{shown.Kind} force {shown.Id} released: {shown.Text}");
-            // Back to the gathering point (the Army takes them in again).
+            // Back to the gathering point (the Army takes them in again); a force already pulling back from a lost fight
+            // keeps its retreat's priority (this order replaces the retreat's under the same key).
             if (f.Units.Count > 0 && ai.State.HasGatherPoint)
             {
                 ids.Clear();
                 ids.AddRange(f.Units);
-                ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.Move, ai.State.GatherPoint), OrderKey(f));
+                float priority = f.Stage == ForceStage.Return ? AiPriority.High + 5f : AiPriority.Normal;
+                ai.Propose(priority, AiAction.OrderUnits(ids, OrderKind.Move, ai.State.GatherPoint), OrderKey(f));
             }
         }
 
