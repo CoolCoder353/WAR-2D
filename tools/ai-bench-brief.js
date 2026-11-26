@@ -221,7 +221,7 @@ function summarise(games) {
 function championStats(games) {
   const finished = games.filter((g) => g.outcome === 'win');
   const wins = finished.filter((g) => g.seats.some((x) => !x.champion && x.won)).length;
-  return { matches: games.length, wins, finished: finished.length, championWins: finished.filter((g) => g.seats.some((x) => x.champion && x.won)).length };
+  return { matches: games.length, seated: games.filter((g) => g.seats.length).length, championSeen: games.filter((g) => g.seats.some((x) => x.champion)).length, wins, finished: finished.length, championWins: finished.filter((g) => g.seats.some((x) => x.champion && x.won)).length };
 }
 
 /** The 95th percentile (nearest rank) of a list, NaN when empty. */
@@ -230,7 +230,7 @@ const p95 = (xs) => { if (!xs.length) return NaN; const s = [...xs].sort((a, b) 
 /**
  * What the tuner's guards read from a (mirror) bench: capped matches of all, expansions built of started and walls
  * finished of wanted (pooled over every seat), and the think time p95: per seat the sum of its managers' mean ms a
- * think (`part3.managerMs`), then the 95th percentile over seats.
+ * think (`part3.managerMs`, which includes the brain's "(view, reach, state)" entry), then the 95th percentile over seats.
  */
 function guardStats(games) {
   const p3 = games.flatMap((g) => g.seats.map((x) => x.part3).filter(Boolean));

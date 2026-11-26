@@ -37,16 +37,22 @@
 // Guards (champion objective): after the confirm stage every confirmed candidate plays a MIRROR bench (no champion,
 // both seats its own config, Speed 1, Mistakes 0, Hard-Hard) on the confirm seeds, and the champion's own mirror on the
 // same seeds is played once and cached in the tune dir. A candidate is accepted only if it isn't worse beyond noise:
-//   capped share             rejected when the candidate's Wilson 95% interval lies entirely ABOVE the champion's share
-//   expansions built/started rejected when the candidate's Wilson 95% interval lies entirely BELOW the champion's value
+//   capped share             rejected when the candidate's and the champion's Wilson 95% intervals don't overlap and
+//                            the candidate's is entirely ABOVE the champion's
+//   expansions built/started rejected when the intervals don't overlap and the candidate's is entirely BELOW
 //   walls finished/wanted    (same rule as expansions)
-//   think ms p95             rejected when above the champion's x 1.1 (per seat: the sum of its managers' mean ms a think)
+//   think ms p95             rejected when above the champion's x 1.1 (per seat: the sum of its managers' mean ms a
+//                            think, the brain's "(view, reach, state)" entry included; p95 over seats)
+// Guards fail closed: a guard with no data (no matches, nothing counted, no think samples) is "unmeasured" and rejects.
+// Pooled seat-level counts aren't independent, so the intervals are optimistic. Results are cached by a fingerprint
+// (champion file, seeds, bench shape, base config, candidate values); an empty champion mirror aborts the tune.
 // summary.md has the guard table; the best accepted candidate is the one to promote ("promote" saves its <Ai> as a new
 // champion; promotion is the owner's decision).
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const { spawn, execFileSync } = require('child_process');
 const xml = require('./lib/config-xml');
 const bench = require('./ai-bench-brief');
@@ -99,25 +105,28 @@ function championEnv(objective, withChampion = true) {
   return env;
 }
 
-/** Whether `cand` is worse than `champ` beyond noise on each guard (see the header): rows of { name, cand, champ, ok }. */
+/**
+ * Whether `cand` is worse than `champ` beyond noise on each guard (see the header): rows of { name, cand, champ, ok,
+ * verdict }. Guards fail closed: missing data (no matches, nothing counted, no think samples) is "unmeasured" and not ok.
+ * A share is worse only when the two Wilson 95% intervals don't overlap and the candidate's is on the worse side.
+ */
 function guardRows(cand, champ) {
   const fmt = (k, n) => (n ? `${pct(k / n)} (${k}/${n})` : '–');
   const rows = [];
   const share = (name, k, n, ck, cn, higherIsWorse) => {
-    let ok = true;
-    if (n && cn) {
-      const [lo, hi] = bench.wilson(k, n);
-      const p = ck / cn;
-      ok = higherIsWorse ? !(lo > p) : !(hi < p);
-    }
-    rows.push({ name, cand: fmt(k, n), champ: fmt(ck, cn), ok });
+    const row = { name, cand: fmt(k, n), champ: fmt(ck, cn) };
+    if (!(n > 0) || !(cn > 0)) { rows.push({ ...row, ok: false, verdict: 'unmeasured' }); return; }
+    const [lo, hi] = bench.wilson(k, n), [clo, chi] = bench.wilson(ck, cn);
+    const worse = higherIsWorse ? lo > chi : hi < clo;
+    rows.push({ ...row, ok: !worse, verdict: worse ? 'worse beyond noise' : 'ok' });
   };
   share('capped matches', cand.caps, cand.matches, champ.caps, champ.matches, true);
   share('expansions built of started', cand.expBuilt, cand.expStarted, champ.expBuilt, champ.expStarted, false);
   share('walls finished of wanted', cand.wallsFinished, cand.wallsWanted, champ.wallsFinished, champ.wallsWanted, false);
-  const ok = !(Number.isFinite(cand.thinkP95) && Number.isFinite(champ.thinkP95) && cand.thinkP95 > champ.thinkP95 * 1.1);
   const ms = (v) => (Number.isFinite(v) ? `${v.toFixed(3)} ms` : '–');
-  rows.push({ name: 'think time p95', cand: ms(cand.thinkP95), champ: `${ms(champ.thinkP95)} (limit ${ms(champ.thinkP95 * 1.1)})`, ok });
+  const measured = Number.isFinite(cand.thinkP95) && Number.isFinite(champ.thinkP95) && cand.thinkSeats > 0 && champ.thinkSeats > 0;
+  const worse = measured && cand.thinkP95 > champ.thinkP95 * 1.1;
+  rows.push({ name: 'think time p95', cand: ms(cand.thinkP95), champ: `${ms(champ.thinkP95)} (limit ${ms(champ.thinkP95 * 1.1)})`, ok: measured && !worse, verdict: !measured ? 'unmeasured' : worse ? 'worse beyond noise' : 'ok' });
   return rows;
 }
 
@@ -129,6 +138,7 @@ function scoreOf(summary, objective) {
   if (objective.kind === 'champion') {
     const c = summary.champion;
     if (!c || !c.matches) throw new Error('objective "champion" needs matches with a champion side');
+    if (c.seated > 0 && c.championSeen === 0) throw new Error(`objective "champion": no seat in the results has champion: true, so ${objective.champion} was not played (is the build older than the champion option?)`);
     const finished = c.finished / c.matches;
     const [lo, hi] = bench.wilson(c.wins, c.matches);
     // Ties on the win rate and the penalty are broken by the finished share (a term too small to outrank a real difference).
@@ -234,14 +244,18 @@ async function tune(specFile, outArg, dryRun) {
   fs.writeFileSync(path.join(out, 'spec.json'), JSON.stringify({ ...spec, specFile }, null, 2));
   const logFile = path.join(out, 'tune.jsonl');
   const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
-  const memo = new Map(log.map((e) => [`${e.seeds}@${e.seed0}|${keyOf(e.values)}`, e]));
+  const sha = (t) => crypto.createHash('sha1').update(t).digest('hex').slice(0, 16);
+  const championFile = champ ? path.join(CHAMPION_DIR, `${spec.objective.champion}.xml`) : null;
+  // What a result depends on: the champion's contents, the seeds and bench shape, the base config and the candidate values.
+  const fingerprint = (values, seeds, seed0, kind = 'run') => sha(JSON.stringify([kind, championFile ? sha(fs.readFileSync(championFile, 'utf8')) : null, seeds, seed0, b.cap, b.scale, b.sizes, b.pairings, b.styles, sha(baseSrc), keyOf(values)]));
+  const memo = new Map(log.filter((e) => e.fp).map((e) => [e.fp, e]));
   if (log.length) console.log(`Resuming ${out}: ${log.length} runs already played`);
   console.log(`Playing in ${shown(out)}: one line per run when its matches finish (a screen run is ${perRun(b.seeds)}). Ctrl-C stops; the same --out resumes.`);
   const nChanged = (values) => Object.entries(values).filter(([k, v]) => v !== baseValues[k]).length;
   const changes = (values) => Object.entries(values).filter(([k, v]) => v !== baseValues[k]).map(([k, v]) => `${k}=${v}`).join(' ') || '(base config)';
 
   async function evaluate(values, stage, seeds, seed0) {
-    const key = `${seeds}@${seed0}|${keyOf(values)}`;
+    const key = fingerprint(values, seeds, seed0);
     if (memo.has(key)) return memo.get(key);
     const id = `c${String(log.length + 1).padStart(3, '0')}`;
     const cfgFile = path.join(out, `${id}.xml`);
@@ -261,7 +275,7 @@ async function tune(specFile, outArg, dryRun) {
     // Every match failing means the candidate config or the build is broken, not that it played badly.
     if (summary.matches && summary.failures.errors === summary.matches) throw new Error(`${id}: every match failed (${summary.failures.errorMessages.map(([e, n]) => `"${e}" ×${n}`).join(', ')}); config ${cfgFile}, logs in ${dir}`);
     const { score, detail } = scoreOf(summary, spec.objective);
-    const entry = { id, stage, seeds, seed0, values, score, detail, wallSeconds: Math.round((Date.now() - t0) / 1000) };
+    const entry = { id, stage, seeds, seed0, fp: key, values, score, detail, wallSeconds: Math.round((Date.now() - t0) / 1000) };
     fs.appendFileSync(logFile, `${JSON.stringify(entry)}\n`);
     log.push(entry);
     memo.set(key, entry);
@@ -331,7 +345,10 @@ async function tune(specFile, outArg, dryRun) {
   // Guards (champion objective): a mirror bench per confirmed candidate against the champion's own mirror, same seeds.
   async function mirror(tag, values, mergeChampion) {
     const cacheFile = path.join(out, `${tag}.guard.json`);
-    if (fs.existsSync(cacheFile)) return JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    const fp = fingerprint(values, spec.confirm.seeds, spec.confirm.seed0, mergeChampion ? 'champion-mirror' : 'mirror');
+    if (fs.existsSync(cacheFile)) {
+      try { const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); if (c.fp === fp) return c.stats; } catch { /* recompute */ }
+    }
     const cfgFile = path.join(out, `${tag}.xml`);
     if (mergeChampion) {
       fs.writeFileSync(cfgFile, xml.setValues(baseSrc, values));
@@ -348,14 +365,16 @@ async function tune(specFile, outArg, dryRun) {
     const r = await runBench(['--brief', String(spec.confirm.seeds), String(b.jobs), spec.player], env, dir, perRun(spec.confirm.seeds), `${tag} guard`);
     if (r.status !== 0 && r.status !== 2) throw new Error(`ai-bench.sh failed (${r.status ?? r.signal}) for ${tag}:\n${r.output.split('\n').slice(-12).join('\n')}`);
     const stats = bench.guardStats(bench.loadGames([dir]));
-    if (stats.matches && stats.caps === 0 && !stats.thinkSeats && !fs.readdirSync(dir).some((f) => f.endsWith('.json'))) throw new Error(`${tag}: no results in ${dir}`);
-    fs.writeFileSync(cacheFile, JSON.stringify(stats));
+    const summary = bench.summarise(bench.loadGames([dir]));
+    if (!summary.matches || summary.failures.errors === summary.matches) throw new Error(`${tag}: the mirror bench produced no usable matches (${summary.matches} matches, ${summary.failures.errors} errors; ${summary.failures.errorMessages.map(([e, n]) => `"${e}" ×${n}`).join(', ') || 'no messages'}); logs in ${dir}`);
+    fs.writeFileSync(cacheFile, JSON.stringify({ fp, stats }));
     console.log(`${tag} guard: caps ${stats.caps}/${stats.matches}, expansions ${stats.expBuilt}/${stats.expStarted}, walls ${stats.wallsFinished}/${stats.wallsWanted}, think p95 ${Number.isFinite(stats.thinkP95) ? stats.thinkP95.toFixed(3) : '–'} ms`);
     return stats;
   }
   let guarded = null;
   if (champ) {
     const championStats = await mirror('guard-champion', baseValues, true);
+    if (!championStats.matches || !(championStats.thinkSeats > 0) || !(championStats.expStarted > 0 || championStats.wallsWanted > 0)) throw new Error(`the champion's own mirror bench measured nothing to guard against (${JSON.stringify(championStats)}); aborting the tune, see ${path.join(out, 'guard-champion')}`);
     guarded = [];
     for (const r of ranked) {
       const e = r.confirm || r.screen;
@@ -372,9 +391,9 @@ async function tune(specFile, outArg, dryRun) {
   ];
   if (guarded) {
     lines.push('', `## Guards: a mirror bench of each candidate against the champion \`${spec.objective.champion}\`'s own mirror (Speed 1, Mistakes 0, ${spec.confirm.seeds} seeds from ${spec.confirm.seed0})`, '',
-      'A candidate is rejected when a guard is worse beyond noise: capped share with its 95% Wilson interval entirely above the champion\'s; expansions built of started and walls finished of wanted entirely below the champion\'s; think time p95 over the champion\'s x 1.1.', '',
+      'A candidate is rejected when a guard is worse beyond noise: the candidate\'s and the champion\'s Wilson 95% intervals don\'t overlap and the candidate\'s is on the worse side (capped share entirely above; expansions built of started and walls finished of wanted entirely below); think time p95 over the champion\'s x 1.1. Unmeasured data fails the guard. Pooled seat-level counts aren\'t independent, so the intervals are optimistic.', '',
       '| Run | Guard | Candidate | Champion | Verdict |', '| --- | --- | --- | --- | --- |');
-    for (const g of guarded) for (const [i, x] of g.rows.entries()) lines.push(`| ${i ? '' : `${g.id} (${g.accepted ? 'accepted' : 'REJECTED'})`} | ${x.name} | ${x.cand} | ${x.champ} | ${x.ok ? 'ok' : 'worse beyond noise'} |`);
+    for (const g of guarded) for (const [i, x] of g.rows.entries()) lines.push(`| ${i ? '' : `${g.id} (${g.accepted ? 'accepted' : 'REJECTED'})`} | ${x.name} | ${x.cand} | ${x.champ} | ${x.verdict} |`);
   }
   const acceptedIds = guarded ? new Set(guarded.filter((g) => g.accepted).map((g) => g.id)) : null;
   const top = (acceptedIds ? ranked.find((r) => acceptedIds.has((r.confirm || r.screen).id)) : ranked[0]);
