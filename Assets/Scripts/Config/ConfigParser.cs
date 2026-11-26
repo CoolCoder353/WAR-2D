@@ -615,6 +615,7 @@ namespace Config
                 if (config.Brain.Speed.ThinkSeconds != null && config.Brain.Speed.ThinkSeconds.Min < 0.05f)
                     errors.Add("Ai Brain Speed ThinkSeconds: <Min> below one sim tick (0.05).");
             }
+            else config.Brain.Speed = ParseSpeed(null, errors); // the fallback curves, so resolving the difficulties below can't throw (the missing block is already an error)
 
             XmlNode reach = Require(ai, "Reach", errors);
             if (reach != null)
