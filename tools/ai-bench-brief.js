@@ -218,26 +218,28 @@ function summarise(games) {
  * p90 (median over seats that finished steps), projection fit failures a seat, and the mistakes by kind.
  */
 function commanderStats(games) {
-  const p3 = games.flatMap((g) => g.seats.map((x) => x.part3).filter(Boolean));
-  const started = p3.reduce((n, x) => n + (Number(x.objectivesStarted ?? x.goalsStarted) || 0), 0);
-  const done = p3.reduce((n, x) => n + (Number(x.objectivesDone ?? x.goalsDone) || 0), 0);
-  const deadline = p3.reduce((n, x) => n + (Number((x.objectiveEnds || x.goalDrops || {}).Deadline) || 0), 0);
-  const kinds = {};
-  let mistakes = 0;
-  for (const x of p3) {
-    for (const [k, v] of Object.entries(x.mistakes || {})) { kinds[k] = (kinds[k] || 0) + v; mistakes += v; }
-  }
-  const mistakeSeats = p3.filter((x) => Object.keys(x.mistakes || {}).length > 0 || x.mistakesTotal > 0).length;
-  return {
-    seats: p3.length, started, done, deadline,
-    doneShare: started > 0 ? done / started : NaN, deadlineShare: started > 0 ? deadline / started : NaN,
-    switchesPerSeat: p3.length ? p3.reduce((n, x) => n + (Number(x.objectiveSwitches) || 0), 0) / p3.length : NaN,
-    repairsPerSeat: p3.length ? p3.reduce((n, x) => n + (Number(x.objectiveRepairs) || 0), 0) / p3.length : NaN,
-    latenessP90: median(p3.filter((x) => x.latenessP90 >= 0 && x.latenessSteps > 0).map((x) => x.latenessP90)),
-    latenessMean: mean(p3.filter((x) => x.latenessMean != null && x.latenessSteps > 0).map((x) => x.latenessMean)),
-    fitFailuresPerSeat: p3.some((x) => x.fitFailures != null) ? p3.reduce((n, x) => n + (Number(x.fitFailures) || 0), 0) / p3.length : NaN,
-    mistakes, mistakeSeats, topMistakes: Object.entries(kinds).sort((a, b) => b[1] - a[1]).slice(0, 3),
+  const all = games.flatMap((g) => g.seats.filter((x) => x.part3).map((x) => ({ ...x.part3, champion: !!x.champion })));
+  const pool = (p3) => {
+    const started = p3.reduce((n, x) => n + (Number(x.objectivesStarted ?? x.goalsStarted) || 0), 0);
+    const done = p3.reduce((n, x) => n + (Number(x.objectivesDone ?? x.goalsDone) || 0), 0);
+    const deadline = p3.reduce((n, x) => n + (Number((x.objectiveEnds || x.goalDrops || {}).Deadline) || 0), 0);
+    const kinds = {};
+    let mistakes = 0;
+    for (const x of p3) for (const [k, v] of Object.entries(x.mistakes || {})) { kinds[k] = (kinds[k] || 0) + v; mistakes += v; }
+    const per = (k) => (p3.length ? p3.reduce((n, x) => n + (Number(x[k]) || 0), 0) / p3.length : NaN);
+    return {
+      seats: p3.length, started, done, deadline,
+      doneShare: started > 0 ? done / started : NaN, deadlineShare: started > 0 ? deadline / started : NaN,
+      switchesPerSeat: per('objectiveSwitches'), repairsPerSeat: per('objectiveRepairs'),
+      latenessP90: median(p3.filter((x) => x.latenessP90 >= 0 && x.latenessSteps > 0).map((x) => x.latenessP90)),
+      latenessMean: mean(p3.filter((x) => x.latenessMean != null && x.latenessSteps > 0).map((x) => x.latenessMean)),
+      fitFailuresPerSeat: p3.some((x) => x.fitFailures != null) ? per('fitFailures') : NaN,
+      mistakes, mistakeSeats: p3.filter((x) => Object.keys(x.mistakes || {}).length > 0 || x.mistakesDial > 0).length,
+      topMistakes: Object.entries(kinds).sort((a, b) => b[1] - a[1]).slice(0, 3),
+    };
   };
+  // The headline is the candidate's seats (all seats when there is no champion); the champion's seats are pooled apart.
+  return { ...pool(all.filter((x) => !x.champion)), champion: all.some((x) => x.champion) ? pool(all.filter((x) => x.champion)) : null };
 }
 
 /**
@@ -308,12 +310,14 @@ function formatBrief(s) {
   }
   if (diff.some(([, x]) => x.hasV021)) out.push(`  Per seat: posts ${diff.map(([d, x]) => `${d} ${x.postsTaken.toFixed(1)}`).join(' · ')}; forward bases ${diff.map(([d, x]) => `${d} ${x.forwardBases.toFixed(1)}`).join(' · ')}; breaches ${diff.map(([d, x]) => `${d} ${x.breaches.toFixed(1)}`).join(' · ')}`);
   const c = s.commander;
-  if (c && c.seats > 0 && c.started > 0) out.push(`  objectives: done ${pc(c.doneShare)}, dropped at deadline ${pc(c.deadlineShare)} (target < 20%), switches ${Number.isFinite(c.switchesPerSeat) ? c.switchesPerSeat.toFixed(1) : '–'} a seat, lateness p90 ${Number.isFinite(c.latenessP90) ? c.latenessP90.toFixed(0) + 's' : '–'}${Number.isFinite(c.fitFailuresPerSeat) ? `; repairs ${c.repairsPerSeat.toFixed(1)}, fit failures ${c.fitFailuresPerSeat.toFixed(1)} a seat` : ''}`);
+  if (c && c.seats > 0 && c.started > 0) out.push(`  objectives: done ${pc(c.doneShare)}, dropped at deadline ${pc(c.deadlineShare)} (target < 20%), switches ${Number.isFinite(c.switchesPerSeat) ? c.switchesPerSeat.toFixed(1) : '–'} a seat, lateness median seat p90 ${Number.isFinite(c.latenessP90) ? c.latenessP90.toFixed(1) + 's' : '–'}${Number.isFinite(c.fitFailuresPerSeat) ? `; repairs ${c.repairsPerSeat.toFixed(1)}, fit failures ${c.fitFailuresPerSeat.toFixed(1)} a seat` : ''}`);
   if (c && c.mistakeSeats > 0) out.push(`  mistakes: ${c.mistakes} total (${c.mistakeSeats} seats), top ${c.topMistakes.map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
+  const cc = c && c.champion;
+  if (cc && cc.seats > 0 && cc.started > 0) out.push(`  champion: objectives done ${pc(cc.doneShare)}, dropped at deadline ${pc(cc.deadlineShare)}, switches ${Number.isFinite(cc.switchesPerSeat) ? cc.switchesPerSeat.toFixed(1) : '–'} a seat, lateness median seat p90 ${Number.isFinite(cc.latenessP90) ? cc.latenessP90.toFixed(1) + 's' : '–'}`);
   const ch = s.champion;
   if (ch && ch.championSeen > 0 && ch.finished > 0) {
     const [lo, hi] = wilson(ch.wins, ch.finished);
-    out.push(`  vs ${ch.name || 'champion'}: ${pct(ch.wins / ch.finished)} (95% ${pct(lo)}–${pct(hi)}; ${ch.wins}/${ch.finished} finished of ${ch.matches})`);
+    out.push(`  vs ${ch.name || 'champion'}: ${pct(ch.wins / ch.finished)} of finished (95% ${pct(lo)}–${pct(hi)}; ${ch.wins}/${ch.finished}), ${pct(ch.wins / ch.matches)} of all ${ch.matches} matches`);
   }
   const f = s.failures;
   if (f.files.length) out.push(`  Unfinished: ${f.caps} caps, ${f.draws} draws, ${f.errors} errors (${f.files.slice(0, 4).join(', ')}${f.files.length > 4 ? ', …' : ''})`);
