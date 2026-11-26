@@ -6,9 +6,10 @@ using WAR2D.AiView;
 namespace WAR2D.Ai
 {
     /// <summary>
-    /// Production (v0.21.3 §6.4): the executor of the commander's Produce steps, and the reflex that makes what the other
-    /// managers ask for (the Builders the Economy wants, a Scout). It decides no army: what to make is the step's (the
-    /// commander's methods pick the makeup, <see cref="ArmyMakeup"/>). A Produce step keeps its outstanding units queued
+    /// Production (v0.21.3 §6.4): the executor of the commander's Produce steps, and the reflexes that make what the other
+    /// managers ask for (the Builders the Economy wants, a Scout) and put idle army producers to work while money piles up
+    /// (<see cref="FeedIdle"/>). The plans' armies are the steps' (the commander's methods pick the makeup,
+    /// <see cref="ArmyMakeup"/>); the idle reflex only spends what the plans leave. A Produce step keeps its outstanding units queued
     /// across the producers of its type (the queue target of a type is the sum of its running steps' outstanding counts,
     /// each producer up to <c>QueueAhead</c>, a whole <c>QueueBatch</c> while money piles up), counts the units made since
     /// the step started by the new own unit ids of its type, and is done once it made them all. Queue clicks are batched as
@@ -48,6 +49,9 @@ namespace WAR2D.Ai
 
         /// <summary>Produce steps that failed: no producer of their type stood, was being built or planned in time (dev reads: AiBrain's <c>produceStepsFailed</c>).</summary>
         public int ProduceStepsFailed { get; private set; }
+
+        /// <summary>Units the idle-producer reflex queued (dev reads: AiBrain's <c>idleUnits</c>).</summary>
+        public int IdleUnits { get; private set; }
 
         /// <summary>v0.21.3 §6.4: it carries out Produce steps.</summary>
         public bool Handles(StepKind kind) => kind == StepKind.Produce;
@@ -242,8 +246,9 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// The reflex: producers make what the managers asked for (the Builders the Economy wants, a Scout), a producer at a
-        /// time; the army is the Produce steps' (<see cref="Run"/>). Then new units rally.
+        /// The reflexes: producers make what the managers asked for (the Builders the Economy wants, a Scout), a producer at a
+        /// time; idle army producers make the mix while money piles up (<see cref="FeedIdle"/>); the plans' armies are the
+        /// Produce steps' (<see cref="Run"/>). Then new units rally.
         /// </summary>
         public void Think(AiContext ai)
         {
@@ -262,8 +267,73 @@ namespace WAR2D.Ai
                 if (p.Producing != want && p.Queued > 0) continue; // let the queue run out before switching (a switch clears it)
                 AddOrder(ai, state, p, want, ahead, int.MaxValue);
             }
+            FeedIdle(ai, view, state);
             ProposeOrders(ai);
             Rally(ai, view, state);
+        }
+
+        /// <summary>
+        /// v0.21.3 §6.4 reflex (stall 1): while money piles up (<see cref="AiState.Banked"/>: over <c>BankHigh</c> for
+        /// <c>BankSeconds</c>), each army producer with room in its queue (<c>QueueAhead</c>) makes the type of the army mix
+        /// (<see cref="ArmyMakeup.Shares"/> against every enemy it knows, part 3's mix) furthest below its share of the army,
+        /// or carries on with the type it is making. It spends only the money no plan needs (the projection's lowest bank
+        /// over the horizon, <see cref="CommanderManager.SpareMoney"/>, and what is free) above <c>BankHigh</c>, kept in hand;
+        /// every unit asks the economy first (cost and upkeep, under <c>UpkeepIncomeShare</c>). A producer that makes a type a
+        /// running Produce step still owes is the step's: the plans get their units first.
+        /// </summary>
+        private void FeedIdle(AiContext ai, TeamView view, AiState state)
+        {
+            if (!state.Banked) return;
+            float budget = math.min(state.Free, ai.Commander != null ? ai.Commander.SpareMoney : float.PositiveInfinity) - ai.Policy.BankHigh;
+            if (!(budget > 0f)) return;
+            BuildMix(ai, state);
+            int army = 0;
+            for (int t = 0; t < Types && t < state.UnitCount.Length; t++)
+                if ((UnitType)t != UnitType.Builder) army += state.UnitCount[t] + state.QueuedCount[t];
+            int ahead = ai.Config.Play.QueueAhead;
+            foreach (int index in state.Producers)
+            {
+                AiBuilding p = view.Buildings[index];
+                if (p.Type == BuildingType.Base || p.Queued >= ahead || WasTouched(ai, p.Id) || StepsOwe(p.Type)) continue;
+                UnitType want = p.Queued > 0 ? (MixShare(p.Producing) > 0f ? p.Producing : UnitType.None) : ArmyChoice(state, p.Type, army);
+                if (want == UnitType.None || !SpawnerRules.MayProduce(p.Type, want)) continue;
+                float cost = state.CostOf(want);
+                int cap = cost > 0f ? (int)(budget / cost) : ahead;
+                if (cap <= 0) continue;
+                if (Slips(ai)) continue;
+                int n = AddOrder(ai, state, p, want, ahead, cap);
+                if (n <= 0) continue;
+                budget -= n * cost;
+                army += n;
+                IdleUnits += n;
+                if (!(budget > 0f)) break;
+            }
+        }
+
+        /// <summary>True when a running Produce step still owes units of a type this producer type makes.</summary>
+        private bool StepsOwe(BuildingType producer)
+        {
+            foreach (ProduceRun r in runs.Values)
+                if (r.Made < r.Count && ArmyMakeup.ProducerOf(r.Type) == producer) return true;
+            return false;
+        }
+
+        private float MixShare(UnitType t) => (int)t >= 0 && (int)t < mix.Length ? mix[(int)t] : 0f;
+
+        /// <summary>The type this producer makes that is furthest below its share of the mix (part 3's choice), or None.</summary>
+        private UnitType ArmyChoice(AiState state, BuildingType producer, int army)
+        {
+            UnitType best = UnitType.None;
+            float bestGap = float.MinValue;
+            foreach (UnitType t in SpawnerRules.Produces(producer))
+            {
+                float share = MixShare(t);
+                if (share <= 0f) continue;
+                float have = army > 0 ? (state.UnitCount[(int)t] + state.QueuedCount[(int)t]) / (float)army : 0f;
+                float gap = share - have;
+                if (gap > bestGap) { bestGap = gap; best = t; }
+            }
+            return best;
         }
 
         private struct QueueOrder { public int Producer, Step; public UnitType Want; public float Priority; public bool Switch; }

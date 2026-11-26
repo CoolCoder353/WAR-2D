@@ -1,0 +1,119 @@
+using System.Collections.Generic;
+using System.Linq;
+using Config;
+using NUnit.Framework;
+using Unity.Mathematics;
+using WAR2D.Ai;
+using WAR2D.AiView;
+
+/// <summary>
+/// v0.21.3 stall 1 (stall-1-diagnosis.md): the fixes for an AI that kept a huge bank and almost no army. F1 idle producers
+/// make the mix once money piles up; F3 an Army short of its strength isn't blocked by a Done; F4 a Defend no longer
+/// proposed ends Done; F5 the opening Army counts its mix's worth; F6 a Take region ending Done counts as built; N1 a lane
+/// never gets three turret plots.
+/// </summary>
+public class StallFixTests
+{
+    [TearDown] public void TearDown() => ConfigLoader.ResetForTests();
+
+    private sealed class FakeAmbitions : Ambitions
+    {
+        public System.Action<AiContext, CommanderManager> Do;
+        public override void Think(AiContext ai, CommanderManager c) => Do?.Invoke(ai, c);
+    }
+
+    /// <summary>A method of any kind: one Scout step (the fake executor finishes it at once); counts its plans.</summary>
+    private sealed class OneStep : IMethod
+    {
+        public ObjectiveKind Kind;
+        public int Builds;
+        public string Name => "OneStep";
+        public ObjectiveKind For => Kind;
+        public bool Applies(AiContext ai, Objective o) => true;
+        public float Weight(AiContext ai, Objective o) => 1f;
+        public IReadOnlyList<IAssumption> Assumptions => new IAssumption[0];
+        public Plan Build(AiContext ai, Objective o)
+        {
+            Builds++;
+            var p = new Plan(this);
+            p.Add(new Step { Kind = StepKind.Scout, Needs = new Needs { Seconds = 1f }, ShareKey = 100, Text = "one step" });
+            return p;
+        }
+    }
+
+    private sealed class FakeExecutor : IStepExecutor
+    {
+        public StepState Result = StepState.Done;
+        public bool Handles(StepKind kind) => kind == StepKind.Scout;
+        public StepState Run(AiContext ai, Objective o, Step s) => Result;
+        public void Release(AiContext ai, Objective o, Step s) { }
+    }
+
+    private static (AiSandbox world, CommanderManager c, OneStep method, FakeExecutor exec) Loop(ObjectiveKind kind, params IAiManager[] more)
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, new IAiManager[] { c }.Concat(more).ToArray());
+        world.Brain.SetDials(1f, 0f);
+        var exec = new FakeExecutor();
+        c.Register(exec);
+        var method = new OneStep { Kind = kind };
+        var lib = new MethodLibrary(); lib.Add(method);
+        c.Methods = lib;
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.State = GameState.Playing;
+        return (world, c, method, exec);
+    }
+
+    private static int Army(AiSandbox world) =>
+        world.Units.Count(u => u.OwnerId == world.Ai && u.Type != UnitType.Builder);
+
+    // ---- F1: idle producers ----
+
+    [Test]
+    public void IdleProducersMakeTheMixOnceMoneyPilesUpAndKeepBankHighInHand()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.AddBuilding(world.Ai, BuildingType.Barracks, world.Buildings.Single(b => b.Id == hq).Anchor + new int2(9, 0));
+        world.Resources = 6000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        AiPolicyConfig policy = world.Brain.Context.Policy;
+        world.Run(policy.BankSeconds - 5.0);
+        Assert.That(Army(world), Is.Zero, "not banked for BankSeconds yet: no army without an objective");
+        world.Run(40.0);
+        Assert.That(Army(world), Is.GreaterThan(5), "a Barracks with money piling up makes the style's mix");
+        Assert.That(world.Units.Any(u => u.OwnerId == world.Ai && u.Type == UnitType.Tank), Is.True, "the Rusher's Barracks mix has Tanks");
+        float cost = world.Game.Units[UnitType.Flamethrower].UpfrontCost * world.Game.Ai.Play.QueueAhead;
+        Assert.That(world.Resources, Is.GreaterThanOrEqualTo(policy.BankHigh - cost), "it keeps BankHigh in hand (give or take one queue)");
+    }
+
+    [Test]
+    public void AProduceStepStillGetsItsUnitsWhileTheReflexRuns()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.AddBuilding(world.Ai, BuildingType.Barracks, world.Buildings.Single(b => b.Id == hq).Anchor + new int2(9, 0));
+        world.Resources = 20000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(world.Brain.Context.Policy.BankSeconds + 10.0); // the reflex is filling the Barracks
+        var production = world.Brain.Manager<ProductionManager>();
+        var o = new Objective { Id = 7, Kind = ObjectiveKind.Army, Value = 1f, State = ObjectiveState.Running };
+        var step = new Step { Kind = StepKind.Produce, Unit = UnitType.Flamethrower, Building = BuildingType.Barracks, Count = 4 };
+        StepState state = StepState.Waiting;
+        int i = 0;
+        for (; i < 60 && state != StepState.Done; i++)
+        {
+            world.Run(1.0);
+            state = production.Run(world.Brain.Context, o, step);
+        }
+        Assert.That(state, Is.EqualTo(StepState.Done), "the step made its four");
+        Assert.That(i, Is.LessThanOrEqualTo(25), "within a queue's run-out of the reflex's units and the step's own build time");
+    }
+}

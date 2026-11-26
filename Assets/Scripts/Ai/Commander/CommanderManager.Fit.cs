@@ -99,9 +99,17 @@ namespace WAR2D.Ai
         /// <summary>Step 5: rebuilds the projection unless the one made for this think's method search still holds.</summary>
         private void FitStep(AiContext ai)
         {
-            if (prepared && !dirty) return;
-            Fit(ai, forSearch: false);
+            if (!(prepared && !dirty)) Fit(ai, forSearch: false);
+            bool plans = false;
+            foreach (Objective o in objectives) if (o.Running && o.Plan != null) { plans = true; break; }
+            SpareMoney = plans && projection != null ? projection.MinBank() : float.PositiveInfinity;
         }
+
+        /// <summary>
+        /// After this think's fit: the money the running plans leave (the projection's lowest bank over the horizon, its
+        /// upkeep reserve held back); infinite with no plan running. The idle-producer reflex spends only this (stall 1).
+        /// </summary>
+        public float SpareMoney { get; private set; } = float.PositiveInfinity;
 
         /// <summary>
         /// Rebuilds the projection and fits every running plan, Defend first, then by value: the steps get their estimated

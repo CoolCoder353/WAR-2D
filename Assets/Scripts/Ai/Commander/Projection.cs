@@ -184,6 +184,17 @@ namespace WAR2D.Ai
         /// <summary>Money left (bank) at a time, after reservations.</summary>
         public float BankAt(double t) => _money[BucketOf(t)];
 
+        /// <summary>
+        /// The lowest bank over the horizon after reservations: what may be spent now (spending lowers every bucket alike)
+        /// without leaving a reserved step short.
+        /// </summary>
+        public float MinBank()
+        {
+            float min = float.PositiveInfinity;
+            for (int b = 0; b < Buckets; b++) min = Math.Min(min, _money[b]);
+            return min;
+        }
+
         /// <summary>Builders free at a time, after reservations.</summary>
         public int BuildersAt(double t) => _builders[BucketOf(t)];
 
