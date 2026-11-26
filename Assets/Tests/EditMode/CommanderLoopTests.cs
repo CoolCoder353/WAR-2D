@@ -251,4 +251,43 @@ public class CommanderLoopTests
         }
         Assert.Greater(Eliminate(AiStyle.Rusher), Eliminate(AiStyle.Turtle));
     }
+
+    [Test]
+    public void AWaitUntilStepIsDoneOnlyOnceItsConditionHolds()
+    {
+        var (world, c, exec, a, b) = Setup();
+        bool flip = false;
+        var wait = new WaitMethod { Flag = () => flip };
+        var lib = new MethodLibrary(); lib.Add(wait);
+        c.Methods = lib;
+        world.Run(10.0);
+        Objective o = c.All[0];
+        Assert.That(o.Plan, Is.Not.Null);
+        Step w = o.Plan.Steps[1];
+        Assert.That(w.Kind, Is.EqualTo(StepKind.WaitUntil));
+        Assert.That(w.State, Is.EqualTo(StepState.Running), "the first step is done, the wait is under way");
+        Assert.That(o.Plan.Steps[0].Done, Is.True);
+        Assert.That(c.Finished, Is.EqualTo(0));
+        flip = true;
+        world.Run(3.0);
+        Assert.That(w.Done, Is.True, "done once the flag flipped");
+        Assert.That(c.Finished, Is.EqualTo(1));
+    }
+
+    private sealed class WaitMethod : IMethod
+    {
+        public System.Func<bool> Flag;
+        public string Name => "W";
+        public ObjectiveKind For => ObjectiveKind.Know;
+        public bool Applies(AiContext ai, Objective o) => true;
+        public float Weight(AiContext ai, Objective o) => 1f;
+        public IReadOnlyList<IAssumption> Assumptions => new IAssumption[0];
+        public Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            p.Add(new Step { Kind = StepKind.Scout, After = -1, Needs = new Needs { Seconds = 1f }, ShareKey = 1, Text = "go" });
+            p.Add(new Step { Kind = StepKind.WaitUntil, After = 0, Needs = new Needs { Seconds = 1f }, ShareKey = 2, Until = ai2 => Flag(), Text = "wait" });
+            return p;
+        }
+    }
 }

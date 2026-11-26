@@ -1365,4 +1365,78 @@ public class MethodTests
         Assert.That(state, Is.EqualTo(StepState.Failed));
         Assert.That(world.Brain.Context.Now, Is.GreaterThanOrEqualTo(world.Brain.Context.Config.Commander.ProducerWaitSeconds));
     }
+
+    private sealed class PlacesBarracks : IMethod
+    {
+        public string Name => "PlacesBarracks";
+        public ObjectiveKind For => ObjectiveKind.Know;
+        public bool Applies(AiContext ai, Objective o) => true;
+        public float Weight(AiContext ai, Objective o) => 1f;
+        public IReadOnlyList<IAssumption> Assumptions => new IAssumption[0];
+        public Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            p.Add(new Step { Kind = StepKind.Place, Building = BuildingType.Barracks, Needs = new Needs { Seconds = 5f }, ShareKey = 1, Text = "Barracks" });
+            return p;
+        }
+    }
+
+    [Test]
+    public void TwoProduceStepsOfOneTypeShareTheTargetWithoutDoubleCounting()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.AddBuilding(world.Ai, BuildingType.Barracks, world.Buildings.Single(b => b.Id == hq).Anchor + new int2(9, 0));
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.ThinkNow();
+        var production = world.Brain.Manager<ProductionManager>();
+        var o1 = new Objective { Id = 7, Kind = ObjectiveKind.Army, Value = 1f, State = ObjectiveState.Running };
+        var o2 = new Objective { Id = 8, Kind = ObjectiveKind.Army, Value = 1f, State = ObjectiveState.Running };
+        var a = new Step { Kind = StepKind.Produce, Unit = UnitType.Tank, Building = BuildingType.Barracks, Count = 2 };
+        var b = new Step { Kind = StepKind.Produce, Unit = UnitType.Tank, Building = BuildingType.Barracks, Count = 2 };
+        StepState sa = StepState.Waiting, sb = StepState.Waiting;
+        for (int i = 0; i < 120 && !(sa == StepState.Done && sb == StepState.Done); i++)
+        {
+            world.Run(1.0);
+            if (sa != StepState.Done) sa = production.Run(world.Brain.Context, o1, a);
+            if (sb != StepState.Done) sb = production.Run(world.Brain.Context, o2, b);
+        }
+        Assert.That(sa, Is.EqualTo(StepState.Done));
+        Assert.That(sb, Is.EqualTo(StepState.Done));
+        Assert.That(world.Count(world.Ai, UnitType.Tank), Is.GreaterThanOrEqualTo(4));
+        Assert.That(world.Count(world.Ai, UnitType.Tank), Is.LessThan(8), "the target was the sum, not twice each");
+    }
+
+    [Test]
+    public void APlannedPlaceStepInAnotherRunningObjectiveKeepsAProduceStepFromFailing()
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        c.Register(new FakeExecutor { Result = StepState.Running });
+        var lib = new MethodLibrary(); lib.Add(new PlacesBarracks());
+        c.Methods = lib;
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f, new int2(10, 10)) };
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(6.0);
+        Assert.That(c.All.Any(x => x.Running && x.Plan != null && x.Plan.Steps.Any(st => st.Kind == StepKind.Place && st.Building == BuildingType.Barracks && !st.Done)), Is.True, "another objective plans the Barracks");
+        var production = world.Brain.Manager<ProductionManager>();
+        var mine = new Objective { Id = 99, Kind = ObjectiveKind.Army, Value = 1f, State = ObjectiveState.Running };
+        var step = new Step { Kind = StepKind.Produce, Unit = UnitType.Tank, Building = BuildingType.Barracks, Count = 4 };
+        StepState state = StepState.Waiting;
+        for (int i = 0; i < 45; i++)
+        {
+            world.Run(1.0);
+            state = production.Run(world.Brain.Context, mine, step);
+        }
+        Assert.That(state, Is.EqualTo(StepState.Running), "past the 30 s wait, still not failed: the Barracks is planned");
+    }
 }

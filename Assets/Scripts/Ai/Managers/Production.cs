@@ -36,17 +36,17 @@ namespace WAR2D.Ai
             public UnitType Type;
             public int Count, Made;
             public double NoProducerSince = double.NaN;
-            public bool Fresh = true;
+            public int Seq;
         }
 
         private readonly Dictionary<int, ProduceRun> runs = new Dictionary<int, ProduceRun>(8);
         private HashSet<int> seen = new HashSet<int>(256), seenNow = new HashSet<int>(256);
-        private readonly int[] fresh = new int[Types];
+        private int runSeq;
         private double refreshedAt = double.NaN, slippedAt = double.NaN, touchedAt = double.NaN;
         private bool haveSeen;
         private readonly HashSet<int> touched = new HashSet<int>();
 
-        /// <summary>Produce steps that failed: no producer of their type stood, was being built or planned in time (dev reads).</summary>
+        /// <summary>Produce steps that failed: no producer of their type stood, was being built or planned in time (dev reads: AiBrain's <c>produceStepsFailed</c>).</summary>
         public int ProduceStepsFailed { get; private set; }
 
         /// <summary>v0.21.3 §6.4: it carries out Produce steps.</summary>
@@ -65,16 +65,9 @@ namespace WAR2D.Ai
             if (s.Handle == 0) s.Handle = HandleOf(o, s);
             if (!runs.TryGetValue(s.Handle, out ProduceRun r))
             {
-                r = new ProduceRun { Type = s.Unit, Count = s.Count };
+                r = new ProduceRun { Type = s.Unit, Count = s.Count, Seq = runSeq++ };
                 runs[s.Handle] = r;
                 if (double.IsNaN(s.Start)) s.Start = ai.Now;
-            }
-            if (r.Fresh) r.Fresh = false; // units made before its first think don't count
-            else
-            {
-                int take = math.min(fresh[(int)r.Type], math.max(0, r.Count - r.Made));
-                fresh[(int)r.Type] -= take;
-                r.Made += take;
             }
             if (r.Made >= r.Count)
             {
@@ -84,7 +77,7 @@ namespace WAR2D.Ai
             }
             BuildingType producer = ArmyMakeup.ProducerOf(r.Type);
             if (producer == BuildingType.None) { runs.Remove(s.Handle); ProduceStepsFailed++; return StepState.Failed; }
-            if (!ProducerExists(ai, o, producer)) 
+            if (!ProducerExists(ai, o, producer))
             {
                 if (double.IsNaN(r.NoProducerSince)) r.NoProducerSince = ai.Now;
                 if (ai.Now - r.NoProducerSince >= ai.Config.Commander.ProducerWaitSeconds)
@@ -113,32 +106,56 @@ namespace WAR2D.Ai
             return AiKeys.Of(AiKeys.Produce, o.Id, 0x100000 | (index & 0xFFFFF));
         }
 
-        /// <summary>True when a producer of the type is finished, is being built (a blueprint, or one just proposed), or is a step of the plan not yet done.</summary>
-        private static bool ProducerExists(AiContext ai, Objective o, BuildingType producer)
+        /// <summary>
+        /// True when a producer of the type is finished, is being built (a blueprint, or one just proposed), or is a Place step,
+        /// not failed or done, of the plan of any running objective (another's Expand production often places it).
+        /// </summary>
+        private bool ProducerExists(AiContext ai, Objective o, BuildingType producer)
         {
             if (ai.State.BuildingCount[(int)producer] > 0) return true;
-            if (o.Plan == null) return false;
-            foreach (Step p in o.Plan.Steps)
+            if (Plans(o.Plan, producer)) return true;
+            IReadOnlyList<Objective> all = ai.Commander?.All;
+            if (all != null)
+                for (int i = 0; i < all.Count; i++)
+                    if (all[i].Running && Plans(all[i].Plan, producer)) return true;
+            return false;
+        }
+
+        private static bool Plans(Plan plan, BuildingType producer)
+        {
+            if (plan == null) return false;
+            foreach (Step p in plan.Steps)
                 if (p.Kind == StepKind.Place && p.Building == producer && p.State != StepState.Failed && !p.Done) return true;
             return false;
         }
 
-        /// <summary>Finds this think's new own unit ids by type (once a think): ids not in last think's set. The first think only seeds the set.</summary>
+        /// <summary>
+        /// Once a think: finds the own units that are new (ids not in last think's set; the first think only seeds the set) and
+        /// credits each to the oldest running step of its type that still owes units. The count doesn't depend on how often
+        /// <see cref="Run"/> is called.
+        /// </summary>
         private void Refresh(AiContext ai)
         {
             if (refreshedAt == ai.Now) return;
             refreshedAt = ai.Now;
             (seen, seenNow) = (seenNow, seen);
             seenNow.Clear();
-            System.Array.Clear(fresh, 0, fresh.Length);
             ViewList<AiUnit> own = ai.View.OwnUnits;
             for (int i = 0; i < own.Count; i++)
             {
                 AiUnit u = own[i];
                 seenNow.Add(u.Id);
-                if (haveSeen && !seen.Contains(u.Id) && (int)u.Type < fresh.Length) fresh[(int)u.Type]++;
+                if (haveSeen && !seen.Contains(u.Id)) Credit(u.Type);
             }
             haveSeen = true;
+        }
+
+        private void Credit(UnitType type)
+        {
+            ProduceRun best = null;
+            foreach (ProduceRun r in runs.Values)
+                if (r.Type == type && r.Made < r.Count && (best == null || r.Seq < best.Seq)) best = r;
+            if (best != null) best.Made++;
         }
 
         /// <summary>Marks a producer as ordered this think (so the reflex and the steps don't both click it).</summary>
@@ -159,7 +176,18 @@ namespace WAR2D.Ai
             AiState state = ai.State;
             TeamView view = ai.View;
             int target = 0;
-            foreach (ProduceRun r in runs.Values) if (r.Type == type) target += math.max(0, r.Count - r.Made);
+            float share = 0f, mine = Share(type);
+            foreach (ProduceRun r in runs.Values)
+            {
+                if (r.Type == type) target += math.max(0, r.Count - r.Made);
+                else if (r.Made < r.Count && ArmyMakeup.ProducerOf(r.Type) == producer)
+                {
+                    // Another type waits on the same producers: the one furthest behind (made over asked) is served, so a
+                    // topped-up Tank queue doesn't starve a Scout step.
+                    share = (float)r.Made / math.max(1, r.Count);
+                    if (share < mine || (share == mine && (int)r.Type < (int)type)) return;
+                }
+            }
             int remaining = target - state.QueuedCount[(int)type];
             if (remaining <= 0) return;
             foreach (int index in state.Producers)
@@ -174,6 +202,14 @@ namespace WAR2D.Ai
                 remaining -= AddOrder(ai, state, p, type, ahead, remaining);
             }
             ProposeOrders(ai);
+        }
+
+        /// <summary>The fraction made of the running steps of a type (made over asked, summed).</summary>
+        private float Share(UnitType type)
+        {
+            int made = 0, count = 0;
+            foreach (ProduceRun r in runs.Values) if (r.Type == type) { made += r.Made; count += r.Count; }
+            return count > 0 ? (float)made / count : 0f;
         }
 
         /// <summary>The Idle mistake: at most one producer a think is left unrefilled.</summary>
@@ -299,7 +335,6 @@ namespace WAR2D.Ai
 
         /// <summary>The army mix (shares summing to 1): the style's, moved towards counters of what it knows (by its insight), scaled by the strategy's bias.</summary>
         internal void BuildMix(AiContext ai, AiState state) => ArmyMakeup.Shares(ai, 0, mix, counter, scratch);
-
 
         private readonly float[] scratch = new float[Types];
 

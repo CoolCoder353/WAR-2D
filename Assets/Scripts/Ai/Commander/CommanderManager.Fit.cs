@@ -238,6 +238,14 @@ namespace WAR2D.Ai
                         s.State = StepState.Due;
                         if (!(s.Start <= now)) continue;
                     }
+                    if (s.Kind == StepKind.WaitUntil)
+                    {
+                        // The commander owns waits: running until the condition holds (none: at once), then done.
+                        if (double.IsNaN(s.Start)) s.Start = now;
+                        if (s.Until == null || s.Until(ai)) { s.State = StepState.Done; s.Finish = now; }
+                        else s.State = StepState.Running;
+                        continue;
+                    }
                     IStepExecutor e = ExecutorFor(s.Kind);
                     if (e == null) continue;
                     StepState r = e.Run(ai, o, s);
