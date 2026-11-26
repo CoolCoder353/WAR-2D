@@ -116,4 +116,41 @@ public class StallFixTests
         Assert.That(state, Is.EqualTo(StepState.Done), "the step made its four");
         Assert.That(i, Is.LessThanOrEqualTo(25), "within a queue's run-out of the reflex's units and the step's own build time");
     }
+
+    // ---- F3: an Army short of its strength ----
+
+    [Test]
+    public void AnArmyWhosePlanIsDoneButShortOfItsStrengthRebuildsItsPlan()
+    {
+        var (world, c, method, _) = Loop(ObjectiveKind.Army);
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Army, AmbitionKind.Eliminate, 1f, new int2(10, 10), owner: world.Enemy, strength: 500f) };
+        world.Run(10.0); // rounds at 0.05, 3.05, 6.05, 9.05: its one-step plan completes each time, its army stays 0
+        Assert.That(c.Finished, Is.Zero, "not Done while it holds less than the strength asked for");
+        Assert.That(c.Running(ObjectiveKind.Army), Is.True, "it keeps running");
+        Assert.That(method.Builds, Is.GreaterThanOrEqualTo(2), "its plan was rebuilt for the rest");
+    }
+
+    [Test]
+    public void AnArmyDoneThenShortAgainStartsAgainWhileStillProposed()
+    {
+        var (world, c, _, _) = Loop(ObjectiveKind.Army);
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Army, AmbitionKind.Eliminate, 1f, new int2(10, 10), owner: world.Enemy, strength: 200f) };
+        for (int i = 0; i < 6; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)world.Sites[0] + new float2(5 + i, 5)); // 300 of 200
+        world.Run(4.0);
+        Assert.That(c.Finished, Is.EqualTo(1), "Done: it holds the strength");
+        world.Units.RemoveAll(u => u.OwnerId == world.Ai && u.Type == UnitType.Tank); // lost them all
+        world.Run(6.0);
+        Assert.That(c.StartedByKind[ObjectiveKind.Army], Is.EqualTo(2), "proposed without a gap, but short again: started again");
+    }
+
+    [Test]
+    public void ADoneArmyThatStillHoldsItsStrengthIsNotRestarted()
+    {
+        var (world, c, _, _) = Loop(ObjectiveKind.Army);
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Army, AmbitionKind.Eliminate, 1f, new int2(10, 10), owner: world.Enemy, strength: 200f) };
+        for (int i = 0; i < 6; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)world.Sites[0] + new float2(5 + i, 5));
+        world.Run(12.0);
+        Assert.That(c.StartedByKind[ObjectiveKind.Army], Is.EqualTo(1), "the Done rule still holds when nothing is short");
+        Assert.That(c.Finished, Is.EqualTo(1));
+    }
 }

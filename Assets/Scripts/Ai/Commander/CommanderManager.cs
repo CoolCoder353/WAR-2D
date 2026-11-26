@@ -164,13 +164,17 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// The choose round: running objectives proposed again are seen (and take the new value); a complete plan ends Done
-        /// unless its kind stays running while proposed (Hold lane, Defend); one not seen ends NoLongerNeeded unless
-        /// committed. Then the best proposals start: Defend always, the rest while there is room, else by outscoring the
-        /// weakest running objective that is past its commitment.
+        /// unless its kind stays running while proposed (Hold lane, Defend), or it is an Army still proposed for more strength
+        /// than it holds (its plan is rebuilt, <see cref="Replan"/>); one not seen ends NoLongerNeeded unless committed. Then
+        /// the best proposals start:
+        /// Defend always, the rest while there is room, else by outscoring the weakest running objective that is past its
+        /// commitment. A key that ended Done while proposed isn't started again until a round passes without it, unless it
+        /// is an Army asking for more strength than it holds (stall 1: losses undo an Army's goal).
         /// </summary>
         private void Choose(AiContext ai, AiCommanderConfig cfg)
         {
             double now = ai.Now;
+            float own = StrengthEstimate.Own(ai.Game, ai.View, float2.zero, 0f);
             // A key that ended Done while proposed stays blocked only while the proposals go on without a gap.
             keyScratch.Clear();
             foreach (long k in doneKeys) if (!proposed.ContainsKey(k)) keyScratch.Add(k);
@@ -197,6 +201,7 @@ namespace WAR2D.Ai
                     // v0.21.3 §4.3: an Army asked for by a parent ends when its parent isn't running.
                     End(ai, o, ObjectiveEnd.NoLongerNeeded);
                 }
+                else if (complete && o.Seen && Short(o, own)) Replan(ai, o, own);
                 else if (complete && (!o.Seen || !StaysWhileProposed(o.Kind)))
                 {
                     End(ai, o, ObjectiveEnd.Done);
@@ -209,7 +214,11 @@ namespace WAR2D.Ai
             foreach (Objective p in proposed.Values)
             {
                 long key = p.Key;
-                if (doneKeys.Contains(key)) continue;
+                if (doneKeys.Contains(key))
+                {
+                    if (!Short(p, own)) continue;
+                    doneKeys.Remove(key);
+                }
                 // Defend always runs (§4.2): its key never rests.
                 if (p.Kind != ObjectiveKind.Defend && resting.TryGetValue(key, out double until) && now < until) continue;
                 scratch.Add(p);
@@ -235,6 +244,29 @@ namespace WAR2D.Ai
                     Start(ai, p);
                 }
             }
+        }
+
+        /// <summary>True for an Army that asks for more strength than its army holds now (<paramref name="own"/>).</summary>
+        private static bool Short(Objective o, float own) => o.Kind == ObjectiveKind.Army && o.Strength > own;
+
+        /// <summary>
+        /// Stall 1: an Army whose plan is complete while it is still proposed for more strength than it holds (losses, or units
+        /// another objective took) gets a new plan: the next plan steps try its methods again from scratch (none of the old
+        /// plan's steps kept: they share its Produce keys and would count as done). Its deadline is set again by the next fit.
+        /// </summary>
+        private void Replan(AiContext ai, Objective o, float own)
+        {
+            ReleaseRunning(ai, o, o.Plan);
+            dirty = true;
+            o.Plan = null;
+            o.Replaced = null;
+            o.Waiting = null;
+            o.Tried.Clear();
+            o.Deadline = double.PositiveInfinity;
+            Repairs++;
+            Objective obj = o;
+            float held = own;
+            ai.Log.Add(ai.Now, AiLogKind.Repair, Name, o.Id, o.At, () => $"{obj}: plan done but {held:0} held: planned again");
         }
 
         /// <summary>Kinds that keep running while proposed even with their plan complete (re-checked instead).</summary>
