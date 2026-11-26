@@ -1,11 +1,10 @@
 {
-  "note": "Hard against Normal with both seats Balanced, so only speed and mistakes differ (every difficulty plays <Policy>; a difficulty is only its speed and its mistakes). Policy knobs move every difficulty; Difficulty.<name>.ThinkSeconds/ActionsPerMinute/ReactionSeconds/Mistakes move one rung of the ladder. Close calls play on up to maxSeeds. Run: node tools/ai-tune.js tools/ai-tune.example.json --dry-run (then without --dry-run).",
-  "bench": { "sizes": "512", "pairings": "Hard-Normal", "styles": "Balanced", "seeds": 8, "jobs": 4, "step": 8, "maxSeeds": 32 },
-  "objective": { "kind": "stronger" },
+  "note": "Tunes the top AI against a saved champion (tools/ai-champion/<name>.xml; node tools/ai-champion.js list): the candidate plays Hard-Hard at Speed 1, Mistakes 0 with side B the champion. After the confirm stage each candidate's mirror bench is guarded against the champion's own (caps, expansions, walls, think time p95). Difficulty.* knobs are refused. Run: node tools/ai-tune.js tools/ai-tune.example.json --dry-run (then without --dry-run); node tools/ai-tune.js promote <dir> <id> <name> saves a winner as a champion (the owner's decision).",
+  "bench": { "sizes": "512", "seeds": 8, "jobs": 4, "step": 8, "maxSeeds": 32 },
+  "objective": { "kind": "champion", "champion": "v0213-0" },
   "knobs": {
-    "Policy.IncomePerProducer": [0, 60],
-    "Policy.AttackAdvantage": [1.1, 1.5],
-    "Difficulty.Normal.Mistakes": [0.05, 0.2]
+    "Play.RetreatLossShare": [0.3, 0.45],
+    "Play.StageMinShare": [0.25, 0.45]
   },
   "passes": 2,
   "confirm": { "top": 2, "seeds": 32 }

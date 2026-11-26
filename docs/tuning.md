@@ -6,7 +6,7 @@ How to change balance numbers and the AI, and how to tell whether a change helpe
 | --- | --- | --- | --- |
 | Look | `node tools/balance-sheet.js` | under a second, no build | unit numbers, equal-cost fights, turret checks, flagged outliers |
 | Measure | `tools/ai-bench.sh --brief` | minutes | AI-vs-AI win rates with their uncertainty, unfinished matches, money left unspent |
-| Tune | `node tools/ai-tune.js <spec>` | hours, unattended | the best of the values you list, confirmed on fresh seeds |
+| Tune | `node tools/ai-tune.js <spec>` | hours, unattended | the best of the values you list against the saved champion, confirmed on fresh seeds and guarded by a mirror bench |
 
 The bench and the tuner need a Linux build (`Builds/Linux/WAR-2D.x86_64`, any build has the bench: it runs with `-perf`), `python3` (the full report) and `node`. The balance sheet needs only `node`.
 
@@ -43,7 +43,7 @@ The comments in the file say what each value means, and [architecture.md](archit
 
 1. **Look.** Run `node tools/balance-sheet.js` and read its Flags. To try a change, edit a copy and pass it: `node tools/balance-sheet.js my.xml`. Whatever the sheet flags is a lead, not a verdict (see [the model](#the-balance-sheet)).
 2. **Measure.** Play a small slice with the change: `AI_BENCH_CONFIG=my.xml AI_BENCH_SIZES=512 AI_BENCH_PAIRINGS=Hard-Normal AI_BENCH_STYLES=Balanced tools/ai-bench.sh --brief 12`. Compare it with the same slice of the unchanged config (same seeds, so the same maps).
-3. **Tune.** When the right value isn't obvious, list a few and let `tools/ai-tune.js` try them overnight. Then `node tools/ai-tune.js apply <dir>` writes the winner into `GameConfig.xml`.
+3. **Tune.** When the right value isn't obvious, list a few and let `tools/ai-tune.js` play them against the champion overnight (Speed 1, Mistakes 0, the top AI; the difficulty dials aren't tuned). Then `node tools/ai-tune.js apply <dir>` writes the winner into `GameConfig.xml`, or `promote` saves it as the new champion (the owner's decision).
 4. **Confirm.** Run the full bench: `tools/ai-bench.sh 12` (all sizes, pairings and styles; it rewrites [perf/v0.14/ai-bench.md](perf/v0.14/ai-bench.md)). The v0.14 exit criteria are every match finishing and Hard beating Normal and Normal beating Easy in at least 80% on every map size. Tuning one slice can break another, so this run is the one that counts.
 5. **Play.** The bench says who wins, not whether it is fun or fair to a human. Play the AI in a Private lobby (Single-player), or run a playtest ([playtesting.md](playtesting.md)).
 6. **Land.**
@@ -93,7 +93,7 @@ A rising balance with flat win rates points at spending (producers, queues, `Inc
 
 ## Recipes
 
-**Hard against Normal (or Normal against Easy).** [tools/ai-tune.example.json](../tools/ai-tune.example.json) is a starting spec. It plays Hard against Normal on 512 with both seats Balanced and tries `Policy.IncomePerProducer`, `Policy.AttackAdvantage` and `Difficulty.Normal.Mistakes`. Every level plays the policy: to make every level play better, tune `Policy.*` (it moves all three; check both pairings); to open or close the gap between two levels, tune the lower level's speed and mistakes (`Difficulty.Normal.Mistakes`, `ThinkSeconds`, `ActionsPerMinute`, `ReactionSeconds`), the only things a level may change.
+**Beating the champion.** [tools/ai-tune.example.json](../tools/ai-tune.example.json) is a starting spec: the candidate plays the saved champion `v0213-0` on 512, Hard-Hard at Speed 1 and Mistakes 0, and tries `Play.RetreatLossShare` and `Play.StageMinShare`. Tuning tunes the top AI: there is no per-difficulty tuning, and a `Difficulty.*` knob is refused under the champion objective. A difficulty is only the two dials (`Speed`, `Mistakes`), so to see a level play, set `AI_BENCH_SPEED` / `AI_BENCH_MISTAKES` (below), don't tune it.
 
 **One style too weak or too strong.** Use `"pairings": "Normal-Normal"`, all four styles, and `"objective": { "kind": "style", "style": "Turtle" }` (or `"*"` for whichever style is furthest from 50%). The knobs are `Style.<name>.*`: `FirstAttackSeconds`, `AttackArmySize`, `AttackRatioScale`, `AttackIntervalSeconds`, `Expansions`, `ExpandTiming`, `Miners`, `Turrets`, `Walls`, `FirstProducer`, `ArmyMix`, `Producers` (strings work too, e.g. `"Style.Turtle.ArmyMix": ["Tank:4 Heavy:3 Artillery:2", "Tank:6 Heavy:2 Artillery:1"]`). Turtles lose the most games and cause the most caps (see [known-issues.md](known-issues.md)).
 
@@ -150,9 +150,11 @@ Its exit code is the full report's (0 when the exit criteria are met, 2 when not
 
 `node tools/ai-tune.js <spec.json> [--out <dir>] [--dry-run]` tunes config values unattended:
 - **Candidates:** each is a copy of the base config with the spec's knobs set. `tools/lib/config-xml.js` changes only those values and keeps the comments and layout.
-- **Scoring:** each candidate plays a brief bench run with `AI_BENCH_CONFIG` (no rebuild) and gets a score.
+- **Scoring:** each candidate plays a brief bench run with `AI_BENCH_CONFIG` (no rebuild) and gets a score. With the champion objective the run sets `AI_BENCH_SPEED=1`, `AI_BENCH_MISTAKES=0` and `AI_BENCH_CHAMPION=<name>` (side B plays `tools/ai-champion/<name>.xml`'s `<Ai>`; the candidate is side A), pairing Hard-Hard. The score is the candidate's win rate minus `failurePenalty` times the unfinished share, a tie broken by the finished share.
 - **Search:** each pass tries every listed value of one knob, with the other knobs at their best values so far. It stops early when a pass changes nothing.
 - **Confirm stage:** it replays the best few candidates and the base config on fresh seeds, because the best of many noisy screens is usually lucky.
+- **Guards (champion objective):** a win rate isn't enough. Each confirmed candidate then plays a **mirror** bench (no champion, both seats its own config, Speed 1, Mistakes 0, the confirm seeds), compared with the champion's own mirror on the same seeds (played once, cached in the tune dir). A candidate is rejected when it is worse beyond noise on: the capped share (its Wilson 95% interval lies entirely above the champion's share), expansions built of started and walls finished of wanted (its interval lies entirely below the champion's), or the think time p95 (above the champion's × 1.1; per seat the sum of its managers' mean ms a think). `summary.md` has the guard table, and its "Best accepted" line skips rejected candidates.
+- **Promotion:** `node tools/ai-tune.js promote <dir> <id> <name>` applies that run's values to a temp copy of the config and runs `node tools/ai-champion.js save <name>` (only the `<Ai>` block is saved). Promotion is the owner's decision: the tuner prints a reminder, and nothing is committed.
 
 It prints where it plays, one line per run as each finishes (on a terminal, a line below counts the current run's finished matches) and a short ranked table. Under `PerfResults/ai-tune-<date-time>` (or `--out`) it writes:
 - `<id>.xml`, the candidate config;
@@ -164,22 +166,25 @@ Other ways to run it:
 - Re-run with the same `--out` to skip the runs already played, so an interrupted tune resumes.
 - `--dry-run` checks every knob path and the objective against the pairings and styles, and prints how many matches it will play at most, without playing.
 - `node tools/ai-tune.js apply <dir> [id]` writes the best confirmed candidate's values (or run `id`'s) into the base config.
+- `node tools/ai-tune.js promote <dir> <id> <name>` saves a candidate as the champion `<name>` (see Promotion above).
+- `AI_BENCH_SPEED` and `AI_BENCH_MISTAKES` (for `tools/ai-bench.sh` by hand) play every seat at those dial values; `AI_BENCH_CHAMPION=<name>` makes side B play a saved champion.
 
 The spec is JSON; the header of `tools/ai-tune.js` lists every field and default.
 
 - `knobs`: `{ "<path>": [values] }`. A path is dot-separated element names and key attribute values, and must name exactly one value (an error lists the matches otherwise). The base value is always tried too. Examples:
-  - `Policy.AttackAdvantage`, `Difficulty.Normal.Mistakes`, `Style.Turtle.FirstAttackSeconds`, `Play.StageShare`;
+  - `Policy.AttackAdvantage`, `Play.RetreatLossShare`, `Style.Turtle.FirstAttackSeconds`, `Play.StageShare`;
   - `Unit.Tank.Damage`, `Building.GunTurret.Range`;
   - `DamageTable.Tank.Wall` (the `<Entry attacker="Tank" target="Wall">`), `Counter.Heavy`.
-- `bench`: the screen runs' `sizes`, `pairings`, `styles`, `seeds`, `jobs`, `cap`, `scale` and `seed0` (the `AI_BENCH_*` variables), plus `step` and `maxSeeds` for sequential stopping. Defaults: `512`, `Hard-Normal Normal-Easy`, the four styles, 8, 4, 40, 32, 101, 8, 32.
+- `bench`: the screen runs' `sizes`, `pairings`, `styles`, `seeds`, `jobs`, `cap`, `scale` and `seed0` (the `AI_BENCH_*` variables), plus `step` and `maxSeeds` for sequential stopping. Defaults: `512`, `Hard-Hard` (forced under the champion objective), the four styles, 8, 4, 40, 32, 101, 8, 32.
 - **Paired and sequential:** a candidate and the best so far always play the same seeds. With the `stronger` objective, when their 95% intervals overlap after `seeds` games each, both play `step` more seeds (the same ones), until the intervals separate or `maxSeeds` is reached; set `maxSeeds` equal to `seeds` to turn it off. Clear losers cost one run; close calls get the games to tell them apart (with 8 games a cell, runs differ by ±30 points).
 - `objective`:
-  - `{ "kind": "stronger" }` (default) scores the stronger side's win rate over the non-mirror pairings.
+  - `{ "kind": "champion", "champion": "v0213-0" }` (default) scores the candidate's win rate against the saved champion (see Scoring and Guards above); `Difficulty.*` knobs are refused.
+  - `{ "kind": "stronger" }` scores the stronger side's win rate over the non-mirror pairings.
   - `{ "kind": "style", "style": "Turtle", "target": 0.5 }` scores how close a style's win rate against other styles, in the mirror pairings (same difficulty), gets to `target`. With `"style": "*"` it scores the worst style.
   - Both subtract `failurePenalty` (default 0.5) times the share of matches that didn't finish.
 - `passes` (default 2), `minGain` (how much a score must beat the best to replace it, default 0) and `confirm` (`top`, `seeds`, `seed0`: default 3, 32, 1001; `top` 0 skips the confirm stage; the base config is confirmed on the same seeds, so the comparison is paired). Screen runs tied with the last pick are confirmed too (up to twice `top`), and the summary says when the top of the screen tied: a screen that saturates (several candidates at 100%) can't rank them, so use more seeds or a harder slice next time.
 
-**Cost:** a run's matches are seeds × sizes × pairings, so a screen run is cheap at 8 seeds, one size and one pairing. `--dry-run` prints the most matches a spec can play (152 for the example), and each result line ends with that run's wall time.
+**Cost:** a run's matches are seeds × sizes × pairings, so a screen run is cheap at 8 seeds, one size and one pairing. `--dry-run` prints the most matches a spec can play, and the planned runs with their champion environment, and each result line ends with that run's wall time.
 
 ## Tuning with Claude
 

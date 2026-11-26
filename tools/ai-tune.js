@@ -11,27 +11,43 @@
 //
 // Usage: node tools/ai-tune.js <spec.json> [--out <dir>] [--dry-run]
 //        node tools/ai-tune.js apply <tune-dir> [candidate-id]   (write a candidate's values into the base config)
+//        node tools/ai-tune.js promote <tune-dir> <candidate-id> <name>   (save a candidate as the champion <name>)
 //
 // The spec (JSON; see tools/ai-tune.example.json), every field but "knobs" optional:
-//   knobs      { "<path>": [values...] }: config paths (tools/lib/config-xml.js, e.g. "Policy.AttackAdvantage",
+//   knobs      { "<path>": [values...] }: config paths (tools/lib/config-xml.js, e.g. "Play.RetreatLossShare",
 //              "Unit.Tank.Damage", "DamageTable.Tank.Wall") and the values to try; the base value is always tried
 //   config     the base config (default Assets/Resources/GameConfig.xml)
 //   player     the Linux player (default Builds/Linux/WAR-2D.x86_64)
 //   bench      { sizes, pairings, styles, seeds, jobs, cap, scale, seed0, step, maxSeeds }: AI_BENCH_* for the screen runs
-//              (defaults "512", "Hard-Normal Normal-Easy", the four styles, 8, 4, 40, 32, 101, 8, 32); step and maxSeeds
+//              (defaults "512", "Hard-Hard", the four styles, 8, 4, 40, 32, 101, 8, 32); step and maxSeeds
 //              set the sequential stopping (maxSeeds = seeds turns it off)
-//   objective  { kind: "stronger" }: the stronger side's win rate over the non-mirror pairings (default), or
-//              { kind: "style", style: "Turtle" | "*", target: 0.5 }: in the mirror pairings (same difficulty), a style's
-//              win rate against other styles as close to target as it gets ("*": the worst style's distance).
-//              Both subtract failurePenalty (default 0.5) times the share of matches that didn't finish. Or
+//   objective  { kind: "champion", champion: "<name>" } (default; v0.21.3 §9): the candidate (side A) plays the saved
+//              champion tools/ai-champion/<name>.xml (side B) at Speed 1, Mistakes 0 (AI_BENCH_SPEED/MISTAKES/CHAMPION),
+//              pairing Hard-Hard whatever "bench.pairings" says. Score = the candidate's win rate - failurePenalty
+//              (default 0.5) x the share of matches that didn't finish, a tie broken by the finished share. Tuning
+//              tunes the top AI: knob paths under "Difficulty." are refused. Or the older objectives, which play
+//              the bench's own presets (no champion): { kind: "stronger" }: the stronger side's win rate over the
+//              non-mirror pairings, { kind: "style", style: "Turtle" | "*", target: 0.5 }: in the mirror pairings,
+//              a style's win rate against other styles as close to target as it gets ("*": the worst style's distance),
 //              { kind: "finish" }: the share of matches that end (no cap, draw or error), any pairing.
 //   passes     coordinate-search passes (default 2; stops early when a pass changes nothing)
 //   minGain    how much a score must beat the best to replace it (default 0)
 //   confirm    { top, seeds, seed0 }: candidates replayed on fresh seeds (default 3, 32, 1001); top 0 skips it
+//
+// Guards (champion objective): after the confirm stage every confirmed candidate plays a MIRROR bench (no champion,
+// both seats its own config, Speed 1, Mistakes 0, Hard-Hard) on the confirm seeds, and the champion's own mirror on the
+// same seeds is played once and cached in the tune dir. A candidate is accepted only if it isn't worse beyond noise:
+//   capped share             rejected when the candidate's Wilson 95% interval lies entirely ABOVE the champion's share
+//   expansions built/started rejected when the candidate's Wilson 95% interval lies entirely BELOW the champion's value
+//   walls finished/wanted    (same rule as expansions)
+//   think ms p95             rejected when above the champion's x 1.1 (per seat: the sum of its managers' mean ms a think)
+// summary.md has the guard table; the best accepted candidate is the one to promote ("promote" saves its <Ai> as a new
+// champion; promotion is the owner's decision).
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const os = require('os');
+const { spawn, execFileSync } = require('child_process');
 const xml = require('./lib/config-xml');
 const bench = require('./ai-bench-brief');
 
@@ -39,8 +55,8 @@ const ROOT = path.resolve(__dirname, '..');
 const DEFAULTS = {
   config: 'Assets/Resources/GameConfig.xml',
   player: 'Builds/Linux/WAR-2D.x86_64',
-  bench: { sizes: '512', pairings: 'Hard-Normal Normal-Easy', styles: 'Rusher Turtle Expander Balanced', seeds: 8, jobs: 4, cap: 40, scale: 32, seed0: 101, step: 8, maxSeeds: 32 },
-  objective: { kind: 'stronger', failurePenalty: 0.5 },
+  bench: { sizes: '512', pairings: 'Hard-Hard', styles: 'Rusher Turtle Expander Balanced', seeds: 8, jobs: 4, cap: 40, scale: 32, seed0: 101, step: 8, maxSeeds: 32 },
+  objective: { kind: 'champion', failurePenalty: 0.5 },
   passes: 2,
   minGain: 0,
   confirm: { top: 3, seeds: 32, seed0: 1001 },
@@ -53,17 +69,56 @@ const keyOf = (values) => JSON.stringify(Object.keys(values).sort().map((k) => [
 const pct = (x) => `${Math.round(x * 100)}%`;
 /** A path relative to the repository when it is inside it. */
 const shown = (p) => { const r = path.relative(ROOT, p); return r.startsWith('..') ? p : r; };
+const CHAMPION_DIR = path.join(__dirname, 'ai-champion');
 const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 
 function loadSpec(file) {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!raw.knobs || !Object.keys(raw.knobs).length) throw new Error(`${file}: no "knobs"`);
-  return {
+  const spec = {
     ...DEFAULTS, ...raw,
     bench: { ...DEFAULTS.bench, ...raw.bench },
     objective: { ...DEFAULTS.objective, ...raw.objective },
     confirm: { ...DEFAULTS.confirm, ...raw.confirm },
   };
+  if (spec.objective.kind === 'champion') {
+    const name = spec.objective.champion;
+    if (!name) throw new Error(`${file}: objective "champion" needs "champion": "<name>" (a saved tools/ai-champion/<name>.xml; node tools/ai-champion.js list)`);
+    spec.championMissing = !fs.existsSync(path.join(CHAMPION_DIR, `${name}.xml`)); // a dry run only warns
+    const dials = Object.keys(spec.knobs).filter((k) => k.startsWith('Difficulty.'));
+    if (dials.length) throw new Error(`${file}: tuning tunes the top AI; dials aren't tuned (refused: ${dials.join(', ')})`);
+    spec.bench.pairings = 'Hard-Hard'; // side A the candidate, side B the champion
+  }
+  return spec;
+}
+
+/** The environment that makes a bench play the champion objective's rules (Speed 1, Mistakes 0; the champion on side B when named). */
+function championEnv(objective, withChampion = true) {
+  const env = { AI_BENCH_SPEED: '1', AI_BENCH_MISTAKES: '0' };
+  if (withChampion) env.AI_BENCH_CHAMPION = objective.champion;
+  return env;
+}
+
+/** Whether `cand` is worse than `champ` beyond noise on each guard (see the header): rows of { name, cand, champ, ok }. */
+function guardRows(cand, champ) {
+  const fmt = (k, n) => (n ? `${pct(k / n)} (${k}/${n})` : '–');
+  const rows = [];
+  const share = (name, k, n, ck, cn, higherIsWorse) => {
+    let ok = true;
+    if (n && cn) {
+      const [lo, hi] = bench.wilson(k, n);
+      const p = ck / cn;
+      ok = higherIsWorse ? !(lo > p) : !(hi < p);
+    }
+    rows.push({ name, cand: fmt(k, n), champ: fmt(ck, cn), ok });
+  };
+  share('capped matches', cand.caps, cand.matches, champ.caps, champ.matches, true);
+  share('expansions built of started', cand.expBuilt, cand.expStarted, champ.expBuilt, champ.expStarted, false);
+  share('walls finished of wanted', cand.wallsFinished, cand.wallsWanted, champ.wallsFinished, champ.wallsWanted, false);
+  const ok = !(Number.isFinite(cand.thinkP95) && Number.isFinite(champ.thinkP95) && cand.thinkP95 > champ.thinkP95 * 1.1);
+  const ms = (v) => (Number.isFinite(v) ? `${v.toFixed(3)} ms` : '–');
+  rows.push({ name: 'think time p95', cand: ms(cand.thinkP95), champ: `${ms(champ.thinkP95)} (limit ${ms(champ.thinkP95 * 1.1)})`, ok });
+  return rows;
 }
 
 /** The score and a short description of one bench summary, for the spec's objective. */
@@ -71,6 +126,14 @@ function scoreOf(summary, objective) {
   const failShare = summary.matches ? (summary.failures.caps + summary.failures.draws + summary.failures.errors) / summary.matches : 1;
   const unfinished = failShare ? `, unfinished ${pct(failShare)}` : '';
   const penalty = (objective.failurePenalty ?? 0.5) * failShare;
+  if (objective.kind === 'champion') {
+    const c = summary.champion;
+    if (!c || !c.matches) throw new Error('objective "champion" needs matches with a champion side');
+    const finished = c.finished / c.matches;
+    const [lo, hi] = bench.wilson(c.wins, c.matches);
+    // Ties on the win rate and the penalty are broken by the finished share (a term too small to outrank a real difference).
+    return { score: c.wins / c.matches - penalty + 1e-6 * finished, wins: c.wins, games: c.matches, detail: `vs ${objective.champion} ${pct(c.wins / c.matches)} (${c.wins}/${c.matches}, 95% ${pct(lo)}–${pct(hi)}; champion won ${c.championWins}, finished ${pct(finished)})${unfinished}` };
+  }
   if (objective.kind === 'stronger') {
     const rows = summary.rows.filter((r) => !r.mirror);
     const games = rows.reduce((n, r) => n + r.games, 0), wins = rows.reduce((n, r) => n + r.wins, 0);
@@ -93,7 +156,7 @@ function scoreOf(summary, objective) {
     const [lo, hi] = bench.wilson(done, summary.matches);
     return { score: summary.matches ? done / summary.matches : 0, detail: `finished ${done}/${summary.matches} (95% ${pct(lo)}–${pct(hi)}; caps ${summary.failures.caps}, draws ${summary.failures.draws}, errors ${summary.failures.errors})` };
   }
-  throw new Error(`unknown objective kind "${objective.kind}" (stronger, style or finish)`);
+  throw new Error(`unknown objective kind "${objective.kind}" (champion, stronger, style or finish)`);
 }
 
 /** Runs tools/ai-bench.sh; on a terminal it shows the matches finished so far on one line (stderr) while they play. */
@@ -121,6 +184,11 @@ function runBench(args, env, dir, total, label) {
 async function tune(specFile, outArg, dryRun) {
   const spec = loadSpec(specFile);
   process.chdir(ROOT);
+  if (spec.championMissing) {
+    const msg = `no champion "${spec.objective.champion}" in tools/ai-champion (node tools/ai-champion.js save ${spec.objective.champion})`;
+    if (!dryRun) throw new Error(`${specFile}: ${msg}`);
+    console.log(`Warning: ${msg}`);
+  }
   const baseSrc = fs.readFileSync(spec.config, 'utf8');
   const root = xml.parse(baseSrc);
   const knobs = Object.entries(spec.knobs).map(([p, vals]) => {
@@ -133,16 +201,32 @@ async function tune(specFile, outArg, dryRun) {
   const perRun = (seeds) => seeds * b.sizes.split(/\s+/).filter(Boolean).length * b.pairings.split(/\s+/).filter(Boolean).length;
   const screenRuns = 1 + spec.passes * knobs.reduce((n, k) => n + k.values.length - 1, 0);
   const confirmRuns = spec.confirm.top > 0 ? spec.confirm.top + 1 : 0;
+  const champ = spec.objective.kind === 'champion';
+  const guardRuns = champ ? (confirmRuns || 1) + 1 : 0; // a mirror per confirmed candidate, and the champion's own
   console.log(`Knobs (base value first): ${knobs.map((k) => `${k.path} ${k.values.join('/')}`).join('; ')}`);
-  console.log(`Objective ${JSON.stringify(spec.objective)}; at most ${screenRuns} screen runs of ${perRun(b.seeds)} matches, then ${confirmRuns} confirm runs of ${perRun(spec.confirm.seeds)} (${screenRuns * perRun(b.seeds) + confirmRuns * perRun(spec.confirm.seeds)} matches at most)`);
+  console.log(`Objective ${JSON.stringify(spec.objective)}; at most ${screenRuns} screen runs of ${perRun(b.seeds)} matches, then ${confirmRuns} confirm runs of ${perRun(spec.confirm.seeds)}${champ ? `, then ${guardRuns} guard (mirror) runs of ${perRun(spec.confirm.seeds)}` : ''} (${screenRuns * perRun(b.seeds) + (confirmRuns + guardRuns) * perRun(spec.confirm.seeds)} matches at most)`);
+  if (champ) console.log(`Champion ${spec.objective.champion}: every bench plays Speed 1, Mistakes 0 (${Object.entries(championEnv(spec.objective)).map(([k, v]) => `${k}=${v}`).join(' ')}), pairings ${b.pairings} (candidate = side A, champion = side B).`);
   // A fake summary checks the objective against the pairings and styles before hours of play.
   const probe = bench.summarise(b.pairings.split(/\s+/).filter(Boolean).flatMap((p, i) => {
     const [d1, d2] = p.split('-');
     const styles = b.styles.split(/\s+/);
-    return styles.map((st, j) => ({ file: `0_${p}_${i}${j}.json`, size: 0, pairing: p, outcome: 'win', matchSeconds: 60, seats: [{ difficulty: d1, style: st, won: true }, { difficulty: d2, style: styles[(j + 1) % styles.length], won: false }] }));
+    return styles.map((st, j) => ({ file: `0_${p}_${i}${j}.json`, size: 0, pairing: p, outcome: 'win', matchSeconds: 60, seats: [{ difficulty: d1, style: st, won: true }, { difficulty: d2, style: styles[(j + 1) % styles.length], won: false, champion: champ }] }));
   }));
   scoreOf(probe, spec.objective);
-  if (dryRun) return;
+  if (dryRun) {
+    // The plan: the bench each kind of run plays, with the champion environment.
+    const env = (e) => Object.entries(e).map(([k, v]) => `${k}=${v}`).join(' ');
+    const base = { AI_BENCH_SIZES: b.sizes, AI_BENCH_PAIRINGS: b.pairings, AI_BENCH_STYLES: b.styles, AI_BENCH_CAP: b.cap, AI_BENCH_SCALE: b.scale, ...(champ ? championEnv(spec.objective) : {}) };
+    console.log(`Planned runs (tools/ai-bench.sh --brief <seeds> ${b.jobs} <player>, AI_BENCH_CONFIG=<candidate>.xml):`);
+    console.log(`  screen:  ${b.seeds} seeds from ${b.seed0}${(b.maxSeeds || b.seeds) > b.seeds ? `, up to ${b.maxSeeds} in steps of ${Math.max(1, b.step || b.seeds)} on a close call` : ''}, ${screenRuns} runs at most; ${env(base)}`);
+    if (confirmRuns) console.log(`  confirm: ${spec.confirm.seeds} seeds from ${spec.confirm.seed0}, ${confirmRuns} runs at most; ${env({ ...base, AI_BENCH_SEED0: spec.confirm.seed0 })}`);
+    if (champ) {
+      const mirror = { ...base }; delete mirror.AI_BENCH_CHAMPION;
+      console.log(`  guards:  ${spec.confirm.seeds} seeds from ${spec.confirm.seed0}, a mirror run per confirmed candidate and the champion's own (cached), ${guardRuns} runs at most; ${env({ ...mirror, AI_BENCH_SEED0: spec.confirm.seed0 })}; the champion's mirror plays ${spec.objective.champion}'s <Ai> on both sides`);
+      console.log('  guards judged: capped share, expansions built/started, walls finished/wanted (Wilson 95%), think ms p95 (<= champion x 1.1)');
+    }
+    return;
+  }
 
   if (!fs.existsSync(spec.player)) throw new Error(`No player at ${spec.player} - make a Linux build first.`);
   const out = path.resolve(outArg || `PerfResults/ai-tune-${stamp()}`);
@@ -168,6 +252,7 @@ async function tune(specFile, outArg, dryRun) {
       ...process.env, AI_BENCH_CONFIG: cfgFile, AI_BENCH_DIR: dir, AI_BENCH_OUT: path.join(dir, 'report.md'),
       AI_BENCH_SIZES: b.sizes, AI_BENCH_PAIRINGS: b.pairings, AI_BENCH_STYLES: b.styles, AI_BENCH_CAP: String(b.cap),
       AI_BENCH_SCALE: String(b.scale), AI_BENCH_SEED0: String(seed0),
+      ...(champ ? championEnv(spec.objective) : {}),
     };
     const t0 = Date.now();
     const r = await runBench(['--brief', String(seeds), String(b.jobs), spec.player], env, dir, perRun(seeds), `${id} ${stage} ${changes(values)}`);
@@ -243,18 +328,64 @@ async function tune(specFile, outArg, dryRun) {
     ranked = screened.slice(0, 5).map((e) => ({ screen: e, confirm: null }));
   }
 
+  // Guards (champion objective): a mirror bench per confirmed candidate against the champion's own mirror, same seeds.
+  async function mirror(tag, values, mergeChampion) {
+    const cacheFile = path.join(out, `${tag}.guard.json`);
+    if (fs.existsSync(cacheFile)) return JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    const cfgFile = path.join(out, `${tag}.xml`);
+    if (mergeChampion) {
+      fs.writeFileSync(cfgFile, xml.setValues(baseSrc, values));
+      execFileSync('node', ['tools/ai-champion.js', 'merge', spec.objective.champion, cfgFile, cfgFile]);
+    } else fs.writeFileSync(cfgFile, xml.setValues(baseSrc, values));
+    const dir = path.join(out, tag);
+    fs.rmSync(dir, { recursive: true, force: true });
+    const env = {
+      ...process.env, AI_BENCH_CONFIG: cfgFile, AI_BENCH_DIR: dir, AI_BENCH_OUT: path.join(dir, 'report.md'),
+      AI_BENCH_SIZES: b.sizes, AI_BENCH_PAIRINGS: b.pairings, AI_BENCH_STYLES: b.styles, AI_BENCH_CAP: String(b.cap),
+      AI_BENCH_SCALE: String(b.scale), AI_BENCH_SEED0: String(spec.confirm.seed0), ...championEnv(spec.objective, false),
+    };
+    delete env.AI_BENCH_CHAMPION;
+    const r = await runBench(['--brief', String(spec.confirm.seeds), String(b.jobs), spec.player], env, dir, perRun(spec.confirm.seeds), `${tag} guard`);
+    if (r.status !== 0 && r.status !== 2) throw new Error(`ai-bench.sh failed (${r.status ?? r.signal}) for ${tag}:\n${r.output.split('\n').slice(-12).join('\n')}`);
+    const stats = bench.guardStats(bench.loadGames([dir]));
+    if (stats.matches && stats.caps === 0 && !stats.thinkSeats && !fs.readdirSync(dir).some((f) => f.endsWith('.json'))) throw new Error(`${tag}: no results in ${dir}`);
+    fs.writeFileSync(cacheFile, JSON.stringify(stats));
+    console.log(`${tag} guard: caps ${stats.caps}/${stats.matches}, expansions ${stats.expBuilt}/${stats.expStarted}, walls ${stats.wallsFinished}/${stats.wallsWanted}, think p95 ${Number.isFinite(stats.thinkP95) ? stats.thinkP95.toFixed(3) : '–'} ms`);
+    return stats;
+  }
+  let guarded = null;
+  if (champ) {
+    const championStats = await mirror('guard-champion', baseValues, true);
+    guarded = [];
+    for (const r of ranked) {
+      const e = r.confirm || r.screen;
+      const rows = guardRows(await mirror(`guard-${e.id}`, e.values, false), championStats);
+      guarded.push({ id: e.id, rows, accepted: rows.every((x) => x.ok) });
+    }
+  }
+
   const lines = [
     `# AI tune: ${path.basename(out)}`, '',
     `Spec \`${shown(specFile)}\`, objective \`${JSON.stringify(spec.objective)}\`; screen ${b.seeds} seeds from ${b.seed0} (up to ${b.maxSeeds || b.seeds} on a close call, in steps of ${step}), confirm ${spec.confirm.seeds} seeds from ${spec.confirm.seed0}; bench ${b.sizes} · ${b.pairings} · ${b.styles}.`, '',
     '| Rank | Run | Changes from the base config | Screen | Confirm |', '| --- | --- | --- | --- | --- |',
     ...ranked.map((r, i) => `| ${i + 1} | ${(r.confirm || r.screen).id} | ${changes(r.screen.values)} | ${r.screen.score.toFixed(3)} | ${r.confirm ? `${r.confirm.score.toFixed(3)}: ${r.confirm.detail}` : '–'} |`),
   ];
-  const top = ranked[0].confirm || ranked[0].screen;
+  if (guarded) {
+    lines.push('', `## Guards: a mirror bench of each candidate against the champion \`${spec.objective.champion}\`'s own mirror (Speed 1, Mistakes 0, ${spec.confirm.seeds} seeds from ${spec.confirm.seed0})`, '',
+      'A candidate is rejected when a guard is worse beyond noise: capped share with its 95% Wilson interval entirely above the champion\'s; expansions built of started and walls finished of wanted entirely below the champion\'s; think time p95 over the champion\'s x 1.1.', '',
+      '| Run | Guard | Candidate | Champion | Verdict |', '| --- | --- | --- | --- | --- |');
+    for (const g of guarded) for (const [i, x] of g.rows.entries()) lines.push(`| ${i ? '' : `${g.id} (${g.accepted ? 'accepted' : 'REJECTED'})`} | ${x.name} | ${x.cand} | ${x.champ} | ${x.ok ? 'ok' : 'worse beyond noise'} |`);
+  }
+  const acceptedIds = guarded ? new Set(guarded.filter((g) => g.accepted).map((g) => g.id)) : null;
+  const top = (acceptedIds ? ranked.find((r) => acceptedIds.has((r.confirm || r.screen).id)) : ranked[0]);
+  const topRun = top ? top.confirm || top.screen : null;
   const tied = screened.filter((e) => e.score === screened[0].score).length;
   if (tied > 1) lines.push('', `${tied} screen runs tied at the top score (${screened[0].score.toFixed(3)}): the screen couldn't tell them apart. More seeds, or a harder slice (more sizes or styles), would.`);
-  lines.push('', keyOf(top.values) === keyOf(baseValues)
-    ? 'No candidate beat the base config.'
-    : `Best: ${changes(top.values)}. Apply it with \`node tools/ai-tune.js apply ${shown(out)} ${top.id}\`.`);
+  lines.push('', !topRun
+    ? 'Every candidate failed a guard; none can be promoted.'
+    : keyOf(topRun.values) === keyOf(baseValues)
+      ? 'No candidate beat the base config.'
+      : `Best${champ ? ' accepted' : ''}: ${changes(topRun.values)}. Apply it with \`node tools/ai-tune.js apply ${shown(out)} ${topRun.id}\`${champ ? `, or save it as a champion with \`node tools/ai-tune.js promote ${shown(out)} ${topRun.id} <name>\` (the owner's decision)` : ''}.`);
   const text = lines.join('\n') + '\n';
   fs.writeFileSync(path.join(out, 'summary.md'), text);
   console.log(`\n${text}`);
@@ -276,15 +407,36 @@ function apply(dir, id) {
   console.log(`Wrote ${entry.id}'s values into ${spec.config}.`);
 }
 
+/** Saves a candidate's <Ai> as the champion <name>: its values applied to a temp copy of the base config, then ai-champion.js save. */
+function promote(dir, id, name) {
+  process.chdir(ROOT);
+  const spec = JSON.parse(fs.readFileSync(path.join(dir, 'spec.json'), 'utf8'));
+  const log = fs.readFileSync(path.join(dir, 'tune.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const entry = log.find((e) => e.id === id);
+  if (!entry) throw new Error(`no run ${id} in ${dir}`);
+  const src = fs.readFileSync(spec.config, 'utf8');
+  const next = xml.setValues(src, entry.values);
+  const ai = (t) => t.slice(t.indexOf('<Ai>'), t.indexOf('</Ai>'));
+  if (next.replace(ai(next), ai(src)) !== src) console.log('Note: some of this candidate\'s knobs are outside <Ai>; a champion is only the <Ai> block, so those are not saved.');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-promote-'));
+  const cfg = path.join(tmp, 'GameConfig.xml');
+  fs.writeFileSync(cfg, next);
+  try { execFileSync('node', ['tools/ai-champion.js', 'save', name, cfg], { stdio: 'inherit' }); } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  console.log(`Promoted ${entry.id} as champion "${name}". Promotion is the owner's decision: review the guard table in summary.md first, then commit tools/ai-champion/${name}.xml only on their word.`);
+}
+
 if (require.main === module) {
   const args = process.argv.slice(2);
   try {
     if (args[0] === 'apply') {
       if (!args[1]) throw new Error('Usage: node tools/ai-tune.js apply <tune-dir> [candidate-id]');
       apply(path.resolve(args[1]), args[2]);
+    } else if (args[0] === 'promote') {
+      if (!args[3]) throw new Error('Usage: node tools/ai-tune.js promote <tune-dir> <candidate-id> <name>');
+      promote(path.resolve(args[1]), args[2], args[3]);
     } else {
       const spec = args.find((a) => !a.startsWith('--') && args[args.indexOf(a) - 1] !== '--out');
-      if (!spec) throw new Error('Usage: node tools/ai-tune.js <spec.json> [--out <dir>] [--dry-run]\n       node tools/ai-tune.js apply <tune-dir> [candidate-id]');
+      if (!spec) throw new Error('Usage: node tools/ai-tune.js <spec.json> [--out <dir>] [--dry-run]\n       node tools/ai-tune.js apply <tune-dir> [candidate-id]\n       node tools/ai-tune.js promote <tune-dir> <candidate-id> <name>');
       const o = args.indexOf('--out');
       tune(path.resolve(spec), o >= 0 ? path.resolve(args[o + 1]) : null, args.includes('--dry-run')).catch((e) => { console.error(e.message); process.exit(1); });
     }
@@ -294,4 +446,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { scoreOf, loadSpec };
+module.exports = { scoreOf, loadSpec, guardRows, championEnv };

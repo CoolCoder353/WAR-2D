@@ -203,13 +203,42 @@ function summarise(games) {
     seats: g.seats.map((x) => ({ difficulty: x.difficulty, style: x.style, last: parseMinute((x.timeline || []).slice(-1)[0]), log: (x.armyLog || []).slice(-1)[0] || '' })),
   }));
   return {
-    matches: games.length, sizes, met, rows, strongerByStyle, mirrorByStyle, byDifficulty, caps,
+    matches: games.length, sizes, met, rows, champion: championStats(games), guards: guardStats(games), strongerByStyle, mirrorByStyle, byDifficulty, caps,
     failures: {
       caps: fails.filter((g) => g.outcome === 'cap').length, draws: fails.filter((g) => g.outcome === 'draw').length,
       errors: fails.filter((g) => g.outcome === 'error').length, files: fails.map((g) => g.file.slice(0, -5)),
       // Why matches errored, most common first: [message, count].
       errorMessages: Object.entries(fails.filter((g) => g.outcome === 'error').reduce((m, g) => { const e = g.error || 'no message'; m[e] = (m[e] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]),
     },
+  };
+}
+
+/**
+ * A champion bench (AI_BENCH_CHAMPION; v0.21.3 §9) from the candidate's side: each match's seats carry `champion: true`
+ * on side B, so the candidate is the other seat. Wins are matches the candidate's seat won; finished are matches that
+ * ended in a win (no cap, draw or error).
+ */
+function championStats(games) {
+  const finished = games.filter((g) => g.outcome === 'win');
+  const wins = finished.filter((g) => g.seats.some((x) => !x.champion && x.won)).length;
+  return { matches: games.length, wins, finished: finished.length, championWins: finished.filter((g) => g.seats.some((x) => x.champion && x.won)).length };
+}
+
+/** The 95th percentile (nearest rank) of a list, NaN when empty. */
+const p95 = (xs) => { if (!xs.length) return NaN; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(0.95 * s.length) - 1)]; };
+
+/**
+ * What the tuner's guards read from a (mirror) bench: capped matches of all, expansions built of started and walls
+ * finished of wanted (pooled over every seat), and the think time p95: per seat the sum of its managers' mean ms a
+ * think (`part3.managerMs`), then the 95th percentile over seats.
+ */
+function guardStats(games) {
+  const p3 = games.flatMap((g) => g.seats.map((x) => x.part3).filter(Boolean));
+  const sum = (k) => p3.reduce((n, x) => n + (Number(x[k]) || 0), 0);
+  return {
+    matches: games.length, caps: games.filter((g) => g.outcome === 'cap').length,
+    expStarted: sum('expansionsStarted'), expBuilt: sum('expansionsBuilt'), wallsWanted: sum('wallsWanted'), wallsFinished: sum('wallsFinished'),
+    thinkSeats: p3.length, thinkP95: p95(p3.map((x) => Object.values(x.managerMs || {}).reduce((n, v) => n + (Number(v) || 0), 0))),
   };
 }
 
@@ -286,7 +315,7 @@ function configNote(dir, repoConfig = path.join(__dirname, '..', 'Assets/Resourc
   return `Config: an AI_BENCH_CONFIG copy; vs the repo's: ${diffs.slice(0, 5).join(', ')}${diffs.length > 5 ? `, and ${diffs.length - 5} more` : ''}`;
 }
 
-module.exports = { loadGames, summarise, formatBrief, configNote, parseMinute, wilson, strongWeak, isMirror, STYLES };
+module.exports = { championStats, guardStats, loadGames, summarise, formatBrief, configNote, parseMinute, wilson, strongWeak, isMirror, STYLES };
 
 if (require.main === module) {
   const args = process.argv.slice(2);
