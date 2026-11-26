@@ -804,6 +804,8 @@ namespace Config
         public float CommitMaxSeconds = 600f;
         /// <summary>v0.21.3 §6.4: placements of a Place step refused (or searches without a spot) before the step fails.</summary>
         public int PlaceRefusals = 3;
+        /// <summary>v0.21.3 §6.4: seconds a Produce step waits with no producer of its type standing, being built or planned before it fails.</summary>
+        public float ProducerWaitSeconds = 30f;
         /// <summary>
         /// Tiles past a region's radius that Builders claimed for it (an expansion, a Take region plan) may work in, and count
         /// as arrived within.

@@ -6,85 +6,225 @@ using WAR2D.AiView;
 namespace WAR2D.Ai
 {
     /// <summary>
-    /// Production (spec §5.3, §5.5, plan Task 7): keeps <c>QueueAhead</c> units queued on each finished producer (a whole
-    /// <c>QueueBatch</c> while money piles up, AI overhaul §3.3). The HQ makes the Builders the Economy asks for; the
-    /// others first make what the managers request (opening steps, a Scout) and, once the opening is done, the army: the
-    /// type furthest below its share of the army mix. The mix is the style's (Diggers and Bombers scaled by
-    /// <c>SpecialUse</c>), moved by <c>CounterShift</c> towards counters of the enemy units its enemy models remember
-    /// (by its <c>CounterWeight</c>) and of the enemy buildings it has seen (by its <c>BuildingCounterWeight</c>), then
-    /// scaled by the strategy's <c>MixBias</c>. A producer switches type only with an empty queue (switching clears the
-    /// queue). Every unit asks the economy first (cost and upkeep). New units rally at the army's gathering point. A
-    /// production slip (AI overhaul §2.3) leaves one producer unrefilled for a think.
+    /// Production (v0.21.3 §6.4): the executor of the commander's Produce steps, and the reflex that makes what the other
+    /// managers ask for (the Builders the Economy wants, a Scout). It decides no army: what to make is the step's (the
+    /// commander's methods pick the makeup, <see cref="ArmyMakeup"/>). A Produce step keeps its outstanding units queued
+    /// across the producers of its type (the queue target of a type is the sum of its running steps' outstanding counts,
+    /// each producer up to <c>QueueAhead</c>, a whole <c>QueueBatch</c> while money piles up), counts the units made since
+    /// the step started by the new own unit ids of its type, and is done once it made them all. Queue clicks are batched as
+    /// a player would: one SetProduction per unit type and one ChangeQueues per type and step size, not one per producer.
+    /// A producer switches type only with an empty queue (switching clears the queue). Every unit asks the economy first
+    /// (cost and upkeep). New units rally at the army's gathering point. A production slip (AI overhaul §2.3, the Idle
+    /// mistake) leaves a producer unrefilled for a think.
     /// </summary>
-    public sealed class ProductionManager : IAiManager, IAiSections
+    public sealed class ProductionManager : IAiManager, IAiSections, IStepExecutor
     {
         private static readonly int Types = System.Enum.GetValues(typeof(UnitType)).Length + 1;
         private readonly float[] mix = new float[Types];
         private readonly float[] counter = new float[Types];
-        private readonly System.Collections.Generic.List<int> ids = new System.Collections.Generic.List<int>(16);
+        private readonly List<int> ids = new List<int>(16);
 
-        /// <summary>The army mix it last produced towards (shares by <see cref="UnitType"/> value; tests read it).</summary>
+        /// <summary>The army mix last worked out by <see cref="BuildMix"/> (shares by <see cref="UnitType"/> value; tests read it).</summary>
         public float[] Mix => mix;
 
         /// <summary>The queue steps a producer takes (<see cref="SpawnerRules.QueueSteps"/>' additions), smallest first.</summary>
         private static readonly int[] BatchSteps = { 1, 10, 50 };
 
+        /// <summary>One running Produce step's account: what it makes, how many it still owes, and since when no producer exists.</summary>
+        private sealed class ProduceRun
+        {
+            public UnitType Type;
+            public int Count, Made;
+            public double NoProducerSince = double.NaN;
+            public bool Fresh = true;
+        }
+
+        private readonly Dictionary<int, ProduceRun> runs = new Dictionary<int, ProduceRun>(8);
+        private HashSet<int> seen = new HashSet<int>(256), seenNow = new HashSet<int>(256);
+        private readonly int[] fresh = new int[Types];
+        private double refreshedAt = double.NaN, slippedAt = double.NaN, touchedAt = double.NaN;
+        private bool haveSeen;
+        private readonly HashSet<int> touched = new HashSet<int>();
+
+        /// <summary>Produce steps that failed: no producer of their type stood, was being built or planned in time (dev reads).</summary>
+        public int ProduceStepsFailed { get; private set; }
+
+        /// <summary>v0.21.3 §6.4: it carries out Produce steps.</summary>
+        public bool Handles(StepKind kind) => kind == StepKind.Produce;
+
+        /// <summary>
+        /// Carries a Produce step one think further: counts the units made since it started, is Done when it made them all,
+        /// Failed when no producer of the type exists, is being built or is planned for <c>ProducerWaitSeconds</c>, else
+        /// queues towards the type's target.
+        /// </summary>
+        public StepState Run(AiContext ai, Objective o, Step s)
+        {
+            if (ai.View == null || ai.State == null) return StepState.Running;
+            if (ai.View.State != GameState.Playing || !ai.State.HasHq) return StepState.Running;
+            Refresh(ai);
+            if (s.Handle == 0) s.Handle = HandleOf(o, s);
+            if (!runs.TryGetValue(s.Handle, out ProduceRun r))
+            {
+                r = new ProduceRun { Type = s.Unit, Count = s.Count };
+                runs[s.Handle] = r;
+                if (double.IsNaN(s.Start)) s.Start = ai.Now;
+            }
+            if (r.Fresh) r.Fresh = false; // units made before its first think don't count
+            else
+            {
+                int take = math.min(fresh[(int)r.Type], math.max(0, r.Count - r.Made));
+                fresh[(int)r.Type] -= take;
+                r.Made += take;
+            }
+            if (r.Made >= r.Count)
+            {
+                runs.Remove(s.Handle);
+                s.Finish = ai.Now;
+                return StepState.Done;
+            }
+            BuildingType producer = ArmyMakeup.ProducerOf(r.Type);
+            if (producer == BuildingType.None) { runs.Remove(s.Handle); ProduceStepsFailed++; return StepState.Failed; }
+            if (!ProducerExists(ai, o, producer)) 
+            {
+                if (double.IsNaN(r.NoProducerSince)) r.NoProducerSince = ai.Now;
+                if (ai.Now - r.NoProducerSince >= ai.Config.Commander.ProducerWaitSeconds)
+                {
+                    runs.Remove(s.Handle);
+                    ProduceStepsFailed++;
+                    ai.Log.Add(ai.Now, AiLogKind.Order, "Production", s.Handle, default, () => $"no {producer} for {r.Type}: step failed");
+                    return StepState.Failed;
+                }
+                return StepState.Running;
+            }
+            r.NoProducerSince = double.NaN;
+            QueueFor(ai, r.Type, producer);
+            return StepState.Running;
+        }
+
+        /// <summary>Lets go of a step: its units no longer count towards the type's queue target (units already queued run on).</summary>
+        public void Release(AiContext ai, Objective o, Step s)
+        {
+            if (s.Handle != 0) runs.Remove(s.Handle);
+        }
+
+        private static int HandleOf(Objective o, Step s)
+        {
+            int index = o.Plan != null ? o.Plan.Steps.IndexOf(s) : -1;
+            return AiKeys.Of(AiKeys.Produce, o.Id, 0x100000 | (index & 0xFFFFF));
+        }
+
+        /// <summary>True when a producer of the type is finished, is being built (a blueprint, or one just proposed), or is a step of the plan not yet done.</summary>
+        private static bool ProducerExists(AiContext ai, Objective o, BuildingType producer)
+        {
+            if (ai.State.BuildingCount[(int)producer] > 0) return true;
+            if (o.Plan == null) return false;
+            foreach (Step p in o.Plan.Steps)
+                if (p.Kind == StepKind.Place && p.Building == producer && p.State != StepState.Failed && !p.Done) return true;
+            return false;
+        }
+
+        /// <summary>Finds this think's new own unit ids by type (once a think): ids not in last think's set. The first think only seeds the set.</summary>
+        private void Refresh(AiContext ai)
+        {
+            if (refreshedAt == ai.Now) return;
+            refreshedAt = ai.Now;
+            (seen, seenNow) = (seenNow, seen);
+            seenNow.Clear();
+            System.Array.Clear(fresh, 0, fresh.Length);
+            ViewList<AiUnit> own = ai.View.OwnUnits;
+            for (int i = 0; i < own.Count; i++)
+            {
+                AiUnit u = own[i];
+                seenNow.Add(u.Id);
+                if (haveSeen && !seen.Contains(u.Id) && (int)u.Type < fresh.Length) fresh[(int)u.Type]++;
+            }
+            haveSeen = true;
+        }
+
+        /// <summary>Marks a producer as ordered this think (so the reflex and the steps don't both click it).</summary>
+        private bool Touch(AiContext ai, int producerId)
+        {
+            if (touchedAt != ai.Now) { touched.Clear(); touchedAt = ai.Now; }
+            return touched.Add(producerId);
+        }
+
+        private bool WasTouched(AiContext ai, int producerId) => touchedAt == ai.Now && touched.Contains(producerId);
+
+        /// <summary>
+        /// Queues a type towards its target: the outstanding counts of every running step of the type, less what is queued,
+        /// over the producers that make it (each up to its queue's depth), the orders flushed as few actions as a player would click.
+        /// </summary>
+        private void QueueFor(AiContext ai, UnitType type, BuildingType producer)
+        {
+            AiState state = ai.State;
+            TeamView view = ai.View;
+            int target = 0;
+            foreach (ProduceRun r in runs.Values) if (r.Type == type) target += math.max(0, r.Count - r.Made);
+            int remaining = target - state.QueuedCount[(int)type];
+            if (remaining <= 0) return;
+            foreach (int index in state.Producers)
+            {
+                if (remaining <= 0) break;
+                AiBuilding p = view.Buildings[index];
+                if (p.Type != producer || !SpawnerRules.MayProduce(p.Type, type) || WasTouched(ai, p.Id)) continue;
+                int ahead = state.Banked ? ai.Config.Play.QueueBatch : ai.Config.Play.QueueAhead;
+                if (p.Queued >= ahead) continue;
+                if (p.Producing != type && p.Queued > 0) continue; // let the queue run out before switching (a switch clears it)
+                if (Slips(ai)) continue;
+                remaining -= AddOrder(ai, state, p, type, ahead, remaining);
+            }
+            ProposeOrders(ai);
+        }
+
+        /// <summary>The Idle mistake: at most one producer a think is left unrefilled.</summary>
+        private bool Slips(AiContext ai)
+        {
+            if (slippedAt == ai.Now || !ai.Mistake(AiMistake.Idle, "producer not refilled")) return false;
+            slippedAt = ai.Now;
+            return true;
+        }
+
+        /// <summary>
+        /// Orders the largest queue step (1, 10, 50) that fits the producer's room, the cap and the money, claims its cost, and
+        /// returns the units ordered (0: none).
+        /// </summary>
+        private int AddOrder(AiContext ai, AiState state, AiBuilding p, UnitType want, int ahead, int cap)
+        {
+            float cost = state.CostOf(want), upkeep = state.UpkeepOf(want);
+            int room = math.min(math.max(1, ahead - p.Queued), cap);
+            int step = 0;
+            for (int k = BatchSteps.Length - 1; k >= 0 && step == 0; k--)
+            {
+                int n = BatchSteps[k];
+                if (n <= room && state.Free >= cost * n && state.TrySpend(cost * n, upkeep * n)) step = n;
+            }
+            if (step == 0 || !Touch(ai, p.Id)) return 0;
+            float priority = want == UnitType.Builder ? AiPriority.High : p.Queued > 0 ? AiPriority.Low : AiPriority.Normal;
+            orders.Add(new QueueOrder { Producer = p.Id, Want = want, Step = step, Priority = priority, Switch = p.Producing != want });
+            state.QueuedCount[(int)want] += step;
+            return step;
+        }
+
+        /// <summary>
+        /// The reflex: producers make what the managers asked for (the Builders the Economy wants, a Scout), a producer at a
+        /// time; the army is the Produce steps' (<see cref="Run"/>). Then new units rally.
+        /// </summary>
         public void Think(AiContext ai)
         {
             TeamView view = ai.View;
             AiState state = ai.State;
             if (view.State != GameState.Playing || !state.HasHq) return;
-            if (state.OpeningDone) { BuildMix(ai, state); Expect(ai, state); }
-            int army = 0;
-            for (int t = 0; t < Types && t < state.UnitCount.Length; t++)
-                if ((UnitType)t != UnitType.Builder) army += state.UnitCount[t] + state.QueuedCount[t];
-
-            bool slipped = false;
+            Refresh(ai);
             foreach (int index in state.Producers)
             {
                 AiBuilding p = view.Buildings[index];
-                // Money piling up: army producers keep a whole batch queued (production capacity it already has).
                 int ahead = state.Banked && p.Type != BuildingType.Base ? ai.Config.Play.QueueBatch : ai.Config.Play.QueueAhead;
-                if (p.Queued >= ahead) continue;
-                if (!slipped && ai.Mistake(AiMistake.Idle, "producer not refilled")) { slipped = true; continue; }
+                if (p.Queued >= ahead || WasTouched(ai, p.Id)) continue;
+                if (Slips(ai)) continue;
                 UnitType want = Requested(state, p.Type);
-                bool forArmy = false, modelPick = false;
-                if (want == UnitType.None && state.OpeningDone && p.Type != BuildingType.Base)
-                {
-                    // v0.21 part 3 §8: the fight model's pick, else (a mistake, or nothing expected) the style's mix.
-                    want = hasExpected && !ai.Mistake(AiMistake.Choice, "style mix instead of the model pick", windowed: false) ? FightChoice(ai, state, p.Type) : UnitType.None;
-                    if (want == UnitType.None) want = ArmyChoice(state, p.Type, army);
-                    else modelPick = true;
-                    forArmy = true;
-                }
                 if (want == UnitType.None) continue;
                 if (p.Producing != want && p.Queued > 0) continue; // let the queue run out before switching (a switch clears it)
-                // An empty army producer takes a batch when it can pay for all of it (fewer clicks); upkeep-planning difficulties (all, since the overhaul) claim the whole
-                // batch's cost, so its units spawn from money in hand beyond their upkeep floor. Else one at a time.
-                int batch = ai.Config.Play.QueueBatch;
-                int step = 1;
-                float cost = state.CostOf(want), upkeep = state.UpkeepOf(want);
-                if (p.Queued == 0 && forArmy && batch > 1 && state.Free >= cost * batch && state.TrySpend(ai.Difficulty.KeepsUpkeepPaid ? cost * batch : cost, upkeep * batch)) step = batch;
-                else
-                {
-                    // v0.21: as many as it can pay for up to its queue's depth in one action (one at a time, a rich AI spent its
-                    // whole action budget on queue clicks and none on placing buildings).
-                    // Queue steps are the UI's (1, 10, 50): the largest that fits its queue and money.
-                    step = 0;
-                    int room = math.max(1, ahead - p.Queued);
-                    for (int k = BatchSteps.Length - 1; k >= 0 && step == 0; k--)
-                    {
-                        int n = BatchSteps[k];
-                        if (n <= room && state.Free >= cost * n && state.TrySpend(cost * n, upkeep * n)) step = n;
-                    }
-                    if (step == 0) continue;
-                }
-                // v0.21: topping up a queue that still runs can wait behind placements (Low); an empty one can't.
-                float priority = want == UnitType.Builder ? AiPriority.High : p.Queued > 0 ? AiPriority.Low : AiPriority.Normal;
-                orders.Add(new QueueOrder { Producer = p.Id, Want = want, Step = step, Priority = priority, Switch = p.Producing != want });
-                state.QueuedCount[(int)want] += step;
-                if (modelPick) ModelPicks += step;
-                if (want != UnitType.Builder) army += step;
+                AddOrder(ai, state, p, want, ahead, int.MaxValue);
             }
             ProposeOrders(ai);
             Rally(ai, view, state);
@@ -135,101 +275,12 @@ namespace WAR2D.Ai
             return true;
         }
 
-        // ---- v0.21 part 3 §8: production chosen with the fight model ----
-        private Force expected, ours;
-        private bool hasExpected;
-        private string expectedFrom = "";
-        private readonly List<(UnitType type, float gain)> gains = new List<(UnitType, float)>(12);
-        /// <summary>Army units chosen by the fight model so far (dev reads).</summary>
-        public int ModelPicks { get; private set; }
-
-        /// <summary>
-        /// The force it expects to meet: at a running Push goal, that enemy's army it remembers plus the turrets it knows there;
-        /// else (a Defend goal, or none) the strongest enemy army it remembers. Also its gains per type for the panel, and a
-        /// Tech goal's producer when a type it can't make yet gains <c>TechGain</c> times the best it can.
-        /// </summary>
-        private void Expect(AiContext ai, AiState state)
-        {
-            hasExpected = false;
-            Goal push = ai.Goals.Find(GoalKind.Push);
-            if (push != null && push.Owner != 0)
-            {
-                expected = AiForces.EnemyArmy(ai, push.Owner);
-                Force turrets = AiForces.KnownTurrets(ai, (float2)push.At + 0.5f, ai.Config.Play.ArmyRadius, push.Owner);
-                expected.Add(turrets);
-                expectedFrom = $"the push at {push.At.x},{push.At.y}";
-            }
-            else
-            {
-                expected = default;
-                foreach (EnemyModel m in ai.Board.Models.Values)
-                {
-                    if (!ai.View.IsEnemy(m.Owner)) continue;
-                    Force f = AiForces.EnemyArmy(ai, m.Owner);
-                    if (f.Value > expected.Value) { expected = f; expectedFrom = $"enemy {m.Owner}'s army"; }
-                }
-            }
-            hasExpected = !expected.Empty;
-            state.TechWanted = BuildingType.None;
-            gains.Clear();
-            if (!hasExpected) return;
-            ours = AiForces.Own(ai);
-            float bestOwned = 0f, bestMissing = 0f;
-            BuildingType missingProducer = BuildingType.None;
-            foreach (KeyValuePair<UnitType, float> w in ai.Style.ArmyMix)
-            {
-                float g = Gain(ai, state, w.Key);
-                if (g <= 0f) continue;
-                gains.Add((w.Key, g));
-                BuildingType producer = ProducerOf(w.Key);
-                bool have = producer != BuildingType.None && state.CompleteCount[(int)producer] > 0;
-                if (have) bestOwned = math.max(bestOwned, g);
-                else if (g > bestMissing) { bestMissing = g; missingProducer = producer; }
-            }
-            gains.Sort((a, b) => b.gain.CompareTo(a.gain));
-            if (missingProducer != BuildingType.None && bestMissing >= ai.Config.Commander.TechGain * math.max(1e-6f, bestOwned)) state.TechWanted = missingProducer;
-        }
-
-        /// <summary>The fight-model gain of one more unit of a type per cost (§8), lifted by the style's share of it.</summary>
-        private float Gain(AiContext ai, AiState state, UnitType t)
-        {
-            float cost = state.CostOf(t);
-            if (cost <= 0f) return 0f;
-            Force more = ours;
-            FightModel.AddUnit(ref more, ai.Game, t, 1f, ai.Policy);
-            float before = FightModel.Advantage(ours, expected, ai.Policy.RangeWeight);
-            float after = FightModel.Advantage(more, expected, ai.Policy.RangeWeight);
-            if (float.IsInfinity(before) || float.IsInfinity(after)) return 0f;
-            float share = (int)t < mix.Length ? mix[(int)t] : 0f;
-            return (after - before) / cost * 1000f * (1f + ai.Config.Commander.StyleLean * share);
-        }
-
-        /// <summary>The type this producer makes with the best fight-model gain (only types its style's mix has), or None.</summary>
-        private UnitType FightChoice(AiContext ai, AiState state, BuildingType producer)
-        {
-            UnitType best = UnitType.None;
-            float bestGain = 0f;
-            foreach (UnitType t in SpawnerRules.Produces(producer))
-            {
-                if ((int)t >= mix.Length || mix[(int)t] <= 0f) continue;
-                float g = Gain(ai, state, t);
-                if (g > bestGain) { bestGain = g; best = t; }
-            }
-            return best;
-        }
-
-        private static BuildingType ProducerOf(UnitType t) => ArmyMakeup.ProducerOf(t);
-
         /// <summary>v0.21 part 3 §14: the panel's Production section.</summary>
         public string Describe(AiContext ai, List<string> into)
         {
-            if (!hasExpected) { into.Add("no enemy army known: the style's mix"); return "Production"; }
-            into.Add($"expects {expected.Value:0} ({expectedFrom}); model picks {ModelPicks} (Mistakes {ai.Difficulty.Mistakes:0.00})");
-            var top = new System.Text.StringBuilder();
-            for (int i = 0; i < gains.Count && i < 3; i++) top.Append(i > 0 ? ", " : "").Append($"{gains[i].type} {gains[i].gain:0.00}/k");
-            into.Add(top.ToString());
-            if (ai.State.TechWanted != BuildingType.None) into.Add($"its best counter needs a {ai.State.TechWanted}");
-            if (ai.State.SiegeWanted) into.Add("turrets stopped its last attack: siege first");
+            int outstanding = 0;
+            foreach (ProduceRun r in runs.Values) outstanding += math.max(0, r.Count - r.Made);
+            into.Add($"{runs.Count} Produce steps running, {outstanding} units outstanding");
             return "Production";
         }
 
@@ -246,24 +297,9 @@ namespace WAR2D.Ai
             return UnitType.None;
         }
 
-        /// <summary>The type this producer makes that is furthest below its share of the mix, or None (nothing it makes is wanted).</summary>
-        private UnitType ArmyChoice(AiState state, BuildingType producer, int army)
-        {
-            UnitType best = UnitType.None;
-            float bestGap = float.MinValue;
-            foreach (UnitType t in SpawnerRules.Produces(producer))
-            {
-                float share = mix[(int)t];
-                if (share <= 0f) continue;
-                float have = army > 0 ? (state.UnitCount[(int)t] + state.QueuedCount[(int)t]) / (float)army : 0f;
-                float gap = share - have;
-                if (gap > bestGap) { bestGap = gap; best = t; }
-            }
-            return best;
-        }
-
         /// <summary>The army mix (shares summing to 1): the style's, moved towards counters of what it knows (by its insight), scaled by the strategy's bias.</summary>
         internal void BuildMix(AiContext ai, AiState state) => ArmyMakeup.Shares(ai, 0, mix, counter, scratch);
+
 
         private readonly float[] scratch = new float[Types];
 

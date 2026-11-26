@@ -717,6 +717,7 @@ namespace Config
                 m.RestSeconds = Float(commander, "RestSeconds", c, errors, min: 0, max: 3600);
                 m.CommitMaxSeconds = Float(commander, "CommitMaxSeconds", c, errors, min: 0, max: 7200);
                 m.PlaceRefusals = Int(commander, "PlaceRefusals", c, errors, min: 1, max: 32);
+                m.ProducerWaitSeconds = Float(commander, "ProducerWaitSeconds", c, errors, min: 0, max: 3600);
                 m.ClaimMargin = Float(commander, "ClaimMargin", c, errors, min: 0, max: 128);
                 MethodWeights(commander, m, errors);
                 AmbitionWeights(commander, m.Ambitions, errors);

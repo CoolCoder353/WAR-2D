@@ -1250,4 +1250,61 @@ public class MethodTests
         world.Run(clear + 1.0);
         Assert.That(wait.Until(ai), Is.True, "clear that long: beaten");
     }
+
+    [Test]
+    public void ProductionExecutesAProduceStepToFourTanksAndDone()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        AiBuilding hqBuilding = world.Buildings.Single(b => b.Id == hq);
+        world.AddBuilding(world.Ai, BuildingType.Barracks, hqBuilding.Anchor + new int2(9, 0));
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.ThinkNow();
+        AiContext ai = world.Brain.Context;
+        var production = world.Brain.Manager<ProductionManager>();
+        Assert.That(production.Handles(StepKind.Produce), Is.True);
+        var o = new Objective { Id = 7, Kind = ObjectiveKind.Army, Ambition = AmbitionKind.Eliminate, Value = 1f, State = ObjectiveState.Running, Started = ai.Now };
+        var step = new Step { Kind = StepKind.Produce, Unit = UnitType.Tank, Building = BuildingType.Barracks, Count = 4, Text = "4 Tank" };
+        var plan = new Plan(null);
+        plan.Add(step);
+        o.Plan = plan;
+        StepState state = StepState.Waiting;
+        for (int i = 0; i < 120 && state != StepState.Done; i++)
+        {
+            world.Run(1.0);
+            state = production.Run(world.Brain.Context, o, step);
+            Assert.That(state, Is.Not.EqualTo(StepState.Failed), "a Barracks stands");
+        }
+        Assert.That(state, Is.EqualTo(StepState.Done), "the step finishes once it made its four");
+        Assert.That(world.Count(world.Ai, UnitType.Tank), Is.GreaterThanOrEqualTo(4), "four Tanks exist");
+        Assert.That(world.Count(world.Ai, UnitType.Tank), Is.LessThan(8), "it made no more than the step asked for, give or take a queue");
+    }
+
+    [Test]
+    public void AProduceStepWithNoProducerFailsAfterTheWait()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.ThinkNow();
+        var production = world.Brain.Manager<ProductionManager>();
+        var o = new Objective { Id = 7, Kind = ObjectiveKind.Army, Value = 1f, State = ObjectiveState.Running };
+        var step = new Step { Kind = StepKind.Produce, Unit = UnitType.Tank, Building = BuildingType.Barracks, Count = 4 };
+        StepState state = StepState.Waiting;
+        for (int i = 0; i < 60 && state != StepState.Failed; i++)
+        {
+            world.Run(1.0);
+            state = production.Run(world.Brain.Context, o, step);
+        }
+        Assert.That(state, Is.EqualTo(StepState.Failed));
+        Assert.That(world.Brain.Context.Now, Is.GreaterThanOrEqualTo(world.Brain.Context.Config.Commander.ProducerWaitSeconds));
+    }
 }

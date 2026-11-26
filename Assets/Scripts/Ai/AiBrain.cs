@@ -276,7 +276,7 @@ namespace WAR2D.Ai
                 ["forcesFormed"] = formed, ["forcesNow"] = forces?.Run.Count ?? 0, ["pincersTimed"] = forces?.PincersTimed ?? 0, ["idleForceSeconds"] = forces?.IdleForceSeconds ?? 0.0,
                 ["forecastsMade"] = forecast?.Made ?? 0, ["forecastHits"] = forecast?.Hits ?? 0, ["forecastAttacks"] = forecast?.Attacks ?? 0, ["forecastsPassed"] = forecast?.Passed ?? 0,
                 ["forecastLead"] = forecast != null && forecast.Hits > 0 ? System.Math.Round(forecast.LeadSum / forecast.Hits, 1) : -1.0,
-                ["controlActions"] = s.ControlActions, ["modelPicks"] = production?.ModelPicks ?? 0,
+                ["controlActions"] = s.ControlActions, ["modelPicks"] = 0,
                 ["repeatFailures"] = army?.RepeatFailures ?? 0, ["memoryEntries"] = army?.Memory.Entries ?? 0,
                 ["allyHelp"] = allies?.HelpSent ?? 0, ["allyJoinedAi"] = allies?.JoinedAi ?? 0, ["allyJoinedHuman"] = allies?.JoinedHuman ?? 0, ["claimConflicts"] = allies?.ClaimConflicts ?? 0, ["placeAccepted"] = PlaceAccepted, ["placeRefused"] = PlaceRefused, ["placeDropped"] = PlaceDropped, ["takenByKind"] = ByKind(takenByKind), ["droppedByKind"] = ByKind(droppedByKind), ["requestOutcomes"] = Manager<BuilderManager>()?.RequestOutcomes() ?? "",
                 ["allies"] = allies?.Allies.Count ?? 0,
