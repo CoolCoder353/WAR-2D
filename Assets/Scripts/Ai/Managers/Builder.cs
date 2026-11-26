@@ -1238,7 +1238,7 @@ namespace WAR2D.Ai
             foreach (Plot p in layout.Plots)
             {
                 if (p.Dropped || p.Kind != kind || !p.Size.Equals(math.max(p.Size, size))) continue;
-                if (placement.IsUsed(p.Anchor) || state.IsBlocked(p.Anchor)) continue;
+                if (placement.IsUsed(p.Anchor) || state.IsBlocked(p.Anchor) || OnCorridor(state, layout, type, p.Anchor)) continue;
                 float d = math.distancesq((float2)p.Anchor, (float2)s.At);
                 if (d >= best) continue;
                 if (placement.Check(type, p.Anchor, 0f) != PlacementResult.Ok)

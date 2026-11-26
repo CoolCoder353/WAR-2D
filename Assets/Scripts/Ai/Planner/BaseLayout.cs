@@ -204,6 +204,9 @@ namespace WAR2D.Ai
                 // Nothing is built on a wall line or its gate.
                 if (line != null) { foreach (int2 t in line.Tiles) layout.Corridor.Add(t); foreach (int2 t in line.Gate) layout.Corridor.Add(t); }
             }
+            // The plots above were laid out before the wall lines: one a line crosses is dropped (a turret on it would leave
+            // the line a tile short for good).
+            foreach (Plot p in layout.Plots) if (!p.Dropped && layout.OnCorridor(p.Anchor, p.Size)) p.Dropped = true;
 
             // Intel: between production and the top lane.
             int2 radar = math.max(state.SizeOf(BuildingType.Radar), state.SizeOf(BuildingType.Jammer));
