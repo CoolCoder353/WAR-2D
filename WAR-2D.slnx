@@ -9,11 +9,11 @@
   <Project Path="Mirror.Editor.csproj" />
   <Project Path="WAR2D.DevConsole.csproj" />
   <Project Path="NaughtyAttributes.Test.csproj" />
+  <Project Path="WAR2D.Ai.csproj" />
   <Project Path="NaughtyAttributes.Core.csproj" />
   <Project Path="kcp2k.csproj" />
   <Project Path="Mirror.csproj" />
   <Project Path="SimpleWebTransport.csproj" />
-  <Project Path="WAR2D.Ai.csproj" />
   <Project Path="Mirror.Authenticators.csproj" />
   <Project Path="WAR2D.Tests.PlayMode.csproj" />
   <Project Path="EncryptionTransportEditor.csproj" />
