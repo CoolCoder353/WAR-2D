@@ -7,8 +7,8 @@ using WAR2D.Ai;
 using WAR2D.AiView;
 
 /// <summary>
-/// v0.21 part 3 (spec 2026-11-23-v0.21-commander): difficulty as mind and hands, goals, Builders, expansions, walls,
-/// forces, production, unit control, forecasts, the attack memory and allies.
+/// v0.21 part 3 (spec 2026-11-23-v0.21-commander), ported to the v0.21.3 commander: difficulty as mind and hands, Builders,
+/// Take region objectives, walls, forces, unit control, forecasts, the attack memory and allies.
 /// </summary>
 public class CommanderTests
 {
@@ -74,19 +74,25 @@ public class CommanderTests
     }
 
     [Test]
-    public void AnExpanderStartsExpandGoalsAndClaimsBuildersForThem()
+    public void AnExpanderTakesRegionsAndItsClaimBuildersStepClaimsBuildersForThem()
     {
+        // v0.21.3: its Prosper ambition proposes Take region objectives; each one's plan starts with ClaimBuilders, which the
+        // Builder executor carries out (the objective is committed to its Builders from then on).
         AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Expander);
         AiContext ai = world.Brain.Context;
         EconomyManager eco = world.Brain.Manager<EconomyManager>();
-        bool claimed = false;
-        for (int t = 0; t < 600 && !claimed; t += 5)
+        bool claimed = false, claimStepDone = false;
+        for (int t = 0; t < 600 && !(claimed && claimStepDone); t += 5)
         {
             world.Resources = math.max(world.Resources, 4000f);
             world.Run(5.0);
-            claimed = ai.State.ClaimedBuilders.Count > 0;
+            claimed |= ai.State.ClaimedBuilders.Count > 0;
+            foreach (Objective o in ai.Commander.All)
+                if (o.Kind == ObjectiveKind.TakeRegion && o.Plan != null && o.Plan.Steps.Count > 0 && o.Plan.Steps[0].Kind == StepKind.ClaimBuilders
+                    && (o.Plan.Steps[0].Done || o.Plan.Steps[0].State == StepState.Running)) claimStepDone = true;
         }
-        Assert.That(eco.ExpansionsStarted, Is.GreaterThan(0), "an Expand goal ran");
+        Assert.That(eco.ExpansionsStarted, Is.GreaterThan(0), "a Take region objective ran");
+        Assert.That(claimStepDone, Is.True, "its ClaimBuilders step ran");
         Assert.That(claimed, Is.True, $"it claimed Builders for it (Builders {ai.State.Builders.Count}, idle {ai.State.IdleBuilders.Count})");
     }
 
@@ -211,6 +217,28 @@ public class CommanderTests
     // ---------- §12 allies ----------
 
     [Test]
+    public void AnAllysClaimKeepsItOutOfThatRegion()
+    {
+        // The Prosper ambition proposes no Take region objective into a region an ally claims (Ambitions.AllyClaims).
+        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Expander);
+        AiContext ai = world.Brain.Context;
+        int mate = world.AddPlayer(9, 0);
+        world.SharesWithAi.Add(mate);
+        // Every region is claimed by the ally; Take region objectives that began before the claim are not the test's concern.
+        var before = new HashSet<int>(ai.Commander.All.Where(o => o.Kind == ObjectiveKind.TakeRegion).Select(o => o.Id));
+        TeamPost post = TeamBoard.PostOf(mate);
+        for (int r = 0; r < world.Regions.Length; r++) post.Claims.Add(r);
+        for (int t = 0; t < 300; t += 3)
+        {
+            post.Time = world.Time;
+            world.Resources = math.max(world.Resources, 4000f);
+            world.Run(3.0);
+            Assert.That(ai.Commander.All.Any(o => o.Kind == ObjectiveKind.TakeRegion && !before.Contains(o.Id)), Is.False, $"no Take region objective into an ally's region (claims {ai.State.AllyClaims.Count})");
+        }
+        Assert.That(world.Brain.Manager<AllyManager>().Allies, Does.Contain(mate));
+    }
+
+    [Test]
     public void AnAllyLosingAFightAtItsBaseGetsHelp()
     {
         AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced);
@@ -281,4 +309,29 @@ public class CommanderTests
 
     // ---------- §7 forces ----------
 
+    [Test]
+    public void EveryUnitIsInAtMostOneForceWhileTheCommanderAttacksAnEnemyBase()
+    {
+        // v0.21.3: the forces are its objectives' (Main for a Destroy base, ...). Whatever it forms, a unit is in one at most.
+        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced);
+        world.SeeAll = true;
+        AiContext ai = world.Brain.Context;
+        int2 site = world.Sites.OrderByDescending(s => math.distance((float2)s, ai.State.Home)).First();
+        world.AddBuilding(world.Enemy, BuildingType.Base, site);
+        world.AddBuilding(world.Enemy, BuildingType.Barracks, site + new int2(8, 0));
+        world.AddBuilding(world.Enemy, BuildingType.Miner, site + new int2(6, 6));
+        for (int i = 0; i < 16; i++) world.AddUnit(world.Ai, UnitType.Tank, ai.State.Home + new float2(8f + i % 4, i / 4));
+        ForceCommander forces = world.Brain.Manager<ForceCommander>();
+        int most = 0;
+        for (int t = 0; t < 150; t++)
+        {
+            world.RevealAll();
+            world.Run(1.0);
+            var seen = new HashSet<int>();
+            foreach (ForceGroup f in forces.Groups)
+                foreach (int id in f.Units) Assert.That(seen.Add(id), Is.True, $"unit {id} in two forces at {t} s");
+            most = math.max(most, forces.Groups.Count);
+        }
+        Assert.That(most, Is.GreaterThan(0), $"the commander formed a force for the base it knows (objectives: {string.Join("; ", ai.Commander.All.Select(o => $"{o.Kind} {o.State}"))}, known {ai.Board.EnemyBuildings.Count} enemy buildings)");
+    }
 }

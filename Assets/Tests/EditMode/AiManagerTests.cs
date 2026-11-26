@@ -27,6 +27,56 @@ public class AiManagerTests
     private static AiBuilding HqOf(AiSandbox world, int owner) => world.Buildings.First(b => b.OwnerId == owner && b.Type == BuildingType.Base);
 
     [Test]
+    public void TheHqGoesInsideItsBestOption()
+    {
+        // v0.21.3: the HQ is the BuilderManager's reflex while HQs are placed.
+        var world = new AiSandbox(256, 5, new[] { 0, 3, 6 });
+        AiBrain brain = world.MakeBrain(AiDifficulty.Normal, AiStyle.Balanced);
+        world.ThinkNow();
+        world.Run(2.0);
+        Assert.That(world.Actions.Count(a => a.Kind == AiActionKind.PlaceHq), Is.GreaterThanOrEqualTo(1), "it placed its HQ through the HQ action");
+        Assert.That(world.Refused, Is.Empty, "and the server accepted it");
+        AiBuilding hq = HqOf(world, world.Ai);
+        foreach (int2 tile in Footprint.Tiles(hq.Anchor, world.Size(BuildingType.Base)))
+            Assert.That(world.InOwnOptions(tile), Is.True, $"footprint tile {tile} lies inside one of its options");
+        BuilderManager builder = brain.Manager<BuilderManager>();
+        int best = builder.BestOption(brain.Context, world.View);
+        Assert.That(PlacementRules.InClearing(hq.Anchor, world.Sites[best], MapGenerator.HqClearRadius), Is.True, "in the option it scored best");
+        foreach (int o in world.Options)
+            Assert.That(BuilderManager.OptionScore(brain.Context, world.View, world.Sites[best]), Is.GreaterThanOrEqualTo(BuilderManager.OptionScore(brain.Context, world.View, world.Sites[o])));
+        world.Run(5.0);
+        Assert.That(world.Count(world.Ai, BuildingType.Base), Is.EqualTo(1), "one HQ only");
+    }
+
+    [Test]
+    public void AStartOptionCountsARichTileAsRichGemMultiplierGems()
+    {
+        var world = new AiSandbox(256, 5);
+        AiBrain brain = world.MakeBrain(AiDifficulty.Normal, AiStyle.Balanced);
+        world.BuildView();
+        int2 site = world.Sites[0];
+        int at = (site.y + 6) * world.Width + site.x;
+        world.View.Tiles[at] = (byte)TileType.Gem;
+        float ordinary = BuilderManager.OptionScore(brain.Context, world.View, site);
+        world.View.Tiles[at] = (byte)TileType.RichGem;
+        float rich = BuilderManager.OptionScore(brain.Context, world.View, site);
+        float expected = (world.Game.Resources.RichGemMultiplier - 1f) * brain.Context.Config.Play.OptionGemWeight;
+        Assert.AreEqual(expected, rich - ordinary, 1e-3f);
+    }
+
+    [Test]
+    public void AnOptionWithMoreGemsScoresHigher()
+    {
+        var world = new AiSandbox(256, 5);
+        AiBrain brain = world.MakeBrain(AiDifficulty.Normal, AiStyle.Balanced);
+        world.BuildView();
+        int2 site = world.Sites[0];
+        float before = BuilderManager.OptionScore(brain.Context, world.View, site);
+        for (int x = -3; x <= 3; x++) world.View.Tiles[(site.y + 6) * world.Width + site.x + x] = (byte)TileType.Gem;
+        Assert.That(BuilderManager.OptionScore(brain.Context, world.View, site), Is.GreaterThan(before), "gems near an option raise its score");
+    }
+
+    [Test]
     public void ARegionCountsItsOrdinaryAndRichGems()
     {
         using var map = MapStore.FromAscii("BBBBBBB", "B.g.r.B", "B..r..B", "BBBBBBB");
@@ -159,10 +209,21 @@ public class AiManagerTests
         }
     }
 
-    /// <summary>A playing sandbox with an army of Tanks at its gathering point and the enemy's HQ known, past the first attack time.</summary>
+    /// <summary>The commander's ambitions replaced by a test's proposals (the rest of the brain is the real one).</summary>
+    private sealed class Proposals : Ambitions
+    {
+        public System.Action<AiContext, CommanderManager> Do;
+        public override void Think(AiContext ai, CommanderManager c) => Do?.Invoke(ai, c);
+    }
+
+    /// <summary>
+    /// A playing sandbox with an army of Tanks at its gathering point and the enemy's HQ known, whose Destroy base objective
+    /// (the only thing proposed: v0.21.3, the Army manager chooses no target of its own) has its main force attacking.
+    /// </summary>
     private static AiSandbox ReadyToAttack(AiDifficulty difficulty, out int2 enemyHq, int tanks = 14)
     {
         AiSandbox world = Playing(difficulty, AiStyle.Rusher);
+        world.SeeAll = true;
         world.RevealAll();
         AiBuilding hq = HqOf(world, world.Ai);
         int far = 0;
@@ -173,9 +234,19 @@ public class AiManagerTests
             if (d > farthest) { farthest = d; far = i; }
         }
         enemyHq = world.Sites[far];
-        world.AddBuilding(world.Enemy, BuildingType.Base, enemyHq);
+        int2 at = enemyHq;
+        int target = world.AddBuilding(world.Enemy, BuildingType.Base, at);
         for (int i = 0; i < tanks; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)hq.Anchor + new float2(-6 + i % 4, -6 - i / 4));
-        world.Run(world.Game.Ai.GetStyle(AiStyle.Rusher).FirstAttackSeconds + 5.0);
+        world.Brain.Manager<CommanderManager>().Ambitions = new Proposals
+        {
+            Do = (ai, cm) =>
+            {
+                if (ai.Beliefs.Knows(target))
+                    cm.Propose(ObjectiveKind.DestroyBase, AmbitionKind.Eliminate, 1f, at, ai.State.RegionAt((float2)at + 0.5f, 8f), owner: world.Enemy, target: target);
+            },
+        };
+        ArmyManager army = world.Brain.Manager<ArmyManager>();
+        for (int t = 0; t < 240 && army.Mode != ArmyMode.Attack; t++) world.Run(1.0);
         return world;
     }
 
@@ -186,7 +257,6 @@ public class AiManagerTests
     public void ItRetreatsWhenOutnumbered(AiDifficulty difficulty, double within)
     {
         AiSandbox world = ReadyToAttack(difficulty, out int2 enemyHq);
-        world.AddUnit(world.Ai, UnitType.Scout, (float2)enemyHq + new float2(0, 9)); // it knows the enemy HQ
         world.Run(3.0);
         ArmyManager army = world.Brain.Manager<ArmyManager>();
         Assert.That(army.Mode, Is.EqualTo(ArmyMode.Attack), "it attacks with its Tanks");
@@ -209,5 +279,92 @@ public class AiManagerTests
         int2 gather = world.Brain.Context.State.GatherPoint; // where the retreat was sent (it can move later)
         world.Run(1.0); // the retreat Move is proposed; the action budget spends it on a following think
         Assert.That(world.Actions.Skip(before).Any(a => a.Kind == AiActionKind.Order && a.Order == OrderKind.Move && a.Tile.Equals(gather)), Is.True, $"a Move back to its gathering point {gather}; actions since: {string.Join(" ", world.Actions.Skip(before).Select(a => $"{a.Kind}/{a.Order}@{a.Tile}"))}; log {string.Join(" | ", army.Log.Skip(System.Math.Max(0, army.Log.Count - 4)))}");
+    }
+
+    [Category("Slow")] // over a second (2026-11-09 timings): left out of tools/check.sh --fast
+    [Test]
+    public void AnAttackTargetsOnlyBuildingsItKnows()
+    {
+        // v0.21.3: the attack steps of its Destroy base objectives, and the Raid and Post forces of its Strike objectives, go only
+        // at what it believes in (a building its side has seen, a ghost after) or at ground it holds (home, its gathering point,
+        // a post's station at a region of the map's plan: public data).
+        AiSandbox world = Playing(AiDifficulty.Normal, AiStyle.Rusher);
+        AiBuilding hq = HqOf(world, world.Ai);
+        int2 enemyHq = world.Sites.OrderByDescending(s => math.distance(s, hq.Anchor)).First();
+        world.AddBuilding(world.Enemy, BuildingType.Base, enemyHq);
+        for (int i = 0; i < 14; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)hq.Anchor + new float2(-6 + i % 4, -6 - i / 4));
+        int enemyId = world.Buildings.First(b => b.OwnerId == world.Enemy).Id;
+        ArmyManager army = world.Brain.Manager<ArmyManager>();
+        ForceCommander forces = world.Brain.Manager<ForceCommander>();
+        var stations = new System.Collections.Generic.List<int2>();
+        void Watch()
+        {
+            foreach (ForceGroup f in forces.Groups) if (f.HasStation) stations.Add(f.Station);
+        }
+        // Past its first attack time with a big army, it attacks only once its side has seen the enemy HQ (its scouts find it).
+        for (int step = 0; step < world.Game.Ai.GetStyle(AiStyle.Rusher).FirstAttackSeconds + 60 && army.Attacks == 0; step++)
+        {
+            world.Run(1.0);
+            Watch();
+            if (army.Attacks == 0) continue;
+            Assert.That(world.FirstSeen.ContainsKey(enemyId), Is.True, "it attacked: so it had seen the enemy HQ");
+        }
+        if (army.Attacks == 0)
+        {
+            Assert.That(world.FirstSeen.ContainsKey(enemyId), Is.False, "a big army, but no target it knows: no attack");
+            // Someone of its side sees the enemy HQ once: now it knows it (a ghost after), and attacks it.
+            int spotter = world.AddUnit(world.Ai, UnitType.Scout, (float2)enemyHq + new float2(0, 9));
+            world.Run(2.0);
+            world.Units.RemoveAll(u => u.Id == spotter);
+            world.Run(10.0);
+        }
+        // It stages short of the target first, then engages (at most StageSeconds later).
+        for (int t = 0; t < world.Game.Ai.Play.StageSeconds + 120 && !world.Actions.Any(a => a.Kind == AiActionKind.Order && a.Order == OrderKind.AttackMove && a.Tile.Equals(enemyHq)); t++) { world.Run(1.0); Watch(); }
+        Assert.That(army.Attacks, Is.GreaterThanOrEqualTo(1), $"it attacks the building it has seen (seen {world.FirstSeen.ContainsKey(enemyId)}, known {world.Brain.Board.EnemyBuildings.Count}, mode {army.Mode}, playing {world.Brain.Context.State.PlayingSeconds}, combat {world.Brain.Context.State.Combat.Count}, scouts {world.Brain.Context.State.Scouts.Count})");
+        Assert.That(army.TargetId, Is.EqualTo(enemyId), "the enemy HQ");
+        double seen = world.FirstSeen[enemyId];
+        for (int i = 0; i < world.Actions.Count; i++)
+            if (world.Actions[i].Kind == AiActionKind.Order && world.Actions[i].Order == OrderKind.AttackMove && math.distance(world.Actions[i].Tile, enemyHq) < 8f)
+                Assert.That(world.ActionTimes[i], Is.GreaterThanOrEqualTo(seen), "never sent at the HQ before its side saw it");
+        Assert.That(world.Actions.Any(a => a.Kind == AiActionKind.Order && a.Order == OrderKind.AttackMove && a.Tile.Equals(enemyHq)), Is.True, "attack-moving at its anchor");
+        AiContext ai = world.Brain.Context;
+        foreach (AiAction a in world.Actions.Where(a => a.Kind == AiActionKind.Order && a.Order == OrderKind.AttackMove))
+            Assert.That(world.View.Buildings.Any(b => b.OwnerId == world.Enemy && b.Anchor.Equals(a.Tile))
+                || math.distance(a.Tile, ai.State.GatherPoint) < 20f
+                || math.distance((float2)a.Tile, ai.State.Home) <= ai.Config.Play.DefendRadius
+                || math.distance(a.Tile, enemyHq) < world.Game.Ai.Play.StageDistance + world.Game.Ai.Play.DefenceSpread + 2f
+                || stations.Any(site => math.distance(a.Tile, site) <= world.Game.Ai.Warpath.PostRadius),
+                Is.True, $"every attack-move goes at what it knows ({a.Tile})");
+    }
+
+    [Test]
+    public void AHeldRegionWithAProducerIsAForwardBase()
+    {
+        // v0.21.3 §6.4: the Economy manager keeps the forward bases: a region it holds (a finished Miner of its own) with a
+        // producer of its own within the region's radius + 8, counted once however long it stands.
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, new EconomyManager());
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.SeeAll = true;
+        int index = System.Array.FindIndex(world.Regions, r => r.Kind == AiRegionKind.Expansion);
+        Assert.That(index, Is.GreaterThanOrEqualTo(0), "the map has an expansion area");
+        AiRegion region = world.Regions[index];
+        EconomyManager economy = world.Brain.Manager<EconomyManager>();
+        AiState state = world.Brain.Context.State;
+        world.Run(3.0);
+        Assert.That(state.ForwardRegions, Is.Empty, "no base out there yet");
+        world.AddBuilding(world.Ai, BuildingType.Miner, region.Centre);
+        world.Run(3.0);
+        Assert.That(state.HeldExpansions, Does.Contain(index), "a Miner of its own holds the region");
+        Assert.That(state.ForwardRegions, Is.Empty, "held, but with no producer it is no forward base");
+        Assert.That(economy.ForwardBasesStarted, Is.Zero);
+        world.AddBuilding(world.Ai, BuildingType.Barracks, region.Centre + new int2(0, 4));
+        world.Run(3.0);
+        Assert.That(state.ForwardRegions, Does.Contain(index), "held with a producer: a forward base");
+        Assert.That(economy.ForwardBasesStarted, Is.EqualTo(1));
+        world.Run(10.0);
+        Assert.That(economy.ForwardBasesStarted, Is.EqualTo(1), "counted once while it stands");
     }
 }

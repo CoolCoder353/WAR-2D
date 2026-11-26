@@ -134,11 +134,40 @@ public class PlannerTests
             Assert.That(math.dot(Footprint.VisualCenter(p.Anchor, p.Size) - (float2)home.Centre, top), Is.LessThan(0.5f), "production stands behind the HQ, away from the top lane");
     }
 
+    /// <summary>
+    /// A believed enemy force on the home region's top lane, a little way out (Hard sees all of it): Survive proposes Hold lane
+    /// there, whose turrets (and wall, for a walling style) the Builder executor places. Nothing else makes a Turtle turtle now
+    /// (v0.21.3: the timeline that built a style's defences unasked is gone). The sandbox's enemy never moves or fights.
+    /// </summary>
+    private static ThreatAxes.Axis ThreatenTheTopLane(AiSandbox world)
+    {
+        world.Run(31.0); // a replan: the axes from what it predicts
+        AiState state = world.Brain.Context.State;
+        int home = state.RegionAt(state.Home);
+        ThreatAxes.Axis axis = world.Brain.Board.Axes.Axes.First(a => a.Region == home);
+        float2 at = axis.Spot + axis.Dir * 12f;
+        for (int i = 0; i < 10; i++) world.AddUnit(world.Enemy, UnitType.Heavy, at + new float2(i % 4, i / 4));
+        world.RevealAll();
+        return axis;
+    }
+
+    /// <summary>Runs five seconds at a time to <paramref name="seconds"/>, the enemy kept in sight and the bank kept up (not a bottomless one).</summary>
+    private static void RunKeepingWatch(AiSandbox world, double seconds)
+    {
+        for (double t = 0; t < seconds; t += 5.0)
+        {
+            world.Resources = math.max(world.Resources, 3000f);
+            world.RevealAll();
+            world.Run(5.0);
+        }
+    }
+
     [Test]
     public void NothingButMinersIsPlacedOnACorridor()
     {
         AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Turtle);
-        world.Run(480.0);
+        ThreatenTheTopLane(world);
+        RunKeepingWatch(world, 480.0);
         Placement placement = world.Brain.Context.State.Placement;
         int checkedOnes = 0;
         foreach (AiBuilding b in world.Buildings.Where(b => b.OwnerId == world.Ai && b.Type != BuildingType.Miner && b.Type != BuildingType.Base))
@@ -155,15 +184,16 @@ public class PlannerTests
     {
         AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Turtle);
         ((IAiBrainDebug)world.Brain).DebugEnabled = true;
-        world.Run(600.0);
+        ThreatenTheTopLane(world);
+        RunKeepingWatch(world, 600.0);
         AiConfig ai = world.Brain.Context.Config;
         float reach = ai.Layout.DefenceReach + ai.Play.DefenceSpread + 4f;
         var own = world.Buildings.Where(b => b.OwnerId == world.Ai && b.Type != BuildingType.GunTurret && b.Type != BuildingType.Mine).ToList();
         var turrets = world.Buildings.Where(b => b.OwnerId == world.Ai && b.Type == BuildingType.GunTurret).ToList();
-        Assert.That(turrets, Is.Not.Empty, "a Turtle builds turrets");
+        Assert.That(turrets, Is.Not.Empty, "a threatened lane gets turrets");
+        BaseLayout home = world.Brain.Context.Layouts.Home;
         foreach (AiBuilding t in turrets)
         {
-            BaseLayout home = world.Brain.Context.Layouts.Home;
             var log = new System.Collections.Generic.List<AiLogLine>();
             ((IAiBrainDebug)world.Brain).ReadLog(0, AiLogKind.Place, 400, log);
             Assert.That(own.Min(b => math.distance((float2)b.Anchor, (float2)t.Anchor)), Is.LessThanOrEqualTo(reach),
@@ -173,7 +203,7 @@ public class PlannerTests
         }
     }
 
-    // ---------- phase 2: strategy and the timeline (§5, §6) ----------
+    // ---------- phase 2: the opening (§5, §6; v0.21.3: the opening Army of the Eliminate ambition) ----------
 
     [Test]
     public void EachStyleBuildsItsFirstProducerFirst()

@@ -50,6 +50,10 @@ public partial class MethodTests
         if (execs.HasFlag(Execs.Builder)) managers.Add(r.Builder = new BuilderManager());
         if (execs.HasFlag(Execs.Production)) managers.Add(r.Production = new ProductionManager());
         if (execs.HasFlag(Execs.Forces)) { managers.Add(r.Forces = new ForceCommander()); managers.Add(r.Army = new ArmyManager()); }
+        // OpeningDone is set for every brain now (after OpenSeconds of play, or its first producer and Miners): from then on its
+        // buildings' upkeep is held to BuildingUpkeepShare of its income, and a rig with no Miners has none, so a run past 180 s
+        // would refuse every building with upkeep. These runs are about the plans, not that share: it is lifted here.
+        r.World.Game.Ai.Policy.BuildingUpkeepShare = 1000f;
         r.World.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, managers.ToArray());
         r.World.Brain.SetDials(1f, 0f);
         var library = new MethodLibrary();
@@ -212,37 +216,87 @@ public partial class MethodTests
         Assert.That(r.World.Count(r.World.Ai, BuildingType.GunTurret, completeOnly: true), Is.EqualTo(expected), "a finished turret for each");
     }
 
-    [Test]
-    public void HoldLaneWallRunsToDoneWithTheLinesWallsUp()
+    /// <summary>
+    /// The lane's wall line and a turret side by side, run to Done with the Builder executor: a lane whose wall line the map drew
+    /// is used; else one is put on lane 0 directly (rock tiles on it made ground), as the shape test does.
+    /// </summary>
+    private static Objective RunHoldLaneWall(out Rig r, out WallLine line)
     {
-        // The lane's wall line and a turret side by side. A lane whose wall line the map drew is used; else one is put on lane 0
-        // directly (rock tiles on it made ground), as the shape test does.
-        Rig r = Rigged(Execs.Builder, 4, new HoldLaneWall());
-        r.World.Run(5.0);
-        BaseLayout home = r.Ai.Layouts.Home;
-        int lane = home.Walls.FindIndex(w => w != null && w.Span <= r.Ai.Config.Commander.MaxWallSpan);
-        WallLine line;
+        r = Rigged(Execs.Builder, 4, new HoldLaneWall());
+        Rig rig = r;
+        rig.World.Run(5.0);
+        BaseLayout home = rig.Ai.Layouts.Home;
+        int lane = home.Walls.FindIndex(w => w != null && w.Span <= rig.Ai.Config.Commander.MaxWallSpan);
         if (lane >= 0) line = home.Walls[lane];
         else
         {
             lane = 0;
             line = EnsureWall(home, 0, 8);
             foreach (int2 t in line.Tiles)
-                if (!TileRules.IsFloor(r.World.TileAt(t)) && !r.World.IsUsed(t)) r.World.SetTile(t, TileType.Ground);
-            r.World.Run(1.0);
+                if (!TileRules.IsFloor(rig.World.TileAt(t)) && !rig.World.IsUsed(t)) rig.World.SetTile(t, TileType.Ground);
+            rig.World.Run(1.0);
         }
         int2 at = home.Centre + (int2)math.round(home.LaneDirs[lane] * 12f);
-        int region = r.Ai.State.RegionAt(r.Ai.State.Home);
-        IMethod wall = Method(r.Ai, "HoldLane.Wall");
-        Assert.That(wall.Applies(r.Ai, new Objective { Kind = ObjectiveKind.HoldLane, Region = region, Lane = lane, At = at }), Is.True, "the lane has a wall line it may build");
-        ProposeUntilDone(r, ObjectiveKind.HoldLane, (ai, cm) => cm.Propose(ObjectiveKind.HoldLane, AmbitionKind.Survive, 1f, at, region, lane));
-        Objective o = RunToDone(r, ObjectiveKind.HoldLane, () => FinishWalls(r.World));
+        int region = rig.Ai.State.RegionAt(rig.Ai.State.Home);
+        IMethod wall = Method(rig.Ai, "HoldLane.Wall");
+        Assert.That(wall.Applies(rig.Ai, new Objective { Kind = ObjectiveKind.HoldLane, Region = region, Lane = lane, At = at }), Is.True, "the lane has a wall line it may build");
+        ProposeUntilDone(rig, ObjectiveKind.HoldLane, (ai, cm) => cm.Propose(ObjectiveKind.HoldLane, AmbitionKind.Survive, 1f, at, region, lane));
+        return RunToDone(rig, ObjectiveKind.HoldLane, () => FinishWalls(rig.World));
+    }
+
+    [Test]
+    public void HoldLaneWallRunsToDoneWithTheLinesWallsUp()
+    {
+        Objective o = RunHoldLaneWall(out Rig r, out WallLine line);
 
         AssertRanDone(o, ObjectiveKind.HoldLane, "HoldLane.Wall");
         Assert.That(o.Plan.Steps[0].IsWall, Is.True);
         Assert.That(line.Tiles.All(t => r.World.TileAt(t) == TileType.PlayerWall), Is.True, "every tile of the line is a wall");
-        if (o.Plan.Steps.Any(s => s.Kind == StepKind.Place && s.Building == BuildingType.GunTurret))
-            Assert.That(r.World.Count(r.World.Ai, BuildingType.GunTurret, completeOnly: true), Is.GreaterThanOrEqualTo(1), "and its turret stands");
+        // The lane's turret plot (or its spot) is free in a fresh rig, so the plan always has its turret step (v0.21.3 5.6 review).
+        Assert.That(o.Plan.Steps.Any(s => s.Kind == StepKind.Place && s.Building == BuildingType.GunTurret), Is.True, $"the plan has a turret step ({StepsOf(o)})");
+        Assert.That(r.World.Count(r.World.Ai, BuildingType.GunTurret, completeOnly: true), Is.GreaterThanOrEqualTo(1), "and its turret stands");
+    }
+
+    [Test]
+    public void AFinishedWallLinesDestroyedTileIsPutBackOnceSeen()
+    {
+        // v0.21.3 6.3: part 1's "a destroyed wall tile is put back", through the commander's wall (a finished line stays wanted
+        // while its region is held: the Builder manager's KeepFinishedWalls).
+        RunHoldLaneWall(out Rig r, out WallLine line);
+        AiSandbox world = r.World;
+        BuilderManager builder = r.Builder;
+        int2 tile = line.Tiles[line.Tiles.Count / 2];
+        Assert.That(world.TileAt(tile), Is.EqualTo(TileType.PlayerWall), "the line stands");
+        world.Run(2.0);
+        // A tile of it is destroyed.
+        world.SetTile(tile, TileType.Ground);
+        int before = world.Actions.Count;
+        world.Resources = math.max(world.Resources, 3000f);
+        world.Run(world.Game.Ai.Warpath.WallCheckSeconds + 2.0);
+        Assert.That(world.Actions.Skip(before).Any(a => a.Kind == AiActionKind.PlaceWall && a.Tile.Equals(tile) && a.To.Equals(tile)), Is.True,
+            $"it puts the tile back {tile} (lines {builder.WallsWanted}, missing {builder.WallTilesMissing}, rebuilt {builder.RebuiltWalls}, waiting {world.Brain.Budget.Pending}, walls placed since {string.Join(" ", world.Actions.Skip(before).Where(a => a.Kind == AiActionKind.PlaceWall).Select(a => $"{a.Tile}-{a.To}"))})");
+
+        // 2026-11-24: a destroyed tile out of sight isn't placed (the server would refuse it); a Builder goes to look.
+        world.SetTile(tile, TileType.PlayerWall, world.Ai);
+        world.Run(2.0);
+        world.SetTile(tile, TileType.Ground);
+        world.Blind.Add(tile);
+        int looks = builder.WallLooks;
+        before = world.Actions.Count;
+        world.Resources = math.max(world.Resources, 3000f);
+        // Its Builders may all be busy: a look takes a busy one once the line waited WallBuilderWaitSeconds.
+        world.Run(world.Game.Ai.Warpath.WallCheckSeconds + world.Game.Ai.Warpath.WallBuilderWaitSeconds + 2.0);
+        Assert.That(world.Actions.Skip(before).Any(a => a.Kind == AiActionKind.PlaceWall && a.Tile.Equals(tile)), Is.False, "no wall on a tile it can't see");
+        Assert.That(builder.WallTilesUnseen, Is.GreaterThan(0), "the unseen tile is counted");
+        AiContext ai = r.Ai;
+        Assert.That(builder.WallLooks > looks || builder.Lookers > 0 || ai.State.Builders.Any(i => ai.View.OwnUnits[i].HasOrder
+            && math.distance((float2)ai.View.OwnUnits[i].OrderGoal, (float2)tile) < 12f), Is.True,
+            $"a Builder goes to look (looks {builder.WallLooks} from {looks}, held {builder.Lookers}, unseen {builder.WallTilesUnseen}, idle {ai.State.IdleBuilders.Count} of {ai.State.Builders.Count})");
+        // Seen again, it is put back.
+        world.Blind.Remove(tile);
+        before = world.Actions.Count;
+        world.Run(world.Game.Ai.Warpath.WallCheckSeconds + 2.0);
+        Assert.That(world.Actions.Skip(before).Any(a => a.Kind == AiActionKind.PlaceWall && a.Tile.Equals(tile)), Is.True, "put back once seen");
     }
 
     [Test]
@@ -390,6 +444,7 @@ public partial class MethodTests
         AssertRanDone(o, ObjectiveKind.Strike, "Strike.Post");
         Assert.That(r.Forces.Formed.GetValueOrDefault(ForceKind.Post), Is.GreaterThanOrEqualTo(1), "a Post force was formed");
         Assert.That(reached, Is.True, "its force reached the choke");
+        Assert.That(r.Forces.PostsTaken, Is.InRange(1, r.Forces.Formed[ForceKind.Post]), "the force's arrival at its spot was counted once");
         Assert.That(r.World.Buildings.Any(b => b.Id == miner), Is.True, "a post only holds the ground: the Miner stands");
     }
 
@@ -450,6 +505,7 @@ public partial class MethodTests
         Assert.That(r.Forces.Formed.GetValueOrDefault(ForceKind.Raid), Is.GreaterThanOrEqualTo(1), "a force was formed for the expansion");
         Assert.That(r.Forces.Formed.GetValueOrDefault(ForceKind.Main), Is.GreaterThanOrEqualTo(1), "then the main force");
         Assert.That(r.Ai.Beliefs.Knows(miner), Is.False);
+        Assert.That(r.Army.Attacks, Is.GreaterThanOrEqualTo(1), "the Army executor ran an Attack");
     }
 
     [Test]
@@ -511,6 +567,7 @@ public partial class MethodTests
         Assert.That(DestroyBaseMethod.Walled(r.Ai, probe, null), Is.True, "walls all round their HQ");
         Assert.That(DestroyBaseMethod.BreachReady(r.Ai), Is.False, "no breaching units yet");
         bool breached = false;
+        double stoodSince = double.NaN, breachedAt = double.NaN; // when the force first stood at the wall (the breach stage), and the ring fell
         ProposeUntilDone(r, ObjectiveKind.DestroyBase, (ai, cm) =>
         {
             if (ai.Beliefs.Knows(target))
@@ -518,18 +575,29 @@ public partial class MethodTests
         });
         Objective o = RunToDone(r, ObjectiveKind.DestroyBase, () =>
         {
-            float2 middle = (float2)at + 0.5f;
-            if (!breached && r.World.Units.Any(u => u.OwnerId == r.World.Ai && u.Type != UnitType.Builder && math.distance(u.Position, middle) <= 14f)
-                && r.World.TileAt(at + new int2(5, 0)) == TileType.PlayerWall)
+            // The ring falls only once the force has stood at the wall for a few seconds (the Army executor's breach stage, "at the
+            // wall"), so the Attack on the wall tiles is exercised, not skipped by the ring going when the force is first near.
+            if (double.IsNaN(stoodSince) && r.Army.BreachStatus.Contains("at the wall")) stoodSince = r.World.Time;
+            if (!breached && !double.IsNaN(stoodSince) && r.World.Time - stoodSince >= 4.0 && r.World.TileAt(at + new int2(5, 0)) == TileType.PlayerWall)
             {
                 r.World.Ring(at, 5, TileType.Ground); // the breach: the ring falls
                 breached = true;
+                breachedAt = r.World.Time;
             }
             if (breached) Raze(r.World, r.World.Enemy);
         });
 
         AssertRanDone(o, ObjectiveKind.DestroyBase, "DestroyBase.Siege");
-        Assert.That(breached, Is.True, "its force reached the wall");
+        Assert.That(breached, Is.True, "its force stood at the wall");
+        Assert.That(r.Army.BreachesStarted, Is.GreaterThanOrEqualTo(1), "the Army executor planned a breach");
+        Assert.That(r.Army.Attacks, Is.GreaterThanOrEqualTo(1), "and ran its Attacks");
+        // Part 1's breach plan (a walled HQ: the wall first, then the HQ): attack-moves at the wall's tiles (one tile in or out of
+        // the ring of radius 5) before it fell, and at the HQ after.
+        int Chebyshev(int2 a, int2 b2) => math.cmax(math.abs(a - b2));
+        var orders = r.World.Actions.Select((a, i) => (a, t: r.World.ActionTimes[i])).Where(x => x.a.Kind == AiActionKind.Order && x.a.Order == OrderKind.AttackMove).ToList();
+        Assert.That(orders.Any(x => x.t <= breachedAt && Chebyshev(x.a.Tile, at) is 4 or 6), Is.True,
+            $"it attack-moved to the wall before it fell (orders {string.Join(" ", orders.Select(x => $"{x.t:0}s@{x.a.Tile}"))})");
+        Assert.That(orders.Any(x => x.t > breachedAt && Chebyshev(x.a.Tile, at) <= 2), Is.True, "and on to the HQ once the wall fell");
         Assert.That(r.World.Buildings.Any(b => b.Id == target), Is.False, "their HQ is gone");
         Assert.That(r.C.DoneByKind.GetValueOrDefault(ObjectiveKind.Capability), Is.GreaterThanOrEqualTo(1), "the Breach capability it waited for was made");
         Assert.That(o.Plan.Steps.Any(s => s.Kind == StepKind.Attack && s.Count > 0), Is.True, "it had an Attack on the wall tiles");

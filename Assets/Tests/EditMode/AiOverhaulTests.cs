@@ -8,7 +8,8 @@ using WAR2D.AiView;
 
 /// <summary>
 /// The AI overhaul (spec 2026-10-30): one policy plus handicaps, the brain's dice and variation, the two budget pools,
-/// the fight model, the kill ledger and enemy models, scored targets, raids and the strategy's reactions.
+/// the fight model, the kill ledger and enemy models and the upkeep planner. (Its raids and strategy tests went with those
+/// classes in v0.21.3: the commander's objectives are tested in CommanderLoopTests, MethodTests and MethodRunTests.)
 /// </summary>
 public class AiOverhaulTests
 {
@@ -312,7 +313,5 @@ public class AiOverhaulTests
         state.OpeningDone = false;
         Assert.That(state.MayAddBuildingUpkeep(roomLeft + 1000f), Is.True, "the opening is exempt");
     }
-
-    // ---------- §3.5, §4.3: raids and the strategy ----------
 
 }
