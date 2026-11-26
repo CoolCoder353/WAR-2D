@@ -134,11 +134,10 @@ function summarise(games) {
       unpaidSeconds: mean(seats.map((x) => x.unpaidSeconds || 0)),
       peakArmy: mean(seats.map((x) => x.peakArmy || 0)),
       firstAttackMinutes: mean(seats.filter((x) => x.firstAttackSeconds >= 0).map((x) => x.firstAttackSeconds / 60)),
-      // AI overhaul fields (absent in older results): attacks' trades, caution, raids, style switches (none since v0.21.3).
+      // AI overhaul fields (absent in older results): attacks' trades, caution, raids.
       caution: mean(seats.filter((x) => x.caution != null).map((x) => x.caution)),
       tradeRatio: (() => { const k = seats.reduce((n, x) => n + (x.killed || 0), 0), l = seats.reduce((n, x) => n + (x.lost || 0), 0); return l > 0 ? k / l : NaN; })(),
       raids: mean(seats.map((x) => x.raids || 0)),
-      switches: seats.reduce((n, x) => n + ((x.switches || []).length), 0),
       // v0.21 fields (absent in older results): the idle army clock, give-ups, and how much of what it earned it spent.
       hasV021: seats.some((x) => x.earned != null),
       idleMinutes: mean(seats.map((x) => (x.idleArmySeconds || 0) / 60)),
@@ -185,7 +184,7 @@ function summarise(games) {
         wallsWanted: sum('wallsWanted'), wallsFinished: sum('wallsFinished'), wallsRemoved: sum('wallsRemoved') / p3.length, wallTilesMissing: sum('wallTilesMissing'), wallTilesUnbuilt: sum('wallTilesUnbuilt'), wallTilesBlocked: sum('wallTilesBlocked'), wallsOverdue: sum('wallsOverdue'), wallsOverduePeak: sum('wallsOverduePeak') / p3.length, wallTilesRetried: sum('wallTilesRetried') / p3.length, wallOrdersDropped: sum('wallOrdersDropped') / p3.length, wallBlueprintsRested: sum('wallBlueprintsRested') / p3.length, wallTilesRefused: sum('wallTilesRefused') / p3.length, wallTilesUnseen: sum('wallTilesUnseen'), wallLooks: sum('wallLooks') / p3.length, wallBuildersEarly: sum('wallBuildersEarly') / p3.length, wallsKeptByGrace: sum('wallsKeptByGrace'),
         formed: Object.entries(formed).map(([k, v]) => `${k} ${(v / p3.length).toFixed(1)}`).join(', '),
         forecastsMade: sum('forecastsMade'), forecastHits: sum('forecastHits'), forecastAttacks: sum('forecastAttacks'), forecastLead: median(p3.filter((x) => x.forecastLead >= 0).map((x) => x.forecastLead)),
-        controlPerMinute: mean(p3.map((x) => (x.controlActions || 0) / x.minutes)), modelPicks: sum('modelPicks') / p3.length,
+        controlPerMinute: mean(p3.map((x) => (x.controlActions || 0) / x.minutes)),
         repeatFailures: sum('repeatFailures') / p3.length,
         stragglers: sum('stragglers') / p3.length, bleedRetreats: sum('bleedRetreats') / p3.length, repeatSkipped: sum('repeatOrdersSkipped') / p3.length,
         forecastTrusted: p3.filter((x) => x.forecastTrusted === true).length / p3.length,
@@ -203,13 +202,41 @@ function summarise(games) {
     seats: g.seats.map((x) => ({ difficulty: x.difficulty, style: x.style, last: parseMinute((x.timeline || []).slice(-1)[0]), log: (x.armyLog || []).slice(-1)[0] || '' })),
   }));
   return {
-    matches: games.length, sizes, met, rows, champion: championStats(games), guards: guardStats(games), strongerByStyle, mirrorByStyle, byDifficulty, caps,
+    matches: games.length, sizes, met, rows, champion: championStats(games), commander: commanderStats(games), guards: guardStats(games), strongerByStyle, mirrorByStyle, byDifficulty, caps,
     failures: {
       caps: fails.filter((g) => g.outcome === 'cap').length, draws: fails.filter((g) => g.outcome === 'draw').length,
       errors: fails.filter((g) => g.outcome === 'error').length, files: fails.map((g) => g.file.slice(0, -5)),
       // Why matches errored, most common first: [message, count].
       errorMessages: Object.entries(fails.filter((g) => g.outcome === 'error').reduce((m, g) => { const e = g.error || 'no message'; m[e] = (m[e] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]),
     },
+  };
+}
+
+/**
+ * v0.21.3 §10: the commander's readouts pooled over every seat that has them (older results lack the keys and count as
+ * none): objectives done / dropped at the deadline of those started, method switches and repairs a seat, step lateness
+ * p90 (median over seats that finished steps), projection fit failures a seat, and the mistakes by kind.
+ */
+function commanderStats(games) {
+  const p3 = games.flatMap((g) => g.seats.map((x) => x.part3).filter(Boolean));
+  const started = p3.reduce((n, x) => n + (Number(x.objectivesStarted ?? x.goalsStarted) || 0), 0);
+  const done = p3.reduce((n, x) => n + (Number(x.objectivesDone ?? x.goalsDone) || 0), 0);
+  const deadline = p3.reduce((n, x) => n + (Number((x.objectiveEnds || x.goalDrops || {}).Deadline) || 0), 0);
+  const kinds = {};
+  let mistakes = 0;
+  for (const x of p3) {
+    for (const [k, v] of Object.entries(x.mistakes || {})) { kinds[k] = (kinds[k] || 0) + v; mistakes += v; }
+  }
+  const mistakeSeats = p3.filter((x) => Object.keys(x.mistakes || {}).length > 0 || x.mistakesTotal > 0).length;
+  return {
+    seats: p3.length, started, done, deadline,
+    doneShare: started > 0 ? done / started : NaN, deadlineShare: started > 0 ? deadline / started : NaN,
+    switchesPerSeat: p3.length ? p3.reduce((n, x) => n + (Number(x.objectiveSwitches) || 0), 0) / p3.length : NaN,
+    repairsPerSeat: p3.length ? p3.reduce((n, x) => n + (Number(x.objectiveRepairs) || 0), 0) / p3.length : NaN,
+    latenessP90: median(p3.filter((x) => x.latenessP90 >= 0 && x.latenessSteps > 0).map((x) => x.latenessP90)),
+    latenessMean: mean(p3.filter((x) => x.latenessMean != null && x.latenessSteps > 0).map((x) => x.latenessMean)),
+    fitFailuresPerSeat: p3.some((x) => x.fitFailures != null) ? p3.reduce((n, x) => n + (Number(x.fitFailures) || 0), 0) / p3.length : NaN,
+    mistakes, mistakeSeats, topMistakes: Object.entries(kinds).sort((a, b) => b[1] - a[1]).slice(0, 3),
   };
 }
 
@@ -221,7 +248,7 @@ function summarise(games) {
 function championStats(games) {
   const finished = games.filter((g) => g.outcome === 'win');
   const wins = finished.filter((g) => g.seats.some((x) => !x.champion && x.won)).length;
-  return { matches: games.length, seated: games.filter((g) => g.seats.length).length, championSeen: games.filter((g) => g.seats.some((x) => x.champion)).length, wins, finished: finished.length, championWins: finished.filter((g) => g.seats.some((x) => x.champion && x.won)).length };
+  return { name: [...new Set(games.map((g) => g.champion).filter(Boolean))].join(', '), matches: games.length, seated: games.filter((g) => g.seats.length).length, championSeen: games.filter((g) => g.seats.some((x) => x.champion)).length, wins, finished: finished.length, championWins: finished.filter((g) => g.seats.some((x) => x.champion && x.won)).length };
 }
 
 /** The 95th percentile (nearest rank) of a list, NaN when empty. */
@@ -274,12 +301,20 @@ function formatBrief(s) {
     out.push(`  Builders (mean last): ${p3.map(([d, { part3: x }]) => `${d} ${x.builders.toFixed(1)} of ${x.builderTarget.toFixed(1)}`).join(' · ')}; expansions built/started ${p3.map(([d, { part3: x }]) => `${d} ${x.expBuilt}/${x.expStarted} (${pc(x.expStarted ? x.expBuilt / x.expStarted : NaN)}, dropped ${x.expDropped}, ${f0(x.startToPackage)} s; built of resolved ${pc(x.expBuilt + x.expDropped ? x.expBuilt / (x.expBuilt + x.expDropped) : NaN)}, seats standing ${pc(x.expStandBuilt + x.expStandDropped ? x.expStandBuilt / (x.expStandBuilt + x.expStandDropped) : NaN)}, going at the end ${x.expRunning || 0}, lost ${x.expLost || 0})`).join(' · ')}; at the end/seat: held, their Miners, forward bases, their producers ${p3.map(([d, { part3: x }]) => `${d} ${(x.expHeldNow ?? 0).toFixed(1)}, ${(x.expMiners ?? 0).toFixed(1)}, ${(x.fwdNow ?? 0).toFixed(1)}, ${(x.fwdProducers ?? 0).toFixed(1)}`).join(' · ')}`);
     out.push(`  Walls finished/wanted (last): ${p3.map(([d, { part3: x }]) => `${d} ${x.wallsFinished}/${x.wallsWanted} (${pc(x.wallsWanted ? x.wallsFinished / x.wallsWanted : NaN)}), removed/seat ${x.wallsRemoved.toFixed(1)}, tiles missing ${x.wallTilesMissing} (unbuilt ${x.wallTilesUnbuilt || 0}, blocked ${x.wallTilesBlocked || 0}), overdue (>3 min) ${x.wallsOverdue || 0}, peak overdue/seat ${(x.wallsOverduePeak || 0).toFixed(1)}; tiles/seat retried ${(x.wallTilesRetried || 0).toFixed(0)}, refused ${(x.wallTilesRefused || 0).toFixed(0)}, orders dropped ${(x.wallOrdersDropped || 0).toFixed(0)}, blueprints rested ${(x.wallBlueprintsRested || 0).toFixed(1)}; unseen at the end ${x.wallTilesUnseen || 0}; looks/seat ${(x.wallLooks || 0).toFixed(1)}, early Builders/seat ${(x.wallBuildersEarly || 0).toFixed(1)}, lines kept by grace ${x.wallsKeptByGrace || 0}`).join(' · ')}`);
     out.push(`  Forces formed/seat: ${p3.map(([d, { part3: x }]) => `${d} ${x.formed || 'none'}`).join(' · ')}`);
-    out.push(`  Forecasts hit/made, hit/attacks: ${p3.map(([d, { part3: x }]) => `${d} ${x.forecastHits}/${x.forecastsMade}, of attacks ${x.forecastHits}/${x.forecastAttacks || 0} (lead ${f0(x.forecastLead)} s)`).join(' · ')}; unit control/min ${p3.map(([d, { part3: x }]) => `${d} ${x.controlPerMinute.toFixed(1)}`).join(' · ')}; model picks/seat ${p3.map(([d, { part3: x }]) => `${d} ${x.modelPicks.toFixed(0)}`).join(' · ')}; repeat failures/seat ${p3.map(([d, { part3: x }]) => `${d} ${x.repeatFailures.toFixed(1)}`).join(' · ')}`);
+    out.push(`  Forecasts hit/made, hit/attacks: ${p3.map(([d, { part3: x }]) => `${d} ${x.forecastHits}/${x.forecastsMade}, of attacks ${x.forecastHits}/${x.forecastAttacks || 0} (lead ${f0(x.forecastLead)} s)`).join(' · ')}; unit control/min ${p3.map(([d, { part3: x }]) => `${d} ${x.controlPerMinute.toFixed(1)}`).join(' · ')}; repeat failures/seat ${p3.map(([d, { part3: x }]) => `${d} ${x.repeatFailures.toFixed(1)}`).join(' · ')}`);
     out.push(`  Army and orders/seat: stragglers let go ${p3.map(([d, { part3: x }]) => `${d} ${(x.stragglers ?? 0).toFixed(0)}`).join(' · ')}; bleeding retreats ${p3.map(([d, { part3: x }]) => `${d} ${(x.bleedRetreats ?? 0).toFixed(1)}`).join(' · ')}; repeat orders skipped (units) ${p3.map(([d, { part3: x }]) => `${d} ${(x.repeatSkipped ?? 0).toFixed(0)}`).join(' · ')}; forecasts trusted at the end ${p3.map(([d, { part3: x }]) => `${d} ${pc(x.forecastTrusted)}`).join(' · ')}`);
     out.push(`  Think ms (mean a think, top 4): ${p3.map(([d, { part3: x }]) => `${d} ${(x.managerMs || []).map(([k, v]) => `${k} ${v.toFixed(3)}`).join(', ')}`).join(' · ')}`);
     if (p3.some(([, { part3: x }]) => x.allySeats > 0)) out.push(`  Allies: ${p3.map(([d, { part3: x }]) => `${d} help ${x.allyHelp}, joined pushes ${x.allyJoined}, claim conflicts ${x.claimConflicts} (${x.allySeats} seats with allies)`).join(' · ')}`);
   }
   if (diff.some(([, x]) => x.hasV021)) out.push(`  Per seat: posts ${diff.map(([d, x]) => `${d} ${x.postsTaken.toFixed(1)}`).join(' · ')}; forward bases ${diff.map(([d, x]) => `${d} ${x.forwardBases.toFixed(1)}`).join(' · ')}; breaches ${diff.map(([d, x]) => `${d} ${x.breaches.toFixed(1)}`).join(' · ')}`);
+  const c = s.commander;
+  if (c && c.seats > 0 && c.started > 0) out.push(`  objectives: done ${pc(c.doneShare)}, dropped at deadline ${pc(c.deadlineShare)} (target < 20%), switches ${Number.isFinite(c.switchesPerSeat) ? c.switchesPerSeat.toFixed(1) : '–'} a seat, lateness p90 ${Number.isFinite(c.latenessP90) ? c.latenessP90.toFixed(0) + 's' : '–'}${Number.isFinite(c.fitFailuresPerSeat) ? `; repairs ${c.repairsPerSeat.toFixed(1)}, fit failures ${c.fitFailuresPerSeat.toFixed(1)} a seat` : ''}`);
+  if (c && c.mistakeSeats > 0) out.push(`  mistakes: ${c.mistakes} total (${c.mistakeSeats} seats), top ${c.topMistakes.map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
+  const ch = s.champion;
+  if (ch && ch.championSeen > 0 && ch.finished > 0) {
+    const [lo, hi] = wilson(ch.wins, ch.finished);
+    out.push(`  vs ${ch.name || 'champion'}: ${pct(ch.wins / ch.finished)} (95% ${pct(lo)}–${pct(hi)}; ${ch.wins}/${ch.finished} finished of ${ch.matches})`);
+  }
   const f = s.failures;
   if (f.files.length) out.push(`  Unfinished: ${f.caps} caps, ${f.draws} draws, ${f.errors} errors (${f.files.slice(0, 4).join(', ')}${f.files.length > 4 ? ', …' : ''})`);
   if (f.errorMessages.length) out.push(`  Errors: ${f.errorMessages.slice(0, 3).map(([e, n]) => `"${e}" ×${n}`).join(' · ')} (each match's log is kept in the results directory)`);

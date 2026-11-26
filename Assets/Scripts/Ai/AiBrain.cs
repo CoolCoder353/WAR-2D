@@ -248,7 +248,12 @@ namespace WAR2D.Ai
             return new System.Collections.Generic.Dictionary<string, object>
             {
                 ["objectivesStarted"] = Context.Commander?.Started ?? 0, ["objectivesDone"] = Context.Commander?.Finished ?? 0, ["objectivesDropped"] = Context.Commander?.Dropped ?? 0,
-                ["objectiveEnds"] = ObjectiveEnds(), ["objectiveStarts"] = ObjectiveStarts(),
+                ["objectiveEnds"] = ObjectiveEnds(), ["objectiveStarts"] = ObjectiveStarts(), ["objectivesDroppedByKind"] = DroppedKinds(),
+                // v0.21.3 §10: repairs, method switches, step lateness (finish against estimate, s), projection fit failures, mistakes by kind, the dials.
+                ["objectiveRepairs"] = Context.Commander?.Repairs ?? 0, ["objectiveSwitches"] = Context.Commander?.Switches ?? 0,
+                ["latenessMean"] = LatenessMean(), ["latenessP90"] = LatenessP90(), ["latenessSteps"] = Context.Commander?.StepLateness.Count ?? 0,
+                ["fitFailures"] = Context.Commander?.Projection?.Failures ?? 0,
+                ["mistakes"] = MistakeCounts(), ["mistakesTotal"] = Dice.Total, ["speed"] = Difficulty.Speed, ["mistakesDial"] = Difficulty.Mistakes, ["planSteps"] = Difficulty.PlanSteps,
                 ["builders"] = s.Builders.Count, ["builderTarget"] = s.BuilderTarget > 0 ? s.BuilderTarget : Difficulty.Builders, ["minerTarget"] = s.MinerTarget, ["claimedBuilders"] = s.ClaimedBuilders.Count,
                 ["expansionsStarted"] = eco?.ExpansionsStarted ?? 0, ["expansionsBuilt"] = eco?.ExpansionsBuilt ?? 0, ["expansionsDropped"] = eco?.ExpansionsDropped ?? 0, ["expansionsLost"] = eco?.ExpansionsLost ?? 0, ["takeRegionsRunning"] = takesRunning, ["eliminated"] = !s.HasHq,
                 ["expansionsHeldNow"] = s.HeldExpansions.Count, ["expansionMiners"] = expansionMiners, ["forwardBasesNow"] = s.ForwardRegions.Count, ["forwardProducers"] = forwardProducers,
@@ -322,6 +327,33 @@ namespace WAR2D.Ai
             var d = new System.Collections.Generic.Dictionary<string, int>();
             if (Context.Commander != null) foreach (var kv in Context.Commander.Ends) d[kv.Key.ToString()] = kv.Value;
             return d;
+        }
+
+        private System.Collections.Generic.Dictionary<string, int> DroppedKinds()
+        {
+            var d = new System.Collections.Generic.Dictionary<string, int>();
+            if (Context.Commander != null) foreach (var kv in Context.Commander.DroppedByKind) d[kv.Key.ToString()] = kv.Value;
+            return d;
+        }
+
+        /// <summary>Mean of the step lateness kept (seconds, -1 with none).</summary>
+        private double LatenessMean()
+        {
+            var l = Context.Commander?.StepLateness;
+            if (l == null || l.Count == 0) return -1.0;
+            double sum = 0;
+            foreach (float v in l) sum += v;
+            return System.Math.Round(sum / l.Count, 2);
+        }
+
+        /// <summary>90th percentile (nearest rank) of the step lateness kept (seconds, -1 with none).</summary>
+        private double LatenessP90()
+        {
+            var l = Context.Commander?.StepLateness;
+            if (l == null || l.Count == 0) return -1.0;
+            var s = new System.Collections.Generic.List<float>(l);
+            s.Sort();
+            return System.Math.Round(s[System.Math.Min(s.Count - 1, (int)System.Math.Ceiling(0.9 * s.Count) - 1)], 2);
         }
 
         private System.Collections.Generic.Dictionary<string, string> ObjectiveStarts()
