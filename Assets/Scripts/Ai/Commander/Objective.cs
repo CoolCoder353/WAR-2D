@@ -30,6 +30,8 @@ namespace WAR2D.Ai
         public float Strength;
         /// <summary>Army: the time it is wanted by.</summary>
         public double By = double.PositiveInfinity;
+        /// <summary>Army: only units of this producer (the opening's first producer, §4.3); None: the whole makeup.</summary>
+        public BuildingType Producer;
         /// <summary>How much the objective is worth.</summary>
         public float Value;
         /// <summary>When it was proposed.</summary>

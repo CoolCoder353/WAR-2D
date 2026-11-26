@@ -80,7 +80,8 @@ namespace WAR2D.Ai
         /// </summary>
         public Objective Propose(ObjectiveKind kind, AmbitionKind ambition, float value, int2 at, int region = -1, int lane = -1,
                                  int owner = 0, int target = 0, CapabilityKind capability = CapabilityKind.None, bool ally = false,
-                                 float strength = 0f, double by = double.PositiveInfinity, int parent = 0, string detail = "", bool joint = false)
+                                 float strength = 0f, double by = double.PositiveInfinity, int parent = 0, string detail = "", bool joint = false,
+                                 BuildingType producer = BuildingType.None)
         {
             long key = Objective.KeyOf(kind, region, lane, owner, target, capability, ally);
             if (proposed.TryGetValue(key, out Objective o))
@@ -88,14 +89,14 @@ namespace WAR2D.Ai
                 o.Joint |= joint;
                 if (value > o.Value)
                 {
-                    o.Value = value; o.Ambition = ambition; o.At = at; o.Strength = strength; o.By = by; o.Parent = parent; o.Detail = detail ?? "";
+                    o.Value = value; o.Ambition = ambition; o.At = at; o.Strength = strength; o.By = by; o.Parent = parent; o.Detail = detail ?? ""; o.Producer = producer;
                 }
                 return o;
             }
             o = new Objective
             {
                 Kind = kind, Ambition = ambition, Value = value, At = at, Region = region, Lane = lane, Owner = owner, Target = target,
-                Capability = capability, Ally = ally, Strength = strength, By = by, Parent = parent, Detail = detail ?? "", Joint = joint,
+                Capability = capability, Ally = ally, Strength = strength, By = by, Parent = parent, Detail = detail ?? "", Joint = joint, Producer = producer,
                 Proposed = context?.Now ?? 0, State = ObjectiveState.Proposed,
             };
             proposed[key] = o;
@@ -187,7 +188,7 @@ namespace WAR2D.Ai
                 o.Seen = proposed.TryGetValue(key, out Objective p);
                 if (o.Seen)
                 {
-                    o.Value = p.Value; o.Ambition = p.Ambition; o.At = p.At; o.Strength = p.Strength; o.By = p.By; o.Parent = p.Parent; o.Detail = p.Detail; o.Joint = p.Joint;
+                    o.Value = p.Value; o.Ambition = p.Ambition; o.At = p.At; o.Strength = p.Strength; o.By = p.By; o.Parent = p.Parent; o.Detail = p.Detail; o.Joint = p.Joint; o.Producer = p.Producer;
                     proposed.Remove(key);
                 }
                 bool complete = o.Plan != null && o.Plan.Complete;

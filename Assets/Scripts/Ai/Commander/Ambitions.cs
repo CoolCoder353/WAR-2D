@@ -714,8 +714,9 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// The opening's Army (§4.3): the style's first producer's units, <c>AttackArmySize</c> of them, by its
-        /// <c>FirstAttackSeconds</c>; its methods (Expand production first, by the style's method leaning) build the producer.
+        /// The opening's Army (§4.3): the style's first producer's units (<see cref="Objective.Producer"/>), <c>AttackArmySize</c>
+        /// of them, by its <c>FirstAttackSeconds</c>; its methods (Expand production first, by the style's method leaning) build
+        /// the producer.
         /// </summary>
         private void ProposeOpeningArmy(AiContext ai, CommanderManager c, AiState state, float value)
         {
@@ -734,7 +735,7 @@ namespace WAR2D.Ai
             if (openingUnit <= 0f) return;
             double by = (double.IsNaN(state.PlayingSince) ? ai.Now : state.PlayingSince) + ai.Style.FirstAttackSeconds;
             c.Propose(ObjectiveKind.Army, AmbitionKind.Eliminate, value, (int2)math.floor(state.Home), home,
-                      strength: openingUnit * math.max(1, ai.Style.AttackArmySize), by: by, detail: openingDetail);
+                      strength: openingUnit * math.max(1, ai.Style.AttackArmySize), by: by, detail: openingDetail, producer: first);
         }
     }
 }

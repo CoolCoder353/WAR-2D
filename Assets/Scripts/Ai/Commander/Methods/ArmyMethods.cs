@@ -116,11 +116,12 @@ namespace WAR2D.Ai
         /// type (in type order) with the count that carries its share of the mix (<see cref="Shares"/>); each count rounds up,
         /// so the strengths of the counts sum to at least <paramref name="strength"/>. Types with no producer (Builders) and
         /// no worth are left out; with <paramref name="producibleOnly"/> so are types whose producer it hasn't finished yet
-        /// (except <paramref name="extra"/>, a producer about to stand), and the rest carry the strength. Fills and returns
-        /// <paramref name="into"/> (a new list when null); empty when nothing qualifies.
+        /// (except <paramref name="extra"/>, a producer about to stand), and the rest carry the strength; with
+        /// <paramref name="only"/> (an Army's <see cref="Objective.Producer"/>) only that producer's types count. Fills and
+        /// returns <paramref name="into"/> (a new list when null); empty when nothing qualifies.
         /// </summary>
         public static List<(UnitType type, int count)> For(AiContext ai, int owner, float strength, List<(UnitType type, int count)> into = null,
-            bool producibleOnly = false, BuildingType extra = BuildingType.None)
+            bool producibleOnly = false, BuildingType extra = BuildingType.None, BuildingType only = BuildingType.None)
         {
             List<(UnitType type, int count)> result = into ?? new List<(UnitType type, int count)>(4);
             result.Clear();
@@ -130,7 +131,7 @@ namespace WAR2D.Ai
             float total = 0f;
             for (int t = 0; t < mix.Length; t++)
             {
-                if (!Eligible(ai, (UnitType)t, producibleOnly, extra)) mix[t] = 0f;
+                if (!Eligible(ai, (UnitType)t, producibleOnly, extra) || (only != BuildingType.None && ProducerOf((UnitType)t) != only)) mix[t] = 0f;
                 total += mix[t];
             }
             if (total <= 0f) return result;
@@ -207,13 +208,13 @@ namespace WAR2D.Ai
         public override string Name => "Army.Produce";
 
         /// <inheritdoc/>
-        public override bool Applies(AiContext ai, Objective o) => ArmyMakeup.For(ai, o.Owner, o.Strength, makeup, producibleOnly: true).Count > 0;
+        public override bool Applies(AiContext ai, Objective o) => ArmyMakeup.For(ai, o.Owner, o.Strength, makeup, producibleOnly: true, only: o.Producer).Count > 0;
 
         /// <inheritdoc/>
         public override Plan Build(AiContext ai, Objective o)
         {
             var p = new Plan(this);
-            foreach ((UnitType type, int count) in ArmyMakeup.For(ai, o.Owner, o.Strength, makeup, producibleOnly: true))
+            foreach ((UnitType type, int count) in ArmyMakeup.For(ai, o.Owner, o.Strength, makeup, producibleOnly: true, only: o.Producer))
                 Then(p, ProduceStep(ai, o, type, count), -1);
             return p;
         }
@@ -237,7 +238,7 @@ namespace WAR2D.Ai
         /// <inheritdoc/>
         public override bool Applies(AiContext ai, Objective o)
         {
-            ArmyMakeup.For(ai, o.Owner, o.Strength, makeup);
+            ArmyMakeup.For(ai, o.Owner, o.Strength, makeup, only: o.Producer);
             return makeup.Count > 0 && Capacity(ai, o, makeup) < o.Strength;
         }
 
@@ -245,11 +246,11 @@ namespace WAR2D.Ai
         public override Plan Build(AiContext ai, Objective o)
         {
             var p = new Plan(this);
-            ArmyMakeup.For(ai, o.Owner, o.Strength, makeup);
+            ArmyMakeup.For(ai, o.Owner, o.Strength, makeup, only: o.Producer);
             BuildingType producer = Needed(ai, makeup);
             if (producer == BuildingType.None) return p;
             // Only types whose producer stands or is the one placed (or already being built) get a Produce step.
-            ArmyMakeup.For(ai, o.Owner, o.Strength, makeup, producibleOnly: true, extra: producer);
+            ArmyMakeup.For(ai, o.Owner, o.Strength, makeup, producibleOnly: true, extra: producer, only: o.Producer);
             int place = -1;
             if (ai.State.BuildingCount[(int)producer] <= ai.State.CompleteCount[(int)producer])
             {
