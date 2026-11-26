@@ -140,7 +140,7 @@ public class CommanderLoopTests
     public void ADefendProposedAgainStartsAtOnceAfterEnding()
     {
         var (world, c, exec, _, _) = Setup();
-        exec.Result = StepState.Running; // its plan never completes: not proposed, it ends NoLongerNeeded
+        exec.Result = StepState.Running; // its plan never completes: not proposed, it ends Done (stall 1: its attack is over)
         c.Methods.Add(new FakeMethod { Name = "D", Kind = ObjectiveKind.Defend });
         bool attacked = true;
         c.Ambitions = new FakeAmbitions { Do = (ai, cm) => { if (attacked) cm.Propose(ObjectiveKind.Defend, AmbitionKind.Survive, 1f, new int2(10, 10)); } };
@@ -149,7 +149,7 @@ public class CommanderLoopTests
         attacked = false;
         world.Run(3.0); // round at 3.05: not proposed, ends
         Assert.False(c.Running(ObjectiveKind.Defend));
-        Assert.AreEqual(1, c.Ends.GetValueOrDefault(ObjectiveEnd.NoLongerNeeded));
+        Assert.AreEqual(1, c.Ends.GetValueOrDefault(ObjectiveEnd.Done));
         attacked = true;
         world.Run(3.0); // round at 6.05: proposed again, well inside RestSeconds
         Assert.True(c.Running(ObjectiveKind.Defend), "Defend always runs: its key never rests");

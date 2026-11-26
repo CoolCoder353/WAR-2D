@@ -165,8 +165,8 @@ namespace WAR2D.Ai
         /// <summary>
         /// The choose round: running objectives proposed again are seen (and take the new value); a complete plan ends Done
         /// unless its kind stays running while proposed (Hold lane, Defend), or it is an Army still proposed for more strength
-        /// than it holds (its plan is rebuilt, <see cref="Replan"/>); one not seen ends NoLongerNeeded unless committed. Then
-        /// the best proposals start:
+        /// than it holds (its plan is rebuilt, <see cref="Replan"/>); one not seen ends NoLongerNeeded unless committed, and a
+        /// Defend not seen ends Done (its alarm's quiet period is the attack beaten, §4.2). Then the best proposals start:
         /// Defend always, the rest while there is room, else by outscoring the weakest running objective that is past its
         /// commitment. A key that ended Done while proposed isn't started again until a round passes without it, unless it
         /// is an Army asking for more strength than it holds (stall 1: losses undo an Army's goal).
@@ -207,6 +207,8 @@ namespace WAR2D.Ai
                     End(ai, o, ObjectiveEnd.Done);
                     if (o.Seen) doneKeys.Add(key);
                 }
+                // v0.21.3 §4.2: a Defend no longer proposed (its alarm's quiet period passed) had its attack beaten.
+                else if (!o.Seen && o.Kind == ObjectiveKind.Defend) End(ai, o, ObjectiveEnd.Done);
                 else if (!o.Seen && !CommitHolds(ai, o)) End(ai, o, ObjectiveEnd.NoLongerNeeded);
             }
 

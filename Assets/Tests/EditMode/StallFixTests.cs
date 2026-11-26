@@ -153,4 +153,22 @@ public class StallFixTests
         Assert.That(c.StartedByKind[ObjectiveKind.Army], Is.EqualTo(1), "the Done rule still holds when nothing is short");
         Assert.That(c.Finished, Is.EqualTo(1));
     }
+
+    // ---- F4: a Defend no longer proposed ----
+
+    [Test]
+    public void ADefendNoLongerProposedEndsDone()
+    {
+        var (world, c, _, exec) = Loop(ObjectiveKind.Defend);
+        exec.Result = StepState.Running; // its beaten-wait never completes (the memory window outlasts the alarm)
+        bool attacked = true;
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => { if (attacked) cm.Propose(ObjectiveKind.Defend, AmbitionKind.Survive, 1f, new int2(10, 10)); } };
+        world.Run(1.0);
+        Assert.That(c.Running(ObjectiveKind.Defend), Is.True);
+        attacked = false; // the alarm's quiet period passed: the attack is over
+        world.Run(3.0);
+        Assert.That(c.Running(ObjectiveKind.Defend), Is.False);
+        Assert.That(c.Ends.GetValueOrDefault(ObjectiveEnd.Done), Is.EqualTo(1), "§4.2: a Defend is Done when the attack is beaten");
+        Assert.That(c.Ends.GetValueOrDefault(ObjectiveEnd.NoLongerNeeded), Is.Zero);
+    }
 }
