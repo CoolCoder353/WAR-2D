@@ -806,6 +806,8 @@ namespace Config
         public int PlaceRefusals = 3;
         /// <summary>v0.21.3 §6.4: seconds a Produce step waits with no producer of its type standing, being built or planned before it fails.</summary>
         public float ProducerWaitSeconds = 30f;
+        /// <summary>v0.21.3 §6.4: seconds of Playing during which the Scouting reflex sweeps the start sites for the first enemy bases (after that its Scout steps are the commander's).</summary>
+        public float OpeningScoutSeconds = 120f;
         /// <summary>
         /// Tiles past a region's radius that Builders claimed for it (an expansion, a Take region plan) may work in, and count
         /// as arrived within.

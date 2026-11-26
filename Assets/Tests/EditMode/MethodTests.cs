@@ -412,6 +412,42 @@ public class MethodTests
     }
 
     [Test]
+    public void KnowScoutRunsToDoneWithTheRealScoutingAndProductionExecutors()
+    {
+        // v0.21.3 §6.4 (Task 5.4): the commander, the real Scouting executor and Production: no Scout stands, so Production makes
+        // one; it walks to the far site, and the objective ends Done once the area is seen.
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        var scouting = new ScoutingManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, scouting, new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        var know = new MethodLibrary();
+        know.Add(new KnowScout());
+        c.Methods = know;
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        AiBuilding hqBuilding = world.Buildings.Single(b => b.Id == hq);
+        world.AddBuilding(world.Ai, BuildingType.Barracks, hqBuilding.Anchor + new int2(9, 0));
+        world.Resources = 5000f;
+        world.State = GameState.Playing;
+        world.ThinkNow();
+        int2 far = FarSite(world, world.Brain.Context);
+        Assert.That(world.Brain.Context.View.FogAt((float2)far + 0.5f), Is.Not.EqualTo(2), "the area is out of sight at the start");
+        Assert.That(scouting.Handles(StepKind.Scout), Is.True);
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f, far) };
+        double start = world.Time;
+        while (world.Time - start < 240.0 && c.Finished == 0) world.Run(1.0);
+
+        Objective o = c.All.FirstOrDefault(x => x.Kind == ObjectiveKind.Know);
+        Assert.That(o, Is.Not.Null, "the Know objective started");
+        string steps = o.Plan == null ? "no plan" : string.Join(", ", o.Plan.Steps.Select(s => $"{s.Kind} {s.State}"));
+        Assert.That(c.Finished, Is.EqualTo(1), $"done within 240 s of sandbox time ({o.State} {o.End}; {steps})");
+        Assert.That(o.End, Is.EqualTo(ObjectiveEnd.Done));
+        Assert.That(o.Plan.Method.Name, Is.EqualTo("Know.Scout"));
+        Assert.That(world.Count(world.Ai, UnitType.Scout), Is.GreaterThanOrEqualTo(1), "Production made a Scout");
+        Assert.That(world.Brain.Context.View.FogAt((float2)far + 0.5f), Is.GreaterThanOrEqualTo(1), "the area was seen");
+    }
+
+    [Test]
     public void ACommittedTakeRegionWhoseMinerCantBeAffordedEndsAtItsDeadlineAfterCommitMaxSeconds()
     {
         // v0.21.3 §6.1 (Task 5.1 fix): commitment keeps an objective past its deadline only for CommitMaxSeconds after it started.

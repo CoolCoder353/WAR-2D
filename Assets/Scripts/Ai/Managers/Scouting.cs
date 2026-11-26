@@ -6,20 +6,22 @@ using WAR2D.AiView;
 namespace WAR2D.Ai
 {
     /// <summary>
-    /// Scouting (spec §5.3, §6, plan Task 7): its difficulty's scouts (Scouts it asks Production for, or after
-    /// <c>ScoutAfterSeconds</c> its fastest fighting unit) share a route over the map plan's start sites and expansions
-    /// it hasn't explored, nearest next. Below <c>Insight</c> 0.3 it scouts once; otherwise it re-scouts every <c>RescoutSeconds</c> (longer at lower insight): the
-    /// enemy bases it knows and every site and expansion out of its sight now. Its Radar is the Builder manager's.
+    /// Scouting (v0.21.3 §6.4): the executor of the commander's Scout steps, and the opening sweep reflex. A Scout step sends
+    /// one of its own Scouts (an idle one, the nearest; with none it asks Production for one) to the step's area, and is Done
+    /// once the area is seen (a sighting of it newer than the step's first run, or its fog cell in sight now); Failed when the
+    /// Scout can't get there in <c>ScoutStopSeconds</c> on top of the walk. The commander's Know objectives pick what to look
+    /// at, nothing here does. The reflex: for the first <c>OpeningScoutSeconds</c> of Playing its Scouts (or, after
+    /// <c>ScoutAfterSeconds</c>, its fastest fighter) share one sweep over the start sites it hasn't explored, nearest next,
+    /// to find the first enemy bases. Its Radar is the Builder manager's.
     /// </summary>
-    public sealed class ScoutingManager : IAiManager
+    public sealed class ScoutingManager : IAiManager, IStepExecutor
     {
         private readonly List<int2> route = new List<int2>(32);
         private readonly List<int> ids = new List<int>(1);
         private int next;
         private bool firstRunDone, routeBuilt;
-        private double routeDoneAt = double.NegativeInfinity;
 
-        /// <summary>One scout: its unit, the route stop it runs to (-1: none yet), and when and where it was last ordered.</summary>
+        /// <summary>One sweep scout: its unit, the route stop it runs to (-1: none yet), and when and where it was last ordered.</summary>
         private struct ScoutRun
         {
             public int Id, Stop;
@@ -30,11 +32,114 @@ namespace WAR2D.Ai
         private readonly List<ScoutRun> scouts = new List<ScoutRun>(4);
         private readonly HashSet<int> alive = new HashSet<int>();
 
-        /// <summary>The route it runs now (tests read it).</summary>
+        /// <summary>One Scout step's account: the Scout it sent, since when the step runs, and its last order.</summary>
+        private sealed class StepRun
+        {
+            public int Scout;
+            public double Started, OrderedAt = double.NegativeInfinity;
+            public int2 Ordered = new int2(-1, -1);
+        }
+
+        private readonly Dictionary<int, StepRun> runs = new Dictionary<int, StepRun>(4);
+        private readonly HashSet<int> taken = new HashSet<int>();
+
+        /// <summary>The sweep's route (tests read it).</summary>
         public IReadOnlyList<int2> Route => route;
 
-        /// <summary>Its route's progress (dev reads): the next stop of the stops, and how many scouts run it.</summary>
-        public string Stops => $"{next}/{route.Count} x{scouts.Count}{(firstRunDone ? " done" : "")}";
+        /// <summary>Its sweep's progress (dev reads): the next stop of the stops, and how many scouts run it; then the Scout steps it runs.</summary>
+        public string Stops => $"{next}/{route.Count} x{scouts.Count}{(firstRunDone ? " done" : "")} steps {runs.Count}";
+
+        /// <summary>Scout steps that failed: their Scout couldn't get there in time (dev reads).</summary>
+        public int ScoutStepsFailed { get; private set; }
+
+        /// <summary>v0.21.3 §6.4: it carries out Scout steps.</summary>
+        public bool Handles(StepKind kind) => kind == StepKind.Scout;
+
+        /// <summary>
+        /// Carries a Scout step one think further: Done once its area is seen (a sighting newer than the step's first run, or
+        /// its fog cell visible now); else keeps one Scout (an idle one of its own, the nearest; Production is asked for one
+        /// when it has none) ordered to the area. Failed after <c>ScoutStopSeconds</c> past the walk there.
+        /// </summary>
+        public StepState Run(AiContext ai, Objective o, Step s)
+        {
+            TeamView view = ai.View;
+            AiState state = ai.State;
+            if (view == null || state == null || view.State != GameState.Playing || !state.HasHq) return StepState.Running;
+            if (s.Handle == 0) s.Handle = AiKeys.Of(AiKeys.Scout, o.Id, 0x100000 | ((o.Plan != null ? o.Plan.Steps.IndexOf(s) : 0) & 0xFFFFF));
+            if (!runs.TryGetValue(s.Handle, out StepRun r))
+            {
+                r = new StepRun { Started = ai.Now };
+                runs[s.Handle] = r;
+                if (double.IsNaN(s.Start)) s.Start = ai.Now;
+            }
+            float2 at = (float2)s.At + 0.5f;
+            if (ai.Board.LastSeenAt(s.At) > r.Started || view.FogAt(at) == 2)
+            {
+                runs.Remove(s.Handle);
+                s.Finish = ai.Now;
+                return StepState.Done;
+            }
+            int index = r.Scout != 0 ? IndexOf(view, r.Scout) : -1;
+            if (index < 0)
+            {
+                r.Scout = 0;
+                index = PickScout(view, state, at, s.Handle);
+                if (index < 0)
+                {
+                    // None idle: Production makes one (once a Barracks stands, and while none is queued).
+                    if (state.CompleteCount[(int)BuildingType.Barracks] > 0 && state.QueuedCount[(int)UnitType.Scout] == 0)
+                        state.RequestUnit(UnitType.Scout, AiPriority.Normal + 1f);
+                    return StepState.Running;
+                }
+                r.Scout = view.OwnUnits[index].Id;
+                r.OrderedAt = double.NegativeInfinity;
+            }
+            AiUnit u = view.OwnUnits[index];
+            state.Scouts.Add(u.Id);
+            UnitConfig config = state.UnitOf(u.Type);
+            float speed = config != null && config.MoveSpeed > 0f ? config.MoveSpeed : 4f;
+            if (ai.Now - r.Started > math.distance(u.Position, at) / speed + ai.Config.Play.ScoutStopSeconds + math.distance(state.Home, at) / speed)
+            {
+                runs.Remove(s.Handle);
+                ScoutStepsFailed++;
+                ai.Log.Add(ai.Now, AiLogKind.Order, "Scouting", s.Handle, s.At, () => $"scout {s.At.x},{s.At.y}: not reached in time, step failed");
+                return StepState.Failed;
+            }
+            bool same = r.Ordered.Equals(s.At);
+            if (!(same && (u.HasOrder || ai.Now - r.OrderedAt < ai.Config.Play.AssignSeconds)))
+            {
+                ids.Clear();
+                ids.Add(u.Id);
+                ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.Move, s.At), AiKeys.Of(AiKeys.Scout, u.Id));
+                r.Ordered = s.At;
+                r.OrderedAt = ai.Now;
+            }
+            return StepState.Running;
+        }
+
+        /// <summary>Lets go of a step: its Scout is free again (it stands where it is).</summary>
+        public void Release(AiContext ai, Objective o, Step s)
+        {
+            if (s.Handle != 0) runs.Remove(s.Handle);
+        }
+
+        /// <summary>The nearest own Scout, not another step's and not on the opening sweep; -1: none.</summary>
+        private int PickScout(TeamView view, AiState state, float2 at, int handle)
+        {
+            taken.Clear();
+            foreach (KeyValuePair<int, StepRun> e in runs) if (e.Key != handle && e.Value.Scout != 0) taken.Add(e.Value.Scout);
+            foreach (ScoutRun sweep in scouts) taken.Add(sweep.Id);
+            int best = -1;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < view.OwnUnits.Count; i++)
+            {
+                AiUnit u = view.OwnUnits[i];
+                if (u.Type != UnitType.Scout || taken.Contains(u.Id) || state.Responding.Contains(u.Id) || state.Raiders.Contains(u.Id)) continue;
+                float d = math.distancesq(u.Position, at);
+                if (d < bestD) { bestD = d; best = i; }
+            }
+            return best;
+        }
 
         public void Think(AiContext ai)
         {
@@ -42,18 +147,16 @@ namespace WAR2D.Ai
             AiState state = ai.State;
             state.Scouts.Clear();
             if (view.State != GameState.Playing || !state.HasHq) return;
+            foreach (StepRun r in runs.Values) if (r.Scout != 0) state.Scouts.Add(r.Scout);
             AiPlayConfig play = ai.Config.Play;
-            bool regular = ai.Difficulty.Scouting != AiScouting.Once;
-            if (firstRunDone && !regular) return;
+            // The opening sweep only: later scouting is the commander's Scout steps.
+            if (firstRunDone || state.PlayingSeconds >= ai.Config.Commander.OpeningScoutSeconds) { scouts.Clear(); return; }
 
             if (!routeBuilt || (next >= route.Count && !AnyRunning()))
             {
-                if (routeBuilt) { routeDoneAt = ai.Now; firstRunDone = true; routeBuilt = false; route.Clear(); ClearStops(); }
-                // v0.21 part 3 §10: an unsure forecast sends it out again early.
-                if (firstRunDone && (!regular || ai.Now - routeDoneAt < ai.Difficulty.RescoutSeconds) && !state.RescoutWanted) return;
-                state.RescoutWanted = false;
+                if (routeBuilt) { firstRunDone = true; routeBuilt = false; route.Clear(); ClearStops(); return; }
                 BuildRoute(ai, view, state);
-                if (route.Count == 0) { firstRunDone = true; routeDoneAt = ai.Now; return; }
+                if (route.Count == 0) { firstRunDone = true; return; }
             }
 
             FindScouts(ai, view, state);
@@ -111,36 +214,21 @@ namespace WAR2D.Ai
             return -1;
         }
 
-        /// <summary>The first run: start sites and expansions it hasn't explored. Later runs: known enemy bases, and every site out of sight now.</summary>
+        /// <summary>The opening sweep: the start sites it hasn't explored, nearest next from home.</summary>
         private void BuildRoute(AiContext ai, TeamView view, AiState state)
         {
             route.Clear();
             next = 0;
             routeBuilt = true;
             float own = view.HqClearRadius * 2f;
-            if (firstRunDone)
-                foreach (EnemyBase b in ai.Board.EnemyBases.Values) Add(b.Anchor, view.HqClearRadius);
             foreach (int2 site in view.HqSites)
             {
                 if (math.distance(site, state.Home) < own || TeammatePick(view, site)) continue;
-                byte fog = view.FogAt((float2)site + 0.5f);
-                if (firstRunDone ? fog != 2 : fog == 0) Add(site, view.HqClearRadius);
+                if (view.FogAt((float2)site + 0.5f) == 0) Add(site, view.HqClearRadius);
             }
-            sitesInRoute = route.Count;
-            foreach (AiRegion r in view.Regions)
-            {
-                if (!r.Expandable) continue; // v0.17: rich central areas are scouted like expansions
-                byte fog = view.FogAt((float2)r.Centre + 0.5f);
-                if (firstRunDone ? fog != 2 : fog == 0) Add(r.Centre, view.HqClearRadius);
-            }
-            // Nearest next, from home: the start sites first (where enemy bases are), then the expansions.
             float2 from = state.Home;
-            int sites = sitesInRoute;
-            SortNearestNext(0, sites, ref from);
-            SortNearestNext(sites, route.Count, ref from);
+            SortNearestNext(0, route.Count, ref from);
         }
-
-        private int sitesInRoute;
 
         /// <summary>Orders <see cref="route"/>[start, end) nearest next, starting from <paramref name="from"/>.</summary>
         private void SortNearestNext(int start, int end, ref float2 from)
@@ -189,7 +277,7 @@ namespace WAR2D.Ai
             for (int i = 0; i < view.OwnUnits.Count && scouts.Count < wanted; i++)
             {
                 AiUnit u = view.OwnUnits[i];
-                if (Has(u.Id)) continue;
+                if (Has(u.Id) || HeldByStep(u.Id)) continue;
                 if (u.Type == UnitType.Scout) { scouts.Add(new ScoutRun { Id = u.Id, Stop = -1 }); continue; }
                 if (u.Type == UnitType.Builder || u.Type == UnitType.Bomber) continue;
                 UnitConfig c = state.UnitOf(u.Type);
@@ -197,10 +285,16 @@ namespace WAR2D.Ai
             }
             int scoutUnits = 0;
             foreach (ScoutRun r in scouts) if (IndexOf(view, r.Id) is int i && i >= 0 && view.OwnUnits[i].Type == UnitType.Scout) scoutUnits++;
-            if (state.CompleteCount[(int)BuildingType.Barracks] > 0 && scoutUnits < wanted && state.QueuedCount[(int)UnitType.Scout] == 0)
+            if (state.CompleteCount[(int)BuildingType.Barracks] > 0 && scoutUnits < wanted && state.QueuedCount[(int)UnitType.Scout] == 0 && runs.Count == 0)
                 state.RequestUnit(UnitType.Scout, AiPriority.Normal + 1f);
             if (scouts.Count == 0 && fastest >= 0 && state.PlayingSeconds >= ai.Config.Play.ScoutAfterSeconds)
                 scouts.Add(new ScoutRun { Id = view.OwnUnits[fastest].Id, Stop = -1 });
+        }
+
+        private bool HeldByStep(int id)
+        {
+            foreach (StepRun r in runs.Values) if (r.Scout == id) return true;
+            return false;
         }
 
         private bool Has(int id)
