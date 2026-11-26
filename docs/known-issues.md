@@ -21,6 +21,8 @@ Not yet run: the EditMode and PlayMode suites (the owner runs them once after th
 | The champion `part3.xml` can't be played | **By design.** Part 3's managers are gone; it is a record, and part 3 is compared through its recorded bench (`part3k`). The first live champion, `v0213-0`, is saved after the switch-over |
 | The tuner's guards need the commander's readouts | **Open.** They read `part3.managerMs` and the expansion and wall counts from the bench brief; a renamed field reads as missing and the guard row is "unmeasured" (a rejection) |
 | A candidate that starts no expansions is rejected | **Accepted.** The guard on expansions built of started can't measure it, and guards fail closed |
+| A started wall line whose tile a building took is never finished | **Open** (found in the 2026-11-27 fix wave). `BuilderManager.WantWall` keeps a lane's line once any of its tiles stands (`laneLines`), even after a redrawn layout moves the line, so a tile under a building leaves that line a tile short for good and its Hold lane wall step never ends. The cause seen (a turret plot on the line) is fixed: lines are drawn before plots and a building step never takes a plot on a corridor. A building placed there some other way would still do it |
+| Fix wave after the first suite run (2026-11-27) | **Fixed.** A Defend had a deadline and was dropped mid-fight (22.5 s); short plans were dropped a bucket early; the opening Army ignored the first producer (a Turtle opened with a Heavy factory); a losing attack released by a plan check didn't retreat; turret plots could lie on wall lines; a config with no `<Brain>` threw. See the spec's §14 As built |
 
 ## AI walls in useless places, with gaps and stubs (owner report, 2026-11-23, on `release/v0.21-commander`)
 
