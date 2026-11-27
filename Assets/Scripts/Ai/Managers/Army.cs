@@ -186,8 +186,8 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// Every think: for each enemy HQ it believes in, the worth of its own units within <c>ArmyRadius</c> of it by what they
-        /// were doing (kept while any stood there); an HQ it no longer believes in whose owner is out of the match (an HQ that
+        /// Every think: for each enemy HQ it believes in, the worth of its own units within <see cref="HqWatchRadius"/> of it by
+        /// what they were doing (kept while any stood there); an HQ it no longer believes in whose owner is out of the match (an HQ that
         /// falls takes its player out) is credited to the last such snapshot when that is within <c>EventMemorySeconds</c>,
         /// else "unknown"; a belief dropped with its owner still in (a Stale one expiring) is no kill (review M6).
         /// </summary>
@@ -211,7 +211,7 @@ namespace WAR2D.Ai
                 ai.Log.Add(ai.Now, AiLogKind.Order, "Army", owner, default, () => $"enemy {owner}'s HQ fell: {shown}");
             }
             ForceCommander forces = ai.Brain?.Manager<ForceCommander>();
-            float r2 = ai.Config.Play.ArmyRadius * ai.Config.Play.ArmyRadius;
+            float radius = HqWatchRadius(ai), r2 = radius * radius;
             foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
             {
                 if (b.Type != BuildingType.Base || !view.IsEnemy(b.OwnerId)) continue;
@@ -227,6 +227,19 @@ namespace WAR2D.Ai
                 if (worth != null) hqNear[b.OwnerId] = (b.Id, ai.Now, worth);
                 else if (hqNear.TryGetValue(b.OwnerId, out var held) && held.hq != b.Id) hqNear.Remove(b.OwnerId);
             }
+        }
+
+        /// <summary>
+        /// Review R2-4 (a dev readout): how far from an enemy HQ's centre its units count as standing by it: the longest weapon
+        /// range of any unit type plus half the HQ's footprint, at least <c>ArmyRadius</c> (Artillery and Snipers kill an HQ
+        /// from beyond <c>ArmyRadius</c>, and the fall was "unknown" then).
+        /// </summary>
+        public static float HqWatchRadius(AiContext ai)
+        {
+            float longest = 0f;
+            foreach (UnitConfig u in ai.Game.Units.Values) longest = math.max(longest, u.Range);
+            float half = ai.Game.Buildings.TryGetValue(BuildingType.Base, out BuildingConfig hq) ? math.max(hq.Width, hq.Height) * 0.5f : 0f;
+            return math.max(ai.Config.Play.ArmyRadius, longest + half);
         }
 
         private static bool Out(TeamView view, int owner)

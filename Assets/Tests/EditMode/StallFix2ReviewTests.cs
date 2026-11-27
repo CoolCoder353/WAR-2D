@@ -351,8 +351,29 @@ public class StallFix2ReviewTests
             (11, new Dictionary<string, object> { ["hqNear"] = new Dictionary<string, string>(), ["hqKilledBy"] = new Dictionary<string, string> { ["7"] = "planned" }, ["hqKills"] = new Dictionary<string, int> { ["planned"] = 1 } }),
             (12, new Dictionary<string, object> { ["hqNear"] = new Dictionary<string, string>(), ["hqKilledBy"] = new Dictionary<string, string> { ["9"] = "raid" }, ["hqKills"] = new Dictionary<string, int> { ["raid"] = 3 } }),
         };
-        Assert.That(AiBench.HqKiller(7, others, out int seat), Is.EqualTo("planned"), "the seat that saw 7's HQ fall");
+        Assert.That(AiBench.HqKiller(7, 0, others, out int seat), Is.EqualTo("planned"), "the seat that saw 7's HQ fall");
         Assert.That(seat, Is.EqualTo(11));
+    }
+
+    /// <summary>
+    /// Review R2-4: the bench takes an HQ's killer from the server's last hit on it (GameCore.HqLastHitBy), and the kill from
+    /// that seat's brain only, not the first seat whose units stood by it.
+    /// </summary>
+    [Test]
+    public void TheBenchTakesAnHqsKillerFromItsLastHit()
+    {
+        Dictionary<string, object> Part(Dictionary<string, string> near) =>
+            new Dictionary<string, object> { ["hqNear"] = near, ["hqKilledBy"] = new Dictionary<string, string>() };
+        var others = new List<(int owner, Dictionary<string, object> part3)>
+        {
+            (11, Part(new Dictionary<string, string> { ["7"] = "raid" })),
+            (12, Part(new Dictionary<string, string> { ["7"] = "planned" })),
+            (13, Part(new Dictionary<string, string>())),
+        };
+        Assert.That(AiBench.HqKiller(7, 12, others, out int by), Is.EqualTo("planned"), "the seat that last hit it: its Main force stood by it");
+        Assert.That(by, Is.EqualTo(12));
+        Assert.That(AiBench.HqKiller(7, 13, others, out by), Is.EqualTo("unknown"), "its killer's brain had none of its units by it: not another seat's");
+        Assert.That(by, Is.EqualTo(13));
     }
 
     // ---- M7: the bench's last sample ----
@@ -544,5 +565,26 @@ public class StallFix2ReviewTests
             Assert.That(s.Needs.Strength, Is.EqualTo(need).Within(need * 1e-3f), $"{s.Kind} \"{s.Text}\" holds what the attack needs, {when}");
         }
         Assert.That(held, Is.GreaterThanOrEqualTo(3), "the Move and the two Attacks");
+    }
+
+    /// <summary>
+    /// Review R2-4 (bench readout): Artillery (range 36) that fire on their HQ from beyond <c>ArmyRadius</c> (14) are what
+    /// stood by it: the snapshot counts its units within the longest weapon range, so the fall isn't "unknown".
+    /// </summary>
+    [Test]
+    public void AnHqShelledFromBeyondTheArmyRadiusIsCreditedToTheShooters()
+    {
+        Rig r = Make(AiStyle.Balanced, 0);
+        float far = r.Ai.Config.Play.ArmyRadius + 8f;
+        Assume.That(r.Ai.Game.GetUnit(UnitType.Artillery).Range, Is.GreaterThan(far + 6f), "Artillery out-range the army radius");
+        float2 hq = (float2)r.At + 0.5f;
+        float2 away = math.normalize(r.Home - hq);
+        Units(r.World, r.World.Ai, UnitType.Artillery, 4, hq + away * far);
+        r.World.Run(3.0);
+        r.World.Buildings.RemoveAll(b => b.Id == r.Hq);
+        r.World.Eliminate(r.World.Enemy);
+        r.World.Run(3.0);
+        var by = Part3(r.World)["hqKilledBy"] as Dictionary<string, string>;
+        Assert.That(by?.GetValueOrDefault(r.World.Enemy.ToString()), Is.EqualTo("reflex"), "its Artillery in range of the HQ, in no force");
     }
 }

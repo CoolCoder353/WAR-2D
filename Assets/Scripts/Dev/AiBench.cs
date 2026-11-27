@@ -74,8 +74,9 @@ public sealed class AiBench : MonoBehaviour
         public string champion = "";
         public List<SeatResult> seats = new List<SeatResult>();
         /// <summary>
-        /// Stall 2 (G6): each HQ destroyed, by what of the other seats' units stood by it last (their brains' <c>hqNear</c>,
-        /// else the kill a brain counted): "planned" (a Destroy base's Main force), "raid", "defend", "reflex" or "unknown".
+        /// Stall 2 (G6): each HQ destroyed: by the owner that last hit it (the server's record, review R2-4), and what that
+        /// seat's units by it were doing (its brain's kill, else <c>hqNear</c>): "planned" (a Destroy base's Main force),
+        /// "raid", "defend", "reflex" or "unknown".
         /// </summary>
         public List<HqKill> hqKills = new List<HqKill>();
     }
@@ -266,7 +267,7 @@ public sealed class AiBench : MonoBehaviour
             others.Clear();
             foreach (AiSeat other in seats)
                 if (other != lost && bySeat[other].part3 != null) others.Add((other.OwnerId, bySeat[other].part3));
-            string category = HqKiller(lost.OwnerId, others, out int by);
+            string category = HqKiller(lost.OwnerId, core.HqLastHitBy(lost.OwnerId), others, out int by);
             result.hqKills.Add(new HqKill { loser = lost.OwnerId, by = by, category = category });
         }
         Finish(winners > 0 ? "win" : "draw", null);
@@ -275,23 +276,44 @@ public sealed class AiBench : MonoBehaviour
     private readonly List<(int owner, Dictionary<string, object> part3)> others = new List<(int, Dictionary<string, object>)>(4);
 
     /// <summary>
-    /// Stall 2 (G6): what destroyed <paramref name="loser"/>'s HQ, from the other seats' last <c>part3</c> status: the
-    /// seat whose brain saw it fall says what (<c>hqKilledBy</c>, per loser), else the seat whose units stood by it last
-    /// (<c>hqNear</c>: the match ends the tick the HQ falls, maybe before that brain thinks again); "unknown" when none
-    /// (review M6: never another loser's or a running total). <paramref name="by"/> is that seat's owner (0: none).
+    /// Stall 2 (G6): what destroyed <paramref name="loser"/>'s HQ, from the other seats' last <c>part3</c> status. Review
+    /// R2-4: the killer is the owner the server says last hit that HQ (<paramref name="lastHitBy"/>,
+    /// <see cref="GameCore.HqLastHitBy"/>), and the kill is what that seat's brain says its units by the HQ were doing
+    /// (<c>hqKilledBy</c>, per loser, else <c>hqNear</c>: the match ends the tick the HQ falls, maybe before that brain thinks
+    /// again; its units within the longest weapon range of the HQ, <see cref="WAR2D.Ai.ArmyManager.HqWatchRadius"/>):
+    /// "planned", "raid", "defend" or "reflex"; "unknown" when that seat's brain has neither. With no last hit recorded (0),
+    /// the first seat whose brain says so, as before. Never another loser's entry or a running total (review M6).
+    /// <paramref name="by"/> is the killer's owner (0: none).
     /// </summary>
-    internal static string HqKiller(int loser, IReadOnlyList<(int owner, Dictionary<string, object> part3)> others, out int by)
+    internal static string HqKiller(int loser, int lastHitBy, IReadOnlyList<(int owner, Dictionary<string, object> part3)> others, out int by)
     {
         by = 0;
         string key = loser.ToString();
-        foreach (string field in new[] { "hqKilledBy", "hqNear" })
+        if (lastHitBy != 0 && lastHitBy != loser)
+        {
+            by = lastHitBy;
             foreach ((int owner, Dictionary<string, object> p3) in others)
-                if (p3 != null && p3.TryGetValue(field, out object d) && d is Dictionary<string, string> byLoser && byLoser.TryGetValue(key, out string c))
+                if (owner == lastHitBy)
+                    foreach (string field in HqFields)
+                        if (Credited(p3, field, key, out string c)) return c;
+            return "unknown";
+        }
+        foreach (string field in HqFields)
+            foreach ((int owner, Dictionary<string, object> p3) in others)
+                if (Credited(p3, field, key, out string c))
                 {
                     by = owner;
                     return c;
                 }
         return "unknown";
+    }
+
+    private static readonly string[] HqFields = { "hqKilledBy", "hqNear" };
+
+    private static bool Credited(Dictionary<string, object> p3, string field, string loser, out string category)
+    {
+        category = null;
+        return p3 != null && p3.TryGetValue(field, out object d) && d is Dictionary<string, string> byLoser && byLoser.TryGetValue(loser, out category);
     }
 
     /// <summary>
