@@ -172,7 +172,10 @@ namespace Config
         public bool DefendsChokepoints;
         /// <summary>Gun turrets it puts up in front of its HQ early (from <c>EarlyTurretSeconds</c>), against an early rush.</summary>
         public int EarlyTurrets;
-        /// <summary>Income it needs per producer it already has before it adds another (0: the style's producers whatever its income); skipped while it banks.</summary>
+        /// <summary>
+        /// While money piles up but its upkeep has no room for another unit: income it needs per producer it already has
+        /// before it adds another, up to its style's (0: no limit). With upkeep room it isn't read.
+        /// </summary>
         public float IncomePerProducer;
         /// <summary>Producers it may add beyond its style's while money piles up (AI overhaul §3.3).</summary>
         public int ExtraProducers;
@@ -266,7 +269,7 @@ namespace Config
         public bool GiftsSurplus;
         /// <summary>Producers beyond the style's it may add while banking.</summary>
         public int ExtraProducers;
-        /// <summary>Income per producer it has before it adds another (0: none needed).</summary>
+        /// <summary>Income per producer it has before it adds another, read only while money piles up without upkeep room for another unit (0: no limit).</summary>
         public float IncomePerProducer;
         /// <summary>Balance it keeps back, in seconds of its upkeep shortfall.</summary>
         public float UpkeepReserveSeconds;

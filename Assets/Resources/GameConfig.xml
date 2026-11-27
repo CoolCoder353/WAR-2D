@@ -568,7 +568,7 @@
       <Peace>WhenLosingOrThirdParty</Peace>  <!-- when it accepts peace (every difficulty) -->
       <GiftsSurplus>1</GiftsSurplus>  <!-- gifts surplus to teammates (every difficulty) -->
       <ExtraProducers>20</ExtraProducers>            <!-- most producers beyond its style's while money piles up (the building upkeep share limits them first) -->
-      <IncomePerProducer>90</IncomePerProducer>      <!-- income per producer it has before it adds another (0: none); skipped while banking -->
+      <IncomePerProducer>90</IncomePerProducer>      <!-- while money piles up but its upkeep has no room for another unit: income per producer it has before it adds another, up to its style's (0: no limit) -->
       <UpkeepReserveSeconds>15</UpkeepReserveSeconds>
       <BuildingUpkeepShare>0.6</BuildingUpkeepShare> <!-- buildings costing upkeep may take this share of its projected income together -->
       <BankHigh>1500</BankHigh>                      <!-- a balance above this ... -->
