@@ -1163,14 +1163,24 @@ namespace WAR2D.Ai
             float cost = state.CostOf(type), upkeep = state.UpkeepOf(type);
             // A Miner adds no upkeep and pays for itself in seconds: it may use the upkeep reserve.
             bool earner = type == BuildingType.Miner && upkeep <= 0f;
-            if (earner ? !state.TrySpendEarner(cost) : !state.TrySpendBuilding(cost, upkeep))
+            bool reflex = o == producerOwner;
+            if (reflex && (!ProducerMayPay(ai, state, type) || !state.TrySpendBuilding(cost, upkeep)))
+            {
+                // The producer reflex is no plan's step (nothing reserved its money): its gate is checked at each payment, and
+                // a refusal counts like a refused placement, so a step whose money stopped piling up times out (review I3).
+                outcomes[0]++;
+                j.RetryAt = ai.Now + ai.Config.Play.SearchRetrySeconds;
+                if (++j.Refusals >= ai.Config.Commander.PlaceRefusals) return Fail(ai, o, s, "money no longer piling up");
+                return StepState.Running;
+            }
+            if (!reflex && (earner ? !state.TrySpendEarner(cost) : !state.TrySpendBuilding(cost, upkeep)))
             {
                 outcomes[state.Free < cost ? 0 : !state.MayAddUpkeep(upkeep) ? 1 : 2]++;
                 return StepState.Running;
             }
             // The producer reflex's payment goes on the think's ledger, its upkeep over the horizon too (review I2).
-            float charge = o == producerOwner ? ProducerCharge(ai, state, type) : 0f;
-            if (o == producerOwner) state.ChargeReflex(cost, charge);
+            float charge = reflex ? ProducerCharge(ai, state, type) : 0f;
+            if (reflex) state.ChargeReflex(cost, charge);
             float rotation = 0f;
             if (PlotFor(ai, o, s, type, out int2 anchor))
             {
@@ -1189,7 +1199,7 @@ namespace WAR2D.Ai
                 {
                     outcomes[5]++;
                     state.Release(cost, earner ? 0f : upkeep, building: !earner);
-                    if (o == producerOwner) state.ChargeReflex(-cost, -charge);
+                    if (reflex) state.ChargeReflex(-cost, -charge);
                     j.RetryAt = ai.Now + ai.Config.Play.SearchRetrySeconds;
                     Explore(ai, state, type, s.At, radius, s.Handle);
                     if (++j.Refusals >= ai.Config.Commander.PlaceRefusals) return Fail(ai, o, s, "no spot");
@@ -1508,8 +1518,7 @@ namespace WAR2D.Ai
                 return;
             }
             BuildingType next = NextProducer(ai, state);
-            if (next == BuildingType.None) return;
-            if (!(state.ReflexBudget >= ProducerCharge(ai, state, next))) return;
+            if (next == BuildingType.None || !ProducerMayPay(ai, state, next)) return;
             producerStep = new Step
             {
                 Kind = StepKind.Place, Building = next, At = (int2)math.floor(state.Home), Count = 1,
@@ -1522,22 +1531,51 @@ namespace WAR2D.Ai
         private static float ProducerCharge(AiContext ai, AiState state, BuildingType type) =>
             state.CostOf(type) + state.UpkeepOf(type) * ai.Config.Commander.GoalHorizonSeconds;
 
+        /// <summary>
+        /// The producer reflex's gate, checked when its step is made and again at each payment (stall 1 review I3; the step
+        /// may search over thinks while money stops piling up): money still piling up, a Builder, room for another producer
+        /// (<see cref="ProducerRoom"/>), its upkeep within the buildings' share, and its charge within the think's ledger.
+        /// </summary>
+        private bool ProducerMayPay(AiContext ai, AiState state, BuildingType type) =>
+            state.Banked && state.Builders.Count > 0 && ProducerRoom(ai, state, out _)
+            && state.MayAddBuildingUpkeep(state.UpkeepOf(type)) && state.ReflexBudget >= ProducerCharge(ai, state, type);
+
+        private double roomAt = double.NaN;
+        private bool roomOk;
+        private int roomExtra;
+
+        /// <summary>
+        /// Room for another producer this think (worked out once a think: the upkeep check may roll a slip): upkeep room for
+        /// a Tank, then up to <c>ExtraProducers</c> beyond the style's (<paramref name="extra"/>); else only while its income
+        /// carries one more (<c>IncomePerProducer</c> per producer it has, 0: no limit), up to the style's.
+        /// </summary>
+        private bool ProducerRoom(AiContext ai, AiState state, out int extra)
+        {
+            if (roomAt != ai.Now)
+            {
+                roomAt = ai.Now;
+                int producers = 0;
+                foreach (BuildingType t in ArmyMakeup.ProducerTypes) producers += state.BuildingCount[(int)t];
+                AiDifficultyConfig d = ai.Difficulty;
+                roomExtra = 0;
+                roomOk = d.IncomePerProducer <= 0f || state.Income >= d.IncomePerProducer * producers;
+                if (state.MayAddUpkeep(state.UpkeepOf(UnitType.Tank))) { roomOk = true; roomExtra = d.ExtraProducers; }
+            }
+            extra = roomExtra;
+            return roomOk;
+        }
+
         /// <summary>The producer type the reflex adds next (see <see cref="KeepProducers"/>), or None.</summary>
-        private static BuildingType NextProducer(AiContext ai, AiState state)
+        private BuildingType NextProducer(AiContext ai, AiState state)
         {
             if (!state.Banked || state.Builders.Count == 0) return BuildingType.None;
-            int producers = 0, styleProducers = 0;
+            int styleProducers = 0;
             foreach (BuildingType t in ArmyMakeup.ProducerTypes)
             {
                 if (state.BuildingCount[(int)t] > state.CompleteCount[(int)t]) return BuildingType.None; // one at a time
-                producers += state.BuildingCount[(int)t];
                 if (ai.Style.Producers.TryGetValue(t, out int w) && w > 0) styleProducers += w;
             }
-            AiDifficultyConfig d = ai.Difficulty;
-            int extra = 0;
-            bool affordable = d.IncomePerProducer <= 0f || state.Income >= d.IncomePerProducer * producers;
-            if (state.MayAddUpkeep(state.UpkeepOf(UnitType.Tank))) { affordable = true; extra = d.ExtraProducers; }
-            if (!affordable) return BuildingType.None;
+            if (!ProducerRoom(ai, state, out int extra)) return BuildingType.None;
             BuildingType next = BuildingType.None;
             float lowest = 1f;
             foreach (BuildingType t in ArmyMakeup.ProducerTypes)

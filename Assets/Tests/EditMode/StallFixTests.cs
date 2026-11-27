@@ -284,6 +284,38 @@ public class StallFixTests
 
     // ---- I3: the producer reflex's gate at each payment ----
 
+    /// <summary>
+    /// Review I3: the producer reflex's step is made while money piles up, and its search goes on over thinks (no free
+    /// production plot, one placement try a think). The bank then falls under <c>BankHigh</c>: its next payment is refused
+    /// by its gate, and three refusals time the step out. Before, each payment checked only what was free, the search went
+    /// on, and a producer was placed with the money gone.
+    /// </summary>
+    [Test]
+    public void TheProducerReflexChecksItsGateAtEachPaymentAndTimesOut()
+    {
+        var world = new AiSandbox(256, 5);
+        var builder = new BuilderManager();
+        world.Game.Ai.Play.PlacementTriesPerThink = 1;
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, builder, new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        int2 at = world.Buildings.Single(b => b.Id == hq).Anchor;
+        world.AddBuilding(world.Ai, BuildingType.Barracks, at + new int2(9, 0));
+        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)at + new float2(-4 + i, -4));
+        world.Resources = 50000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        int Producers() => ArmyMakeup.ProducerTypes.Sum(t => world.Count(world.Ai, t));
+        world.Run(5.0);
+        DropPlots(world);
+        world.Run(world.Brain.Context.Policy.BankSeconds);
+        Assert.That(Producers(), Is.EqualTo(1), "the test means something: the reflex's search is still going on");
+        world.Resources = 900f; // under BankHigh: money no longer piles up
+        world.Run(60.0);
+        Assert.That(Producers(), Is.EqualTo(1), "no producer placed once the money stopped piling up");
+        Assert.That(builder.PlaceStepsFailed, Is.GreaterThanOrEqualTo(1), "the refused payments timed the step out");
+    }
+
     // ---- M2: a counted region lost and taken again ----
 
     // ---- M3: a step that owes units already queued ----
