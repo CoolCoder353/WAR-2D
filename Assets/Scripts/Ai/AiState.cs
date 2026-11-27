@@ -176,6 +176,14 @@ namespace WAR2D.Ai
         /// and each claim's area (centre, radius). A claimed Builder takes no work outside its claim's area (<see cref="MayWork"/>).
         /// </summary>
         public readonly Dictionary<int, int> ClaimedBuilders = new Dictionary<int, int>();
+        /// <summary>Stall fix 3 (F6): claimed Builders that died, by claim (the objective's id negated), and in all (dev reads).</summary>
+        public readonly Dictionary<int, int> ClaimDeaths = new Dictionary<int, int>();
+        public int ClaimDeathsTotal;
+        /// <summary>
+        /// Stall fix 3 (F6): regions whose Take region ended at its deadline or for want of a method, until when they score 0
+        /// (<c>AvoidSeconds</c> after: the same region was tried again a minute later, and failed the same way).
+        /// </summary>
+        public readonly Dictionary<int, double> AvoidRegions = new Dictionary<int, double>();
         public readonly Dictionary<int, (float2 centre, float radius)> ClaimAreas = new Dictionary<int, (float2, float)>();
         /// <summary>
         /// v0.21.3 §6.4: regions a commander objective took (region → its objective id; 0 once that ended with the region

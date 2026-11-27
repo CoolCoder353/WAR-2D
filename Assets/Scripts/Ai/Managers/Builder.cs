@@ -913,6 +913,11 @@ namespace WAR2D.Ai
         private readonly Dictionary<int, double> minerRetryAt = new Dictionary<int, double>();
         private readonly HashSet<int> minerKeys = new HashSet<int>();
         private readonly Dictionary<int, double> claimSentAt = new Dictionary<int, double>();
+        /// <summary>Stall fix 3 (F6): when each ClaimBuilders step (by handle) began its current try.</summary>
+        private readonly Dictionary<int, double> claimSince = new Dictionary<int, double>();
+
+        /// <summary>Stall fix 3 (F6): ClaimBuilders steps that failed because their Builders didn't get there in time (dev reads).</summary>
+        public int ClaimFailures { get; private set; }
         private readonly Dictionary<int, double> noticedAt = new Dictionary<int, double>(); // Builder id -> when its idleness is noticed (Idle mistake)
         private readonly List<int> cancelIds = new List<int>(1), claimScratch = new List<int>(8);
         private int placeTries = -1;
@@ -972,6 +977,7 @@ namespace WAR2D.Ai
             {
                 if (ai.State != null) Unclaim(ai.State, ClaimOf(o));
                 claimSentAt.Remove(s.Handle);
+                claimSince.Remove(s.Handle);
                 o.Committed = false;
                 return;
             }
@@ -1018,10 +1024,13 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// ClaimBuilders: claims <c>Count</c> Builders for the objective (idle ones, nearest first, none looking at a wall
-        /// line) and walks the ones not there yet to the step's tile together. Done when <c>Count</c> of them are within the
-        /// claim area; failed when it has fewer Builders than that and can never queue enough (no HQ, or its difficulty's
-        /// most Builders is fewer); else running (the Builder need queues more). Claimed Builders take no work outside the
-        /// area until the objective ends; while it has any, the objective is committed (§6.1).
+        /// line) and walks the ones not there yet to the step's tile together (again, a claimed Builder whose order points
+        /// outside the area: stall fix 3, F6). Done when <c>Count</c> of them are within the claim area; failed when it has
+        /// fewer Builders than that and can never queue enough (no HQ, or its difficulty's most Builders is fewer), or when
+        /// they aren't all there by the walk (<c>Needs.Seconds</c>) × <c>MarchSlack</c> + <c>ScoutStopSeconds</c> from the
+        /// try's start (stall fix 3, F6: before, a claim that never got there held its objective, committed, until the cap);
+        /// else running (the Builder need queues more). Claimed Builders take no work outside the area until the objective
+        /// ends; while it has any, the objective is committed (§6.1).
         /// </summary>
         private StepState RunClaim(AiContext ai, Objective o, Step s)
         {
@@ -1045,7 +1054,7 @@ namespace WAR2D.Ai
                 if (!state.ClaimedBuilders.TryGetValue(u.Id, out int c) || c != claim) continue;
                 have++;
                 if (math.distancesq(u.Position, centre) <= area2) there++;
-                else if (!u.HasOrder && u.Work == 0) ids.Add(u.Id);
+                else if (u.Work == 0 && (!u.HasOrder || math.distancesq(u.OrderGoal, centre) > area2)) ids.Add(u.Id);
             }
             while (have < want)
             {
@@ -1067,7 +1076,18 @@ namespace WAR2D.Ai
                 else ids.Add(chosen.Id);
             }
             o.Committed = have > 0;
-            if (there >= want) return StepState.Done;
+            if (!claimSince.TryGetValue(s.Handle, out double since)) claimSince[s.Handle] = since = ai.Now;
+            if (there >= want) { claimSince.Remove(s.Handle); return StepState.Done; }
+            float budget = s.Needs.Seconds * math.max(1f, ai.Config.Play.MarchSlack) + ai.Config.Play.ScoutStopSeconds;
+            if (ai.Now - since > budget)
+            {
+                claimSince.Remove(s.Handle);
+                claimSentAt.Remove(s.Handle);
+                ClaimFailures++;
+                int haveNow = have, thereNow = there;
+                ai.Log.Add(ai.Now, AiLogKind.Order, "Builder", o.Id, s.At, () => $"claim of {o}: {thereNow} of {want} Builders there ({haveNow} claimed) after {budget:0} s, step failed");
+                return StepState.Failed;
+            }
             if (ids.Count > 0 && (!claimSentAt.TryGetValue(s.Handle, out double sent) || ai.Now - sent >= ai.Config.Play.AssignSeconds))
             {
                 int2 goal = state.GroundNear(centre, ClaimGroundRadius);
@@ -1076,8 +1096,32 @@ namespace WAR2D.Ai
                 if (ai.Log.Enabled) LogClaim(ai, o, ids.Count, goal);
             }
             bool never = !state.HasHq || math.max(ai.Difficulty.Builders, ai.Difficulty.MaxBuilders) < want;
-            if (have < want && state.Builders.Count + state.QueuedCount[(int)UnitType.Builder] < want && never) return StepState.Failed;
+            if (have < want && state.Builders.Count + state.QueuedCount[(int)UnitType.Builder] < want && never) { claimSince.Remove(s.Handle); return StepState.Failed; }
             return StepState.Running;
+        }
+
+        /// <summary>
+        /// Stall fix 3 (F6): what a ClaimBuilders step's Builders are doing, for the commander's deadline note: how many it holds,
+        /// how many stand in the area, how many of its claimed Builders died, and the nearest one's distance from the area.
+        /// </summary>
+        public string ClaimNote(AiContext ai, Objective o, Step s)
+        {
+            if (ai.View == null || ai.State == null) return "";
+            AiState state = ai.State;
+            int claim = ClaimOf(o), have = 0, there = 0;
+            float2 centre = (float2)s.At + 0.5f;
+            float area = ClaimRadius(ai, o), nearest = float.MaxValue;
+            foreach (int i in state.Builders)
+            {
+                AiUnit u = ai.View.OwnUnits[i];
+                if (!state.ClaimedBuilders.TryGetValue(u.Id, out int c) || c != claim) continue;
+                have++;
+                float d = math.distance(u.Position, centre);
+                if (d <= area) there++;
+                nearest = math.min(nearest, math.max(0f, d - area));
+            }
+            state.ClaimDeaths.TryGetValue(claim, out int dead);
+            return $"claimed {have}, there {there}, died {dead}{(have > 0 && there < have ? $", nearest {nearest:0} tiles out" : "")}";
         }
 
         /// <summary>
@@ -1428,6 +1472,7 @@ namespace WAR2D.Ai
                 foreach (int key in stale) jobs.Remove(key);
             }
             if (claimSentAt.Count > 64) claimSentAt.Clear();
+            if (claimSince.Count > 64) claimSince.Clear();
             if (wallSteps.Count > 0)
             {
                 stale.Clear();

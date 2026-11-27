@@ -11,8 +11,8 @@ namespace WAR2D.Ai
     public static class RegionScore
     {
         /// <summary>
-        /// Region <paramref name="index"/>'s score as an expansion: 0 when it isn't expandable or it believes an enemy
-        /// building there; else its gem worth over distance (<see cref="Gems"/>) over 1 + <c>SafetyWeight</c> × the enemy
+        /// Region <paramref name="index"/>'s score as an expansion: 0 when it isn't expandable, it believes an enemy building
+        /// there, or its last Take region was dropped (deadline, no method) within <c>AvoidSeconds</c>; else its gem worth over distance (<see cref="Gems"/>) over 1 + <c>SafetyWeight</c> × the enemy
         /// pressure on it (a style that holds its chokes cares twice as much). Claims (its own, its allies') are the
         /// caller's to filter.
         /// </summary>
@@ -24,6 +24,8 @@ namespace WAR2D.Ai
             if (index < 0 || index >= regions.Length) return 0f;
             AiRegion region = regions[index];
             if (!region.Expandable) return 0f;
+            // Stall fix 3 (F6): a region whose Take region was dropped at its deadline or for want of a method, for AvoidSeconds.
+            if (ai.State.AvoidRegions.TryGetValue(index, out double until) && ai.Now < until) return 0f;
             if (EnemyBuildingNear(ai, region.Centre, region.Radius)) return 0f;
             float score = Gems(region, math.distance(region.Centre, ai.State.Home), ai.Game.Resources.RichGemMultiplier, ai.Config.Play.ExpansionDistanceScale);
             // v0.21 §7.3: less where enemies are (a Turtle cares twice as much).

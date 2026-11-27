@@ -67,6 +67,8 @@ namespace WAR2D.Ai
                     sb.Append($" {s.Kind} {s.Text} {s.State}");
                     if (!double.IsNaN(s.Start)) sb.Append($" est {s.Start - ai.Now:0}..{s.Finish - ai.Now:0}s");
                     if (s.Fails > 0) sb.Append($" fails {s.Fails}");
+                    // Stall fix 3 (F6): a claim's Builders (held, there, died, how far the nearest is).
+                    if (s.Kind == StepKind.ClaimBuilders && ai.Brain?.Manager<BuilderManager>() is BuilderManager b) sb.Append($" ({b.ClaimNote(ai, o, s)})");
                     sb.Append(';');
                 }
             DeadlineNotes.Add(sb.ToString());

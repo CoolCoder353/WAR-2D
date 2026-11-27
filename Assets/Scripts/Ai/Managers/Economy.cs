@@ -183,7 +183,16 @@ namespace WAR2D.Ai
             releaseScratch.Clear();
             foreach (KeyValuePair<int, int> c in state.ClaimedBuilders)
                 if (!aliveIds.Contains(c.Key)) releaseScratch.Add(c.Key);
-            foreach (int id in releaseScratch) state.ClaimedBuilders.Remove(id);
+            foreach (int id in releaseScratch)
+            {
+                // Stall fix 3 (F6): counted by claim for the deadline note, and in all.
+                int claim = state.ClaimedBuilders[id];
+                state.ClaimDeaths.TryGetValue(claim, out int n);
+                state.ClaimDeaths[claim] = n + 1;
+                state.ClaimDeathsTotal++;
+                state.ClaimedBuilders.Remove(id);
+            }
+            if (state.ClaimDeaths.Count > 64) state.ClaimDeaths.Clear();
         }
 
         /// <summary>

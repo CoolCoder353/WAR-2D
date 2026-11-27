@@ -360,6 +360,9 @@ namespace WAR2D.Ai
                 DroppedByKind.TryGetValue(o.Kind, out int dk);
                 DroppedByKind[o.Kind] = dk + 1;
                 if (o.Kind != ObjectiveKind.Defend) resting[o.Key] = ai.Now + ai.Config.Commander.RestSeconds;
+                // Stall fix 3 (F6): a region dropped at its deadline or for want of a method scores 0 for AvoidSeconds.
+                if (o.Kind == ObjectiveKind.TakeRegion && o.Region >= 0 && (why == ObjectiveEnd.Deadline || why == ObjectiveEnd.NoMethod))
+                    ai.State.AvoidRegions[o.Region] = ai.Now + ai.Policy.AvoidSeconds;
                 ai.Log.Add(ai.Now, AiLogKind.Drop, Name, o.Id, o.At, () => $"drop {o}: {why}");
             }
         }
