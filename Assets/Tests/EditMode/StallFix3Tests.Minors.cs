@@ -36,4 +36,55 @@ public partial class StallFix3Tests
         Assert.That(ai.Board.LastSeenAt(tile), Is.GreaterThan(double.NegativeInfinity), "the tile was seen");
         Assert.That(ai.Board.ClearSeenAt(tile), Is.EqualTo(double.NegativeInfinity), "the tile is no site: no clearing record");
     }
+
+    // ---- Minor 2 and 3: the army near a place is counted per owner ----
+
+    /// <summary>
+    /// Review minor 3: in a free-for-all, a third player's army standing by an enemy's expansion is not that enemy's
+    /// defence: a strike on it (and Starve) counts only the target owner's units. Before, every enemy's units near it counted.
+    /// </summary>
+    [Test]
+    public void AThirdPlayersArmyByAnExpansionIsNotItsOwnersDefence()
+    {
+        var (world, ai) = Brain(AiStyle.Balanced);
+        int third = world.AddPlayer(11, 2);
+        int2 hqAt = FarSite(world, ai);
+        world.AddBuilding(world.Enemy, BuildingType.Base, hqAt);
+        int2[] away = AwaySites(world, ai, hqAt, 1);
+        world.AddBuilding(world.Enemy, BuildingType.Miner, away[0]);
+        Units(world, third, UnitType.Tank, 15, (float2)away[0] + new float2(4f, 4f));
+        world.SeeAll = true;
+        world.Run(2.0);
+        world.SeeAll = false;
+        world.Run(1.0);
+        Assert.That(StrikeMethod.ArmyNear(ai, away[0], third), Is.GreaterThan(0f), "the third player's Tanks were seen there");
+        Assert.That(StrikeMethod.ArmyNear(ai, away[0], world.Enemy), Is.EqualTo(0f), "and are not the expansion owner's");
+    }
+
+    // ---- Minor 4: a cell is forgotten only when it is all seen ----
+
+    /// <summary>
+    /// Review minor 4: an enemy army seen in a corner of a 16-tile cell is not forgotten when the cell's centre is in sight
+    /// but its corner isn't. Before, the centre's fog cell in sight with no enemy wiped the cell.
+    /// </summary>
+    [Test]
+    public void AnArmySeenInACellIsKeptWhileOnlyPartOfTheCellIsSeen()
+    {
+        var (world, ai) = Brain(AiStyle.Balanced);
+        int2 far = FarSite(world, ai);
+        int2 corner = (int2)math.floor((float2)far / 16f) * 16;
+        int2 at = corner + new int2(2, 2);
+        Units(world, world.Enemy, UnitType.Tank, 6, (float2)at);
+        world.SeeAll = true;
+        world.Run(2.0);
+        float2 q = (float2)at + 2f;
+        float seen = ai.Board.EnemySeenNear(q, 6f, ai.Board.EventMemorySeconds);
+        Assume.That(seen, Is.GreaterThan(0f), "the Tanks were seen");
+        for (int y = -2; y <= 3; y++)
+            for (int x = -2; x <= 5; x++)
+                world.Blind.Add(at + new int2(x, y)); // their corner goes out of sight; the cell's centre stays in sight
+        world.Run(1.0);
+        Assume.That(world.Sees(corner + new int2(8, 8)), Is.True, "the cell's centre is in sight");
+        Assert.That(ai.Board.EnemySeenNear(q, 6f, ai.Board.EventMemorySeconds), Is.EqualTo(seen), "the army seen there is kept");
+    }
 }

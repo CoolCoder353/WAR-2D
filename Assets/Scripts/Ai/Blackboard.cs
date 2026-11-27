@@ -224,10 +224,16 @@ namespace WAR2D.Ai
         /// </summary>
         public void UpdateModels(TeamView view, double playing, global::Config.AiPolicyConfig policy, global::Config.GameConfigData game)
         {
-            ObserveEnemyNear(view, game);
-            // ---- the kill ledger: what vanished since the last think ----
+            // ---- the kill ledger: what vanished since the last think (and, in the same pass, the army near a place) ----
             enemyUnitsNow.Clear();
-            foreach (AiUnit u in view.OtherUnits) if (view.IsEnemy(u.OwnerId)) enemyUnitsNow[u.Id] = (u.Type, u.Position);
+            nearNow.Clear();
+            foreach (AiUnit u in view.OtherUnits)
+            {
+                if (!view.IsEnemy(u.OwnerId)) continue;
+                enemyUnitsNow[u.Id] = (u.Type, u.Position);
+                if (u.Type != UnitType.Builder) AddNear(game, u);
+            }
+            KeepEnemyNear(view);
             // A unit that vanished counts as dead only when everywhere it could have walked since is in sight (else it left).
             float since = double.IsNaN(lastModelUpdate) ? 0f : (float)System.Math.Max(0.0, Now - lastModelUpdate);
             foreach (KeyValuePair<int, (UnitType Type, float2 At)> e in lastEnemyUnits)
@@ -388,9 +394,12 @@ namespace WAR2D.Ai
 
         /// <summary>Tiles a side of the cells the enemy army seen near a place is kept by.</summary>
         private const float NearCell = 16f;
-        private readonly Dictionary<long, (float Strength, double Time)> enemyNear = new Dictionary<long, (float, double)>();
-        private readonly Dictionary<long, float> nearNow = new Dictionary<long, float>();
-        private readonly List<long> nearScratch = new List<long>();
+        private readonly Dictionary<(int Owner, long Cell), (float Strength, double Time)> enemyNear = new Dictionary<(int, long), (float, double)>();
+        private readonly Dictionary<(int Owner, long Cell), float> nearNow = new Dictionary<(int, long), float>();
+        private readonly List<(int Owner, long Cell)> nearScratch = new List<(int, long)>();
+        private readonly Dictionary<long, bool> cellSeenNow = new Dictionary<long, bool>();
+        /// <summary>A fighting unit's worth by type (the config's, read once; <see cref="StrengthEstimate.Value"/>).</summary>
+        private float[] unitWorth;
 
         private static long NearKey(float2 p)
         {
@@ -401,41 +410,76 @@ namespace WAR2D.Ai
         private static float2 NearCentre(long key) => (new float2((int)(key >> 32), (int)(uint)key) + 0.5f) * NearCell;
 
         /// <summary>
-        /// Stall fix 3 (F5): the enemy fighting units it sees now, summed by strength per cell of <see cref="NearCell"/>
-        /// tiles; a cell keeps its last sum until <see cref="EventMemorySeconds"/> pass or it sees the cell again with none.
-        /// The army sighting keeps one centre per enemy, so an army spread between home and its expansions was nowhere near a
-        /// strike's target.
+        /// Stall fix 3 (F5): adds an enemy fighting unit seen now to its owner's sum in its cell of <see cref="NearCell"/>
+        /// tiles, by strength (<see cref="StrengthEstimate"/>: worth by health share, its type's worth read once).
+        /// Review minor 2: in the kill ledger's pass over the units it sees, not a second pass with a config lookup per unit.
         /// </summary>
-        private void ObserveEnemyNear(TeamView view, global::Config.GameConfigData game)
+        private void AddNear(global::Config.GameConfigData game, in AiUnit u)
         {
-            nearNow.Clear();
-            foreach (AiUnit u in view.OtherUnits)
+            if (unitWorth == null)
             {
-                if (!view.IsEnemy(u.OwnerId) || u.Type == UnitType.Builder) continue;
-                long k = NearKey(u.Position);
-                nearNow.TryGetValue(k, out float v);
-                nearNow[k] = v + StrengthEstimate.Of(game, u);
+                unitWorth = new float[typeCount];
+                for (int t = 0; t < unitWorth.Length; t++) unitWorth[t] = StrengthEstimate.Value(game, (UnitType)t);
             }
-            foreach (KeyValuePair<long, float> e in nearNow) enemyNear[e.Key] = (e.Value, Now);
+            int type = (int)u.Type;
+            float worth = (uint)type < (uint)unitWorth.Length ? unitWorth[type] : StrengthEstimate.Value(game, u.Type);
+            float share = u.MaxHealth > 0f ? math.saturate(u.Health / u.MaxHealth) : 1f;
+            var k = (u.OwnerId, NearKey(u.Position));
+            nearNow.TryGetValue(k, out float v);
+            nearNow[k] = v + worth * share;
+        }
+
+        /// <summary>
+        /// Stall fix 3 (F5): the enemy fighting units it sees now, summed by strength per owner and cell of
+        /// <see cref="NearCell"/> tiles (<see cref="AddNear"/>); a cell keeps an owner's last sum until
+        /// <see cref="EventMemorySeconds"/> pass or the whole cell is seen with none of theirs there (review minor 4: its centre
+        /// in sight is not enough, the army may stand in the part not seen). The army sighting keeps one centre per enemy, so an
+        /// army spread between home and its expansions was nowhere near a strike's target.
+        /// </summary>
+        private void KeepEnemyNear(TeamView view)
+        {
+            foreach (KeyValuePair<(int Owner, long Cell), float> e in nearNow) enemyNear[e.Key] = (e.Value, Now);
             nearScratch.Clear();
-            foreach (KeyValuePair<long, (float Strength, double Time)> e in enemyNear)
+            cellSeenNow.Clear();
+            foreach (KeyValuePair<(int Owner, long Cell), (float Strength, double Time)> e in enemyNear)
             {
                 if (nearNow.ContainsKey(e.Key)) continue;
-                if (Now - e.Value.Time > EventMemorySeconds || view.FogAt(NearCentre(e.Key)) == 2) nearScratch.Add(e.Key);
+                if (Now - e.Value.Time > EventMemorySeconds) { nearScratch.Add(e.Key); continue; }
+                long cell = e.Key.Cell;
+                if (!cellSeenNow.TryGetValue(cell, out bool seen)) cellSeenNow[cell] = seen = CellSeen(view, cell);
+                if (seen) nearScratch.Add(e.Key);
             }
-            foreach (long k in nearScratch) enemyNear.Remove(k);
+            foreach ((int, long) k in nearScratch) enemyNear.Remove(k);
+        }
+
+        /// <summary>True when every fog cell of a <see cref="NearCell"/>-tile cell (on the map) is in sight now; its centre first.</summary>
+        private static bool CellSeen(TeamView view, long cell)
+        {
+            float2 c = NearCentre(cell);
+            if (view.FogAt(c) != 2) return false;
+            float f = view.FogCellSize;
+            if (f <= 0f) return true;
+            float2 lo = c - NearCell * 0.5f;
+            for (float y = lo.y + f * 0.5f; y < lo.y + NearCell; y += f)
+                for (float x = lo.x + f * 0.5f; x < lo.x + NearCell; x += f)
+                {
+                    if (x < 0f || y < 0f || x >= view.Width || y >= view.Height) continue;
+                    if (view.FogAt(new float2(x, y)) != 2) return false;
+                }
+            return true;
         }
 
         /// <summary>
         /// Stall fix 3 (F5): the strength of the enemy fighting units it saw within <paramref name="radius"/> of
         /// <paramref name="at"/> in the last <paramref name="memory"/> seconds (by cells of <see cref="NearCell"/> tiles, each as
-        /// last seen).
+        /// last seen): <paramref name="owner"/>'s only (review minor 3: in a free-for-all a third player's army passing by is
+        /// not the target's defence), every enemy's with 0.
         /// </summary>
-        public float EnemySeenNear(float2 at, float radius, double memory)
+        public float EnemySeenNear(float2 at, float radius, double memory, int owner = 0)
         {
             float reach = radius + NearCell * 0.71f, sum = 0f;
-            foreach (KeyValuePair<long, (float Strength, double Time)> e in enemyNear)
-                if (Now - e.Value.Time <= memory && math.distancesq(NearCentre(e.Key), at) <= reach * reach) sum += e.Value.Strength;
+            foreach (KeyValuePair<(int Owner, long Cell), (float Strength, double Time)> e in enemyNear)
+                if ((owner == 0 || e.Key.Owner == owner) && Now - e.Value.Time <= memory && math.distancesq(NearCentre(e.Key.Cell), at) <= reach * reach) sum += e.Value.Strength;
             return sum;
         }
 

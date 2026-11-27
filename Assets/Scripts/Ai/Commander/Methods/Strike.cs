@@ -59,11 +59,12 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Stall fix 3 (F5): the enemy army it saw within <c>DefendRadius</c> of a target in the last <c>EventMemorySeconds</c>
-        /// (<see cref="Blackboard.EnemySeenNear"/>), as misjudged for <paramref name="owner"/>.
+        /// (<see cref="Blackboard.EnemySeenNear"/>): <paramref name="owner"/>'s units only (review minor 3; 0: any enemy's), as
+        /// misjudged for them.
         /// </summary>
         public static float ArmyNear(AiContext ai, int2 target, int owner)
         {
-            float near = ai.Board.EnemySeenNear((float2)target + 0.5f, ai.Config.Play.DefendRadius, ai.Board.EventMemorySeconds);
+            float near = ai.Board.EnemySeenNear((float2)target + 0.5f, ai.Config.Play.DefendRadius, ai.Board.EventMemorySeconds, owner);
             return owner != 0 ? near * ai.Beliefs.TheirFactor(owner, near) : near;
         }
 
