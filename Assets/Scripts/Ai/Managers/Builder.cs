@@ -913,8 +913,10 @@ namespace WAR2D.Ai
         private readonly Dictionary<int, double> minerRetryAt = new Dictionary<int, double>();
         private readonly HashSet<int> minerKeys = new HashSet<int>();
         private readonly Dictionary<int, double> claimSentAt = new Dictionary<int, double>();
-        /// <summary>Stall fix 3 (F6): when each ClaimBuilders step (by handle) began its current try.</summary>
+        /// <summary>Stall fix 3 (F6): when each ClaimBuilders step (by handle) began its current try (once it held all its Builders: review minor 6).</summary>
         private readonly Dictionary<int, double> claimSince = new Dictionary<int, double>();
+        /// <summary>Review minor 7: when each ClaimBuilders step (by handle) last ran, so housekeeping drops only stale entries.</summary>
+        private readonly Dictionary<int, double> claimRan = new Dictionary<int, double>();
 
         /// <summary>Stall fix 3 (F6): ClaimBuilders steps that failed because their Builders didn't get there in time (dev reads).</summary>
         public int ClaimFailures { get; private set; }
@@ -978,6 +980,7 @@ namespace WAR2D.Ai
                 if (ai.State != null) Unclaim(ai.State, ClaimOf(o));
                 claimSentAt.Remove(s.Handle);
                 claimSince.Remove(s.Handle);
+                claimRan.Remove(s.Handle);
                 o.Committed = false;
                 return;
             }
@@ -1028,7 +1031,8 @@ namespace WAR2D.Ai
         /// outside the area: stall fix 3, F6). Done when <c>Count</c> of them are within the claim area; failed when it has
         /// fewer Builders than that and can never queue enough (no HQ, or its difficulty's most Builders is fewer), or when
         /// they aren't all there by the walk (<c>Needs.Seconds</c>) × <c>MarchSlack</c> + <c>ScoutStopSeconds</c> from the
-        /// try's start (stall fix 3, F6: before, a claim that never got there held its objective, committed, until the cap);
+        /// try's start, the first think it holds them all (stall fix 3, F6: before, a claim that never got there held its
+        /// objective, committed, until the cap; review minor 6);
         /// else running (the Builder need queues more). Claimed Builders take no work outside the area until the objective
         /// ends; while it has any, the objective is committed (§6.1).
         /// </summary>
@@ -1076,12 +1080,17 @@ namespace WAR2D.Ai
                 else ids.Add(chosen.Id);
             }
             o.Committed = have > 0;
-            if (!claimSince.TryGetValue(s.Handle, out double since)) claimSince[s.Handle] = since = ai.Now;
-            if (there >= want) { claimSince.Remove(s.Handle); return StepState.Done; }
+            claimRan[s.Handle] = ai.Now;
+            if (there >= want) { claimSince.Remove(s.Handle); claimRan.Remove(s.Handle); return StepState.Done; }
+            // Review minor 6: the try's clock starts once it holds all its Builders: waiting for one to be made or come free
+            // spends none of the walk's budget (a claim on a busy economy failed for want of an idle Builder).
+            bool timed = claimSince.TryGetValue(s.Handle, out double since);
+            if (!timed && have >= want) { claimSince[s.Handle] = since = ai.Now; timed = true; }
             float budget = s.Needs.Seconds * math.max(1f, ai.Config.Play.MarchSlack) + ai.Config.Play.ScoutStopSeconds;
-            if (ai.Now - since > budget)
+            if (timed && ai.Now - since > budget)
             {
                 claimSince.Remove(s.Handle);
+                claimRan.Remove(s.Handle);
                 claimSentAt.Remove(s.Handle);
                 ClaimFailures++;
                 int haveNow = have, thereNow = there;
@@ -1096,7 +1105,7 @@ namespace WAR2D.Ai
                 if (ai.Log.Enabled) LogClaim(ai, o, ids.Count, goal);
             }
             bool never = !state.HasHq || math.max(ai.Difficulty.Builders, ai.Difficulty.MaxBuilders) < want;
-            if (have < want && state.Builders.Count + state.QueuedCount[(int)UnitType.Builder] < want && never) { claimSince.Remove(s.Handle); return StepState.Failed; }
+            if (have < want && state.Builders.Count + state.QueuedCount[(int)UnitType.Builder] < want && never) { claimSince.Remove(s.Handle); claimRan.Remove(s.Handle); return StepState.Failed; }
             return StepState.Running;
         }
 
@@ -1462,6 +1471,15 @@ namespace WAR2D.Ai
             state.ClaimAreas.Remove(claim);
         }
 
+        /// <summary>Review minor 7: drops a claim table's entries for ClaimBuilders steps that haven't run for <see cref="JobForgetSeconds"/>.</summary>
+        private void PruneClaims(AiContext ai, Dictionary<int, double> table)
+        {
+            stale.Clear();
+            foreach (int key in table.Keys)
+                if (!claimRan.TryGetValue(key, out double ran) || ai.Now - ran > JobForgetSeconds) stale.Add(key);
+            foreach (int key in stale) table.Remove(key);
+        }
+
         /// <summary>Placement jobs and wall steps whose step hasn't run for <see cref="JobForgetSeconds"/> (its plan ended unreleased), and parked blueprints no step adopted in that time, are forgotten.</summary>
         private void PruneJobs(AiContext ai)
         {
@@ -1471,8 +1489,11 @@ namespace WAR2D.Ai
                 foreach (KeyValuePair<int, PlaceJob> j in jobs) if (ai.Now - j.Value.LastRun > JobForgetSeconds) stale.Add(j.Key);
                 foreach (int key in stale) jobs.Remove(key);
             }
-            if (claimSentAt.Count > 64) claimSentAt.Clear();
-            if (claimSince.Count > 64) claimSince.Clear();
+            // Review minor 7: safety nets that shouldn't fire; when they do, only the entries of claims not run lately go
+            // (clearing them all restarted every live claim's clock).
+            if (claimSentAt.Count > 64) PruneClaims(ai, claimSentAt);
+            if (claimSince.Count > 64) PruneClaims(ai, claimSince);
+            if (claimRan.Count > 64) PruneClaims(ai, claimRan);
             if (wallSteps.Count > 0)
             {
                 stale.Clear();

@@ -192,7 +192,15 @@ namespace WAR2D.Ai
                 state.ClaimDeathsTotal++;
                 state.ClaimedBuilders.Remove(id);
             }
-            if (state.ClaimDeaths.Count > 64) state.ClaimDeaths.Clear();
+            // Review minor 7: a safety net that shouldn't fire; when it does, only the counts of claims no longer live go
+            // (clearing them all zeroed the "died" of live claims' deadline notes).
+            if (state.ClaimDeaths.Count > 64)
+            {
+                releaseScratch.Clear();
+                foreach (int claim in state.ClaimDeaths.Keys)
+                    if (!state.ClaimAreas.ContainsKey(claim) && !state.ClaimedBuilders.ContainsValue(claim)) releaseScratch.Add(claim);
+                foreach (int claim in releaseScratch) state.ClaimDeaths.Remove(claim);
+            }
         }
 
         /// <summary>
