@@ -224,6 +224,7 @@ namespace WAR2D.Ai
         /// </summary>
         public void UpdateModels(TeamView view, double playing, global::Config.AiPolicyConfig policy, global::Config.GameConfigData game)
         {
+            ObserveEnemyNear(view, game);
             // ---- the kill ledger: what vanished since the last think ----
             enemyUnitsNow.Clear();
             foreach (AiUnit u in view.OtherUnits) if (view.IsEnemy(u.OwnerId)) enemyUnitsNow[u.Id] = (u.Type, u.Position);
@@ -384,6 +385,61 @@ namespace WAR2D.Ai
                 w.Seen = Now;
                 if (ClearingSeen(view, k)) w.Cleared = Now;
             }
+        }
+
+        // ---- v0.21.3 stall fix 3 (F5): the enemy army seen near a place ----
+
+        /// <summary>Tiles a side of the cells the enemy army seen near a place is kept by.</summary>
+        private const float NearCell = 16f;
+        private readonly Dictionary<long, (float Strength, double Time)> enemyNear = new Dictionary<long, (float, double)>();
+        private readonly Dictionary<long, float> nearNow = new Dictionary<long, float>();
+        private readonly List<long> nearScratch = new List<long>();
+
+        private static long NearKey(float2 p)
+        {
+            int2 c = (int2)math.floor(p / NearCell);
+            return ((long)c.x << 32) | (uint)c.y;
+        }
+
+        private static float2 NearCentre(long key) => (new float2((int)(key >> 32), (int)(uint)key) + 0.5f) * NearCell;
+
+        /// <summary>
+        /// Stall fix 3 (F5): the enemy fighting units it sees now, summed by strength per cell of <see cref="NearCell"/>
+        /// tiles; a cell keeps its last sum until <see cref="EventMemorySeconds"/> pass or it sees the cell again with none.
+        /// The army sighting keeps one centre per enemy, so an army spread between home and its expansions was nowhere near a
+        /// strike's target.
+        /// </summary>
+        private void ObserveEnemyNear(TeamView view, global::Config.GameConfigData game)
+        {
+            nearNow.Clear();
+            foreach (AiUnit u in view.OtherUnits)
+            {
+                if (!view.IsEnemy(u.OwnerId) || u.Type == UnitType.Builder) continue;
+                long k = NearKey(u.Position);
+                nearNow.TryGetValue(k, out float v);
+                nearNow[k] = v + StrengthEstimate.Of(game, u);
+            }
+            foreach (KeyValuePair<long, float> e in nearNow) enemyNear[e.Key] = (e.Value, Now);
+            nearScratch.Clear();
+            foreach (KeyValuePair<long, (float Strength, double Time)> e in enemyNear)
+            {
+                if (nearNow.ContainsKey(e.Key)) continue;
+                if (Now - e.Value.Time > EventMemorySeconds || view.FogAt(NearCentre(e.Key)) == 2) nearScratch.Add(e.Key);
+            }
+            foreach (long k in nearScratch) enemyNear.Remove(k);
+        }
+
+        /// <summary>
+        /// Stall fix 3 (F5): the strength of the enemy fighting units it saw within <paramref name="radius"/> of
+        /// <paramref name="at"/> in the last <paramref name="memory"/> seconds (by cells of <see cref="NearCell"/> tiles, each as
+        /// last seen).
+        /// </summary>
+        public float EnemySeenNear(float2 at, float radius, double memory)
+        {
+            float reach = radius + NearCell * 0.71f, sum = 0f;
+            foreach (KeyValuePair<long, (float Strength, double Time)> e in enemyNear)
+                if (Now - e.Value.Time <= memory && math.distancesq(NearCentre(e.Key), at) <= reach * reach) sum += e.Value.Strength;
+            return sum;
         }
 
         // ---- v0.21.3 stall fix 3 (F2): a start site is seen when its whole clearing is ----

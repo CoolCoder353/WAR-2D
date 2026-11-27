@@ -34,7 +34,7 @@ namespace WAR2D.Ai
             return ai.State.GroundNear(to + (from - to) / d * stage, (int)math.max(stage, 2f));
         }
 
-        /// <summary>The target's believed defence: its known turrets and the army seen near it (its fight-model worth).</summary>
+        /// <summary>The target's believed defence: its known turrets and the army seen near it (its fight-model worth; at least the army seen within <c>DefendRadius</c> lately, stall fix 3).</summary>
         public static float DefenceOf(AiContext ai, Objective o) => DefenceOf(ai, o.At, o.Owner, o.Target);
 
         /// <summary>
@@ -48,9 +48,23 @@ namespace WAR2D.Ai
             float2 at = (float2)target + 0.5f;
             Force defence = AiForces.KnownTurrets(ai, at, math.max(play.ArmyRadius, radius));
             if (owner == 0 && ai.Beliefs.TryGetBuilding(targetId, out AiBuilding b)) owner = b.OwnerId;
+            float army = 0f;
             if (owner != 0 && ai.Beliefs.TryGetArmy(owner, out ArmySighting seen) && math.distancesq(seen.Centre, at) <= 4f * play.ArmyRadius * play.ArmyRadius)
-                defence.Add(AiForces.EnemyArmy(ai, owner));
-            return defence.Value;
+                army = AiForces.EnemyArmy(ai, owner).Value;
+            // Stall fix 3 (F5): and at least the enemy army it saw near the target lately (its sighting's centre may be far off
+            // when the army stands between home and its expansions).
+            army = math.max(army, ArmyNear(ai, target, owner));
+            return defence.Value + army;
+        }
+
+        /// <summary>
+        /// Stall fix 3 (F5): the enemy army it saw within <c>DefendRadius</c> of a target in the last <c>EventMemorySeconds</c>
+        /// (<see cref="Blackboard.EnemySeenNear"/>), as misjudged for <paramref name="owner"/>.
+        /// </summary>
+        public static float ArmyNear(AiContext ai, int2 target, int owner)
+        {
+            float near = ai.Board.EnemySeenNear((float2)target + 0.5f, ai.Config.Play.DefendRadius, ai.Board.EventMemorySeconds);
+            return owner != 0 ? near * ai.Beliefs.TheirFactor(owner, near) : near;
         }
 
         /// <summary>The strength a strike wants: <see cref="Strength"/> of the target's believed defence.</summary>

@@ -528,9 +528,10 @@ namespace WAR2D.Ai
     /// <c>FormForce</c> (the defence in the area it attacks, at least a threat's worth (<c>Survive ThreatMin</c>), ×
     /// <c>AttackAdvantage</c>: share key <c>ForceForExpansion(region, its lowest Miner id)</c>) and an <c>Attack</c> on the
     /// whole expansion (every building of theirs within the region's radius + 4: share key <c>HitExpansion</c> of the same),
-    /// then Timing. A Miner in no region is struck alone.
+    /// then Timing. A Miner in no region is struck alone. An expansion whose army seen there lately is bigger than its free
+    /// army is left out (stall fix 3, F5).
     /// Applies while it knows an expansion; it weighs 2 × the share of their Miners it believes in that stand outside their
-    /// base (1 at half).
+    /// base (1 at half), and 0 when its marches outlast <c>CommitMaxSeconds</c>.
     /// </summary>
     public sealed class DestroyBaseStarve : DestroyBaseMethod
     {
@@ -548,11 +549,20 @@ namespace WAR2D.Ai
         /// <inheritdoc/>
         public override bool Applies(AiContext ai, Objective o) => base.Applies(ai, o) && Expansions(ai, o, out _) > 0;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// 2 × the share of their Miners outside their base; 0 (Timing is tried first) when its strikes' marches from home
+        /// and the push's march outlast <c>CommitMaxSeconds</c> (stall fix 3, F5: on a big map the strikes spent the push's
+        /// time).
+        /// </summary>
         protected override float Situation(AiContext ai, Objective o)
         {
             Expansions(ai, o, out int miners, out int outside);
-            return miners > 0 ? 2f * outside / miners : 0f;
+            if (miners <= 0 || targets.Count == 0) return 0f;
+            float2 home = ai.State.Home;
+            float march = March(ai, home, (float2)GatherPoint(ai, o) + 0.5f);
+            foreach ((int _, int _, int2 at, float _, float _) in targets) march += March(ai, home, (float2)at + 0.5f);
+            if (march > ai.Config.Commander.CommitMaxSeconds) return 0f;
+            return 2f * outside / miners;
         }
 
         private int Expansions(AiContext ai, Objective o, out int miners) => Expansions(ai, o, out miners, out _);
@@ -586,6 +596,15 @@ namespace WAR2D.Ai
                 else targets[k] = (region, math.min(targets[k].id, b.Id), targets[k].at, targets[k].radius, math.min(d, targets[k].d));
             }
             targets.Sort(Nearest);
+            // Stall fix 3 (F5): an expansion whose army seen there lately is bigger than its free army is left out for now.
+            float free = -1f;
+            for (int i = targets.Count - 1; i >= 0; i--)
+            {
+                float near = StrikeMethod.ArmyNear(ai, targets[i].at, o.Owner);
+                if (near <= 0f) continue;
+                if (free < 0f) free = Free(ai, o, out _);
+                if (near > free) targets.RemoveAt(i);
+            }
             return targets.Count;
         }
 
