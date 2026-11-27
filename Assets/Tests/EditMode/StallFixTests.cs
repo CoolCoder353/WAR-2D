@@ -482,6 +482,115 @@ public class StallFixTests
         Assert.That(held, Is.GreaterThan(0), "the reflex's blueprint holds Builders in the projection");
     }
 
+    // ---- R2-1: the reflex's Builders after the plans, once its blueprint exists ----
+
+    /// <summary>
+    /// Review R2-1: while the producer reflex's step searches (no free production plot, one placement try a think) no
+    /// blueprint of it exists, and it holds no Builders in the projection. Before, its <c>BuildersPerBlueprint</c> Builders
+    /// were held from the step's start, ahead of every plan (a Defend's turret came due a bucket late at each think).
+    /// </summary>
+    [Test]
+    public void TheProducerReflexHoldsNoBuildersBeforeItsBlueprintExists()
+    {
+        var builder = new BuilderManager();
+        var (world, c, _) = PlanFirst(barracks: 1, bank: 50000f, net: 200f, payAt: 200.0, builder, new ProductionManager());
+        world.Game.Ai.Play.PlacementTriesPerThink = 1;
+        int2 home = world.Sites[0];
+        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)home + new float2(-4 + i, -4));
+        world.Run(5.0);
+        DropPlots(world);
+        AiState state = world.Brain.Context.State;
+        int searching = 0;
+        while (world.Time < 60.0)
+        {
+            world.Run(world.Brain.ThinkSeconds);
+            if (!builder.ReflexStepExists || ReflexBlueprint(world)) continue;
+            searching++;
+            Assert.That(c.Projection.BuildersAt(world.Time), Is.EqualTo(state.Builders.Count), $"no Builder held at {world.Time:0.0} s: its blueprint doesn't exist yet");
+        }
+        Assert.That(searching, Is.GreaterThan(0), "the test means something: the reflex's step searched over thinks");
+    }
+
+    /// <summary>A plan whose one step needs every Builder it has (a Scout step the <see cref="DueExecutor"/> finishes).</summary>
+    private sealed class AllBuilders : IMethod
+    {
+        public string Name => "AllBuilders";
+        public ObjectiveKind For => ObjectiveKind.Capability;
+        public bool Applies(AiContext ai, Objective o) => true;
+        public float Weight(AiContext ai, Objective o) => 1f;
+        public IReadOnlyList<IAssumption> Assumptions => new IAssumption[0];
+        public Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            int n = ai.State.Builders.Count;
+            p.Add(new Step { Kind = StepKind.Scout, Needs = new Needs { Builders = n, BuilderSeconds = 20f * n, Seconds = 20f }, ShareKey = 501, Text = "every Builder" });
+            return p;
+        }
+    }
+
+    /// <summary>Finishes a step when it first runs and records when.</summary>
+    private sealed class DueExecutor : IStepExecutor
+    {
+        public double RanAt = double.NaN;
+        public bool Handles(StepKind kind) => kind == StepKind.Scout;
+        public StepState Run(AiContext ai, Objective o, Step s)
+        {
+            if (double.IsNaN(RanAt)) RanAt = ai.Now;
+            return StepState.Done;
+        }
+        public void Release(AiContext ai, Objective o, Step s) { }
+    }
+
+    /// <summary>
+    /// Review R2-1: the reflex's blueprint holds its Builders after the plans are fitted. A plan proposed while the blueprint
+    /// is built, whose step needs every Builder, comes due at once. Before, the reflex was reserved first and the step was
+    /// put after the blueprint's estimate.
+    /// </summary>
+    [Test]
+    public void APlansStepGetsItsBuildersBeforeTheReflexsBlueprint()
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        var builder = new BuilderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, c, builder, new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        var due = new DueExecutor();
+        c.Register(due);
+        var lib = new MethodLibrary(); lib.Add(new AllBuilders());
+        c.Methods = lib;
+        bool go = false;
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => { if (go && cm.Finished == 0) cm.Propose(ObjectiveKind.Capability, AmbitionKind.Prosper, 1f, (int2)math.floor(ai.State.Home)); } };
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        int2 at = world.Buildings.Single(b => b.Id == hq).Anchor;
+        world.AddBuilding(world.Ai, BuildingType.Barracks, at + new int2(9, 0));
+        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)at + new float2(-4 + i, -4));
+        world.Game.Resources.PassiveGenerationRate = 200f;
+        world.Resources = 50000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        double goAt = double.NaN;
+        while (world.Time < 120.0 && double.IsNaN(goAt))
+        {
+            world.Run(world.Brain.ThinkSeconds);
+            if (builder.ReflexWork(world.Brain.Context, out _)) { go = true; goAt = world.Time; }
+        }
+        Assert.That(goAt, Is.Not.NaN, "the reflex placed a producer");
+        bool building = false;
+        while (world.Time < goAt + 60.0 && double.IsNaN(due.RanAt))
+        {
+            world.Run(world.Brain.ThinkSeconds);
+            building = ReflexBlueprint(world);
+        }
+        Assert.That(due.RanAt, Is.Not.NaN, "the plan's step ran");
+        Assert.That(due.RanAt - goAt, Is.LessThanOrEqualTo(world.Game.Ai.Commander.AmbitionSeconds + 2.0 * world.Brain.ThinkSeconds),
+            "the plan's step came due as soon as it was chosen: the plans are fitted before the reflex's blueprint");
+        Assert.That(building, Is.True, "the test means something: the reflex's blueprint was still being built");
+    }
+
+    /// <summary>True while a producer blueprint of its own (not its HQ) is unfinished.</summary>
+    private static bool ReflexBlueprint(AiSandbox world) =>
+        world.Buildings.Any(b => b.OwnerId == world.Ai && SpawnerRules.IsProducer(b.Type) && b.Type != BuildingType.Base && b.Progress < 100);
+
     // ---- M7: KeepProducers is timed ----
 
     [Test]

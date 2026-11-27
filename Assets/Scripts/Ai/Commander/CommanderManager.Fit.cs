@@ -26,6 +26,8 @@ namespace WAR2D.Ai
         private bool prepared;
         /// <summary>True when a plan was dropped, switched or left waiting since the projection was last rebuilt (step 5 rebuilds it).</summary>
         private bool dirty;
+        /// <summary>True when this think's projection was rebuilt and the reflexes' work is not in it yet (step 5 adds it, after the plans).</summary>
+        private bool reflexesDue;
 
         // ---- deadlines (step 4) ----
 
@@ -74,8 +76,8 @@ namespace WAR2D.Ai
         /// Starts the projection from what it has now (§6.2): its bank less the money it has committed but not yet been charged
         /// (<see cref="AiState.Committed"/>: queued units and the running Produce steps' unqueued ones, stall 1 review I1), its
         /// income and upkeep, the money it keeps back for upkeep (<see cref="AiState.UpkeepReserve"/>; the policy has no other
-        /// money reserve), its Builders (less those the producer reflex's blueprint holds, review M5), its finished producers
-        /// by type and its army's strength.
+        /// money reserve), its Builders, its finished producers by type and its army's strength. The producer reflex's
+        /// blueprint holds its Builders too, but after the plans (<see cref="ReserveReflexes"/>, step 5).
         /// </summary>
         private void ResetProjection(AiContext ai)
         {
@@ -91,7 +93,18 @@ namespace WAR2D.Ai
             }
             float strength = StrengthEstimate.Own(ai.Game, view, float2.zero, 0f);
             projection.Reset(ai.Now, view.Resources - s.Committed, s.Income, s.Upkeep, s.UpkeepReserve, s.Builders.Count, producerCounts, strength);
-            // The reflexes' blueprints under way hold their Builders too, best effort like a running step (review M5).
+            reflexesDue = true;
+        }
+
+        /// <summary>
+        /// The reflexes' blueprints under way hold their Builders, best effort like a running step (review M5), once this
+        /// think's plans are fitted, new ones included (review R2-1: reserved first, a reflex's two Builders put every plan's
+        /// Builder step, a Defend's turret too, a bucket later at each think). Once a projection rebuild.
+        /// </summary>
+        private void ReserveReflexes(AiContext ai)
+        {
+            if (!reflexesDue) return;
+            reflexesDue = false;
             foreach (IStepExecutor e in executors)
                 if (e is BuilderManager b && b.ReflexWork(ai, out Needs reflex)) projection.TryReserve(reflex, ai.Now);
         }
@@ -128,6 +141,7 @@ namespace WAR2D.Ai
         private void FitStep(AiContext ai)
         {
             if (!(prepared && !dirty)) Fit(ai, forSearch: false);
+            ReserveReflexes(ai);
             bool plans = false;
             foreach (Objective o in objectives) if (o.Running && o.Plan != null) { plans = true; break; }
             SpareMoney = plans && projection != null ? projection.MinBank() : float.PositiveInfinity;

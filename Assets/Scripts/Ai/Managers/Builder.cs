@@ -1509,6 +1509,9 @@ namespace WAR2D.Ai
         private readonly Objective producerOwner = new Objective { Id = -2, Kind = ObjectiveKind.Army, State = ObjectiveState.Running, Detail = "money piling up" };
         private Step producerStep;
 
+        /// <summary>True while the producer reflex has a step (searching, waiting or building; tests read it).</summary>
+        internal bool ReflexStepExists => producerStep != null;
+
         /// <summary>Producers the money-piling-up reflex finished (dev reads: AiBrain's <c>idleProducers</c>).</summary>
         public int IdleProducers { get; private set; }
 
@@ -1545,12 +1548,14 @@ namespace WAR2D.Ai
         /// <summary>
         /// The producer reflex's work still to come, for the commander's projection (review M5: its blueprint's Builders
         /// weren't in the plans' Builder reservations): its step's Builders and the Builder work left of its estimate, from
-        /// now (no money: the reflex pays from the ledger). False while it has no step.
+        /// now (no money: the reflex pays from the ledger). False while it has no step, and while its blueprint doesn't exist
+        /// yet (review R2-1: a step searching or waiting out a refused payment held two Builders from every plan).
         /// </summary>
         internal bool ReflexWork(AiContext ai, out Needs rest)
         {
             rest = default;
             if (producerStep == null || double.IsNaN(producerStep.Start)) return false;
+            if (!jobs.TryGetValue(producerStep.Handle, out PlaceJob job) || job.BuildingId == 0) return false;
             Needs n = producerStep.Needs;
             float left = (float)math.max(0.0, producerStep.Start + n.Seconds - ai.Now);
             rest.Builders = n.Builders;

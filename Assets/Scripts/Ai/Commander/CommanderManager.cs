@@ -139,6 +139,7 @@ namespace WAR2D.Ai
             double now = ai.Now;
             prepared = false;
             dirty = false;
+            reflexesDue = false;
 
             if (now >= nextAmbitions)
             {
