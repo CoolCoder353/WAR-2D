@@ -566,7 +566,7 @@ namespace Config
                     Radar = Flag(node, "Radar", c, errors),
                     HoldsChokes = Flag(node, "HoldsChokes", c, errors),
                     IdlePatienceSeconds = Float(node, "IdlePatienceSeconds", c, errors, min: 1, max: 7200),
-                    IdleFloor = Float(node, "IdleFloor", c, errors, min: 0, max: 1),
+                    IdleFloor = Float(node, "IdleFloor", c, errors, min: 0.1f, max: 1), // review M4: at 0 a long-idle push wants no army at all
                     PostShare = Float(node, "PostShare", c, errors, min: 0, max: 1),
                     WallLanes = Int(node, "WallLanes", c, errors, min: 0, max: 16),
                     MaxWallLayers = Int(node, "MaxWallLayers", c, errors, min: 1, max: 4),
