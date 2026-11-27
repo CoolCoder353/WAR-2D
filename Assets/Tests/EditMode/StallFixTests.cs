@@ -326,6 +326,7 @@ public class StallFixTests
         var economy = new EconomyManager();
         var (world, c, _, _) = Loop(ObjectiveKind.TakeRegion, economy);
         bool propose = true;
+        int taken = -1, miner = 0;
         c.Ambitions = new FakeAmbitions
         {
             Do = (ai, cm) =>
@@ -333,15 +334,29 @@ public class StallFixTests
                 if (!propose) return;
                 int home = ai.State.RegionAt(ai.State.Home);
                 int region = Enumerable.Range(0, ai.View.Regions.Length).First(r => r != home);
+                if (taken < 0)
+                {
+                    // Review R2-3: the first take's region stands (claimed, with a Miner of its own): a counted region that
+                    // stands stays counted, so a Standing that always said no fails below.
+                    taken = region;
+                    ai.State.PlanRegions[region] = 1;
+                    miner = world.AddBuilding(world.Ai, BuildingType.Miner, ai.View.Regions[region].Centre);
+                }
                 cm.Propose(ObjectiveKind.TakeRegion, AmbitionKind.Prosper, 1f, ai.View.Regions[region].Centre, region);
             },
         };
         world.Run(5.0);
         Assert.That(economy.ExpansionsBuilt, Is.EqualTo(1), "its first take ended Done");
-        propose = false; // a round without it (no Miner of its own stands there: the region is not held)
+        propose = false; // rounds without it, its region standing
         world.Run(4.0);
+        Assert.That(economy.ExpansionsLost, Is.Zero, "a counted region that stands (claimed, its Miner up) is not lost");
+        // Its Miner falls and its claim goes: no longer standing, the region is lost.
+        world.Buildings.RemoveAll(b => b.Id == miner);
+        world.Brain.Context.State.PlanRegions.Remove(taken);
+        world.Run(4.0);
+        Assert.That(economy.ExpansionsLost, Is.EqualTo(1), "its Miner gone and unclaimed: lost");
         propose = true;
-        world.Run(5.0);
+        world.Run(7.0); // two ambition rounds: started, then Done
         Assert.That(c.StartedByKind[ObjectiveKind.TakeRegion], Is.EqualTo(2), "taken again");
         Assert.That(economy.ExpansionsStarted, Is.EqualTo(2));
         Assert.That(economy.ExpansionsBuilt, Is.EqualTo(2), "a region lost and taken again counts as built again");
@@ -460,7 +475,9 @@ public class StallFixTests
         }
         Assert.That(radarAt, Is.Not.NaN, "the plan's Radar was placed");
         Assert.That(radarAt, Is.GreaterThan(planAt), "the test means something: the plan's step came due after the reflex started searching");
-        Assert.That(double.IsNaN(producerAt) || radarAt <= producerAt, Is.True,
+        // Review R2-2: the reflex still gets its producer after the Radar (a reflex left with no tries for good failed nothing).
+        Assert.That(producerAt, Is.Not.NaN, "the producer reflex placed its producer too");
+        Assert.That(radarAt, Is.LessThanOrEqualTo(producerAt),
             $"the plan's step searched first (Radar at {radarAt:0.0} s, the reflex's producer at {producerAt:0.0} s)");
     }
 
