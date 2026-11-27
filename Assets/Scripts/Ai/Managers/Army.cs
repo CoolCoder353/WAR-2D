@@ -154,16 +154,29 @@ namespace WAR2D.Ai
         private readonly Dictionary<int, (int hq, double time, float[] worth)> hqNear = new Dictionary<int, (int, double, float[])>();
         private readonly List<int> hqGone = new List<int>(2);
 
-        /// <summary>Enemy HQs it saw fall, by what stood nearest them in worth the last time any of its units did (dev reads).</summary>
+        /// <summary>
+        /// Enemy HQs it saw fall (their owner out of the match), by what stood nearest them in worth the last time any of its
+        /// units did, within <c>EventMemorySeconds</c> of the fall ("unknown" past that) (dev reads).
+        /// </summary>
         public readonly Dictionary<string, int> HqKills = new Dictionary<string, int>();
 
-        /// <summary>Per enemy owner whose HQ it believes in: what of its units stood by it the last time any did (the bench reads it when the match ends at once).</summary>
+        /// <summary>Per enemy owner whose HQ it saw fall: what destroyed it, as <see cref="HqKills"/> counts it (the bench reads it per loser).</summary>
+        public readonly Dictionary<string, string> HqKilledBy = new Dictionary<string, string>();
+
+        private double hqWatchedAt;
+        private float hqMemory = float.PositiveInfinity;
+
+        /// <summary>Per enemy owner whose HQ it believes in: what of its units stood by it the last time any did, within <c>EventMemorySeconds</c> (the bench reads it when the match ends at once).</summary>
         public Dictionary<string, string> HqNear()
         {
             var d = new Dictionary<string, string>();
-            foreach (KeyValuePair<int, (int hq, double time, float[] worth)> e in hqNear) d[e.Key.ToString()] = Dominant(e.Value.worth);
+            foreach (KeyValuePair<int, (int hq, double time, float[] worth)> e in hqNear) d[e.Key.ToString()] = Credit(e.Value, hqWatchedAt, hqMemory);
             return d;
         }
+
+        /// <summary>Review M6: what a snapshot credits at <paramref name="now"/>: its dominant worth, or "unknown" once older than <paramref name="memory"/>.</summary>
+        private static string Credit((int hq, double time, float[] worth) snapshot, double now, float memory) =>
+            now - snapshot.time <= memory ? Dominant(snapshot.worth) : "unknown";
 
         private static string Dominant(float[] worth)
         {
@@ -174,19 +187,26 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Every think: for each enemy HQ it believes in, the worth of its own units within <c>ArmyRadius</c> of it by what they
-        /// were doing (kept while any stood there); an HQ it no longer believes in is credited to the last such snapshot.
+        /// were doing (kept while any stood there); an HQ it no longer believes in whose owner is out of the match (an HQ that
+        /// falls takes its player out) is credited to the last such snapshot when that is within <c>EventMemorySeconds</c>,
+        /// else "unknown"; a belief dropped with its owner still in (a Stale one expiring) is no kill (review M6).
         /// </summary>
         private void WatchHqs(AiContext ai, TeamView view, AiState state)
         {
+            hqWatchedAt = ai.Now;
+            hqMemory = ai.Board.EventMemorySeconds;
             hqGone.Clear();
             foreach (KeyValuePair<int, (int hq, double time, float[] worth)> e in hqNear)
                 if (!ai.Beliefs.Knows(e.Value.hq)) hqGone.Add(e.Key);
             foreach (int owner in hqGone)
             {
-                string by = Dominant(hqNear[owner].worth);
+                (int hq, double time, float[] worth) held = hqNear[owner];
+                hqNear.Remove(owner);
+                if (!Out(view, owner)) continue;
+                string by = Credit(held, ai.Now, hqMemory);
                 HqKills.TryGetValue(by, out int n);
                 HqKills[by] = n + 1;
-                hqNear.Remove(owner);
+                HqKilledBy[owner.ToString()] = by;
                 string shown = by;
                 ai.Log.Add(ai.Now, AiLogKind.Order, "Army", owner, default, () => $"enemy {owner}'s HQ fell: {shown}");
             }
@@ -207,6 +227,12 @@ namespace WAR2D.Ai
                 if (worth != null) hqNear[b.OwnerId] = (b.Id, ai.Now, worth);
                 else if (hqNear.TryGetValue(b.OwnerId, out var held) && held.hq != b.Id) hqNear.Remove(b.OwnerId);
             }
+        }
+
+        private static bool Out(TeamView view, int owner)
+        {
+            foreach (AiPlayer p in view.Players) if (p.OwnerId == owner) return p.Eliminated;
+            return false;
         }
 
         private static int Category(AiState state, ForceCommander forces, int id)

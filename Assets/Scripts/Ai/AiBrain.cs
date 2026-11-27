@@ -252,6 +252,7 @@ namespace WAR2D.Ai
                 // Stall 2 (G6): ends by kind and reason; who destroyed each enemy HQ it saw fall, and what stands by those it believes in.
                 ["objectiveEndsByKind"] = EndsByKind(), ["hqKills"] = army != null ? new System.Collections.Generic.Dictionary<string, int>(army.HqKills) : new System.Collections.Generic.Dictionary<string, int>(),
                 ["hqNear"] = army != null ? army.HqNear() : new System.Collections.Generic.Dictionary<string, string>(),
+                ["hqKilledBy"] = army != null ? new System.Collections.Generic.Dictionary<string, string>(army.HqKilledBy) : new System.Collections.Generic.Dictionary<string, string>(),
                 ["deadlineDrops"] = Context.Commander != null ? Context.Commander.DeadlineNotes.ToArray() : new string[0],
                 // v0.21.3 §10: repairs, method switches, step lateness (finish against estimate, s), projection fit failures, mistakes by kind, the dials.
                 ["objectiveRepairs"] = Context.Commander?.Repairs ?? 0, ["objectiveSwitches"] = Context.Commander?.Switches ?? 0,

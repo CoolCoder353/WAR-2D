@@ -263,23 +263,53 @@ public sealed class AiBench : MonoBehaviour
         foreach (AiSeat lost in seats)
         {
             if (bySeat[lost].won || core.CurrentState != GameState.GameOver) continue;
-            var kill = new HqKill { loser = lost.OwnerId, category = "unknown" };
+            others.Clear();
             foreach (AiSeat other in seats)
-            {
-                if (other == lost || bySeat[other].part3 == null) continue;
-                Dictionary<string, object> p3 = bySeat[other].part3;
-                if (p3.TryGetValue("hqNear", out object n) && n is Dictionary<string, string> near && near.TryGetValue(lost.OwnerId.ToString(), out string c))
-                { kill.by = other.OwnerId; kill.category = c; break; }
-                if (p3.TryGetValue("hqKills", out object k) && k is Dictionary<string, int> kills && kills.Count > 0)
-                {
-                    string most = null;
-                    foreach (KeyValuePair<string, int> e in kills) if (most == null || e.Value > kills[most]) most = e.Key;
-                    kill.by = other.OwnerId; kill.category = most;
-                }
-            }
-            result.hqKills.Add(kill);
+                if (other != lost && bySeat[other].part3 != null) others.Add((other.OwnerId, bySeat[other].part3));
+            string category = HqKiller(lost.OwnerId, others, out int by);
+            result.hqKills.Add(new HqKill { loser = lost.OwnerId, by = by, category = category });
         }
         Finish(winners > 0 ? "win" : "draw", null);
+    }
+
+    private readonly List<(int owner, Dictionary<string, object> part3)> others = new List<(int, Dictionary<string, object>)>(4);
+
+    /// <summary>
+    /// Stall 2 (G6): what destroyed <paramref name="loser"/>'s HQ, from the other seats' last <c>part3</c> status: the
+    /// seat whose brain saw it fall says what (<c>hqKilledBy</c>, per loser), else the seat whose units stood by it last
+    /// (<c>hqNear</c>: the match ends the tick the HQ falls, maybe before that brain thinks again); "unknown" when none
+    /// (review M6: never another loser's or a running total). <paramref name="by"/> is that seat's owner (0: none).
+    /// </summary>
+    internal static string HqKiller(int loser, IReadOnlyList<(int owner, Dictionary<string, object> part3)> others, out int by)
+    {
+        by = 0;
+        string key = loser.ToString();
+        foreach (string field in new[] { "hqKilledBy", "hqNear" })
+            foreach ((int owner, Dictionary<string, object> p3) in others)
+                if (p3 != null && p3.TryGetValue(field, out object d) && d is Dictionary<string, string> byLoser && byLoser.TryGetValue(key, out string c))
+                {
+                    by = owner;
+                    return c;
+                }
+        return "unknown";
+    }
+
+    /// <summary>
+    /// Reads a brain status's unit counts and returns its army (units other than Builders); while the seat is
+    /// <paramref name="playing"/> they become its <paramref name="finalUnits"/> (review M7: the last sample, after a seat is
+    /// out of the match with nothing left, keeps its units from before, as its final army and buildings).
+    /// </summary>
+    internal static int ReadUnits(Dictionary<string, int> finalUnits, Dictionary<string, object> status, bool playing)
+    {
+        int army = 0;
+        if (playing) finalUnits.Clear();
+        if (status.TryGetValue("units", out object u) && u is Dictionary<string, int> units)
+            foreach (KeyValuePair<string, int> e in units)
+            {
+                if (playing) finalUnits[e.Key] = e.Value;
+                if (e.Key != nameof(UnitType.Builder)) army += e.Value;
+            }
+        return army;
     }
 
     /// <summary>Reads one seat's state (its style, army, attacks and balance) from the brain's dev status.</summary>
@@ -290,14 +320,8 @@ public sealed class AiBench : MonoBehaviour
         r.unpaidSeconds = seat.Player.UnpaidSeconds;
         if (!(seat.Brain is IAiBrainStatus brain)) return;
         Dictionary<string, object> status = brain.Status();
-        int army = 0, buildings = 0;
-        r.finalUnits.Clear();
-        if (status.TryGetValue("units", out object u) && u is Dictionary<string, int> units)
-            foreach (KeyValuePair<string, int> e in units)
-            {
-                r.finalUnits[e.Key] = e.Value;
-                if (e.Key != nameof(UnitType.Builder)) army += e.Value;
-            }
+        int buildings = 0;
+        int army = ReadUnits(r.finalUnits, status, seat.Player.state == PlayerState.Playing);
         if (status.TryGetValue("buildings", out object b) && b is Dictionary<string, int> built)
             foreach (KeyValuePair<string, int> e in built) buildings += e.Value;
         if (seat.Player.state == PlayerState.Playing)
