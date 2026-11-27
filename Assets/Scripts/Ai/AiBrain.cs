@@ -161,8 +161,8 @@ namespace WAR2D.Ai
                 ["killed"] = Board.EnemyLost,
                 ["lost"] = Board.OwnLost,
                 ["enemyGuess"] = Guesses(),
-                // v0.21 phase 0: give-ups and what its income earned (v0.21.3: no idle army clock, the commander times attacks).
-                ["giveUps"] = army?.GiveUps ?? 0,
+                // v0.21 phase 0: give-ups and what its income earned; stall 2 (G1): the idle clock's seconds in all.
+                ["giveUps"] = army?.GiveUps ?? 0, ["idleArmy"] = army != null ? System.Math.Round(army.IdleArmySeconds, 1) : 0.0,
                 ["earned"] = Earned,
                 ["reach"] = Context.Reach != null ? $"v{Context.Reach.Version} {Context.Reach.Components} parts{(Context.Reach.Pending ? " relabelling" : "")}" : "",
                 ["breach"] = army?.BreachStatus ?? "",
@@ -249,6 +249,10 @@ namespace WAR2D.Ai
             {
                 ["objectivesStarted"] = Context.Commander?.Started ?? 0, ["objectivesDone"] = Context.Commander?.Finished ?? 0, ["objectivesDropped"] = Context.Commander?.Dropped ?? 0,
                 ["objectiveEnds"] = ObjectiveEnds(), ["objectiveStarts"] = ObjectiveStarts(), ["objectivesDroppedByKind"] = DroppedKinds(),
+                // Stall 2 (G6): ends by kind and reason; who destroyed each enemy HQ it saw fall, and what stands by those it believes in.
+                ["objectiveEndsByKind"] = EndsByKind(), ["hqKills"] = army != null ? new System.Collections.Generic.Dictionary<string, int>(army.HqKills) : new System.Collections.Generic.Dictionary<string, int>(),
+                ["hqNear"] = army != null ? army.HqNear() : new System.Collections.Generic.Dictionary<string, string>(),
+                ["deadlineDrops"] = Context.Commander != null ? Context.Commander.DeadlineNotes.ToArray() : new string[0],
                 // v0.21.3 §10: repairs, method switches, step lateness (finish against estimate, s), projection fit failures, mistakes by kind, the dials.
                 ["objectiveRepairs"] = Context.Commander?.Repairs ?? 0, ["objectiveSwitches"] = Context.Commander?.Switches ?? 0,
                 ["latenessMean"] = LatenessMean(), ["latenessP90"] = LatenessP90(), ["latenessSteps"] = Context.Commander?.StepLateness.Count ?? 0,
@@ -326,6 +330,19 @@ namespace WAR2D.Ai
         {
             var d = new System.Collections.Generic.Dictionary<string, int>();
             if (Context.Commander != null) foreach (var kv in Context.Commander.Ends) d[kv.Key.ToString()] = kv.Value;
+            return d;
+        }
+
+        private System.Collections.Generic.Dictionary<string, System.Collections.Generic.Dictionary<string, int>> EndsByKind()
+        {
+            var d = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.Dictionary<string, int>>();
+            if (Context.Commander == null) return d;
+            foreach (var kv in Context.Commander.EndsByKind)
+            {
+                var reasons = new System.Collections.Generic.Dictionary<string, int>();
+                foreach (var r in kv.Value) reasons[r.Key.ToString()] = r.Value;
+                d[kv.Key.ToString()] = reasons;
+            }
             return d;
         }
 

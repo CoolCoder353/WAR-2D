@@ -73,6 +73,17 @@ public sealed class AiBench : MonoBehaviour
         /// <summary>v0.21.3 §9: the champion side B played (its file name), if any.</summary>
         public string champion = "";
         public List<SeatResult> seats = new List<SeatResult>();
+        /// <summary>
+        /// Stall 2 (G6): each HQ destroyed, by what of the other seats' units stood by it last (their brains' <c>hqNear</c>,
+        /// else the kill a brain counted): "planned" (a Destroy base's Main force), "raid", "defend", "reflex" or "unknown".
+        /// </summary>
+        public List<HqKill> hqKills = new List<HqKill>();
+    }
+
+    private sealed class HqKill
+    {
+        public int loser, by;
+        public string category;
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -241,6 +252,32 @@ public sealed class AiBench : MonoBehaviour
             SeatResult r = bySeat[seat];
             r.won = seat.Player.state == PlayerState.Playing && core.CurrentState == GameState.GameOver;
             if (r.won) winners++;
+        }
+        // Stall 2 (G6): one last look at every brain (the match ends the tick the HQ falls, between samples), then who
+        // destroyed each HQ.
+        foreach (AiSeat seat in seats)
+        {
+            try { Sample(seat, bySeat[seat], result.matchSeconds); }
+            catch (Exception e) { WarLog.Warn(LogCategory.Dev, $"bench: last sample of {seat.Callsign} failed: {e.Message}"); }
+        }
+        foreach (AiSeat lost in seats)
+        {
+            if (bySeat[lost].won || core.CurrentState != GameState.GameOver) continue;
+            var kill = new HqKill { loser = lost.OwnerId, category = "unknown" };
+            foreach (AiSeat other in seats)
+            {
+                if (other == lost || bySeat[other].part3 == null) continue;
+                Dictionary<string, object> p3 = bySeat[other].part3;
+                if (p3.TryGetValue("hqNear", out object n) && n is Dictionary<string, string> near && near.TryGetValue(lost.OwnerId.ToString(), out string c))
+                { kill.by = other.OwnerId; kill.category = c; break; }
+                if (p3.TryGetValue("hqKills", out object k) && k is Dictionary<string, int> kills && kills.Count > 0)
+                {
+                    string most = null;
+                    foreach (KeyValuePair<string, int> e in kills) if (most == null || e.Value > kills[most]) most = e.Key;
+                    kill.by = other.OwnerId; kill.category = most;
+                }
+            }
+            result.hqKills.Add(kill);
         }
         Finish(winners > 0 ? "win" : "draw", null);
     }

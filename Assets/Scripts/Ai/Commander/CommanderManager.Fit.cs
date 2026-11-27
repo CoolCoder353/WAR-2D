@@ -41,8 +41,31 @@ namespace WAR2D.Ai
             {
                 if (!o.Running || o.Kind == ObjectiveKind.Defend || !(now > o.Deadline) || CommitHolds(ai, o)) continue;
                 if (o.Plan != null && o.Plan.Complete) continue;
+                NoteDeadline(ai, o);
                 End(ai, o, ObjectiveEnd.Deadline);
             }
+        }
+
+        /// <summary>The last <see cref="DeadlineNotesKept"/> objectives dropped at their deadline, each with its steps then (dev reads: the bench's <c>deadlineDrops</c>).</summary>
+        public readonly List<string> DeadlineNotes = new List<string>(DeadlineNotesKept);
+        private const int DeadlineNotesKept = 24;
+
+        /// <summary>Stall 2 (G6, G7): what a plan dropped at its deadline was doing: its age, and each step not done with its state and estimate.</summary>
+        private void NoteDeadline(AiContext ai, Objective o)
+        {
+            if (DeadlineNotes.Count >= DeadlineNotesKept) DeadlineNotes.RemoveAt(0);
+            var sb = new System.Text.StringBuilder();
+            sb.Append($"{ai.State.PlayingSeconds / 60.0:F1}m {o} after {ai.Now - o.Started:0}s ({(o.Plan != null ? o.Plan.Method.Name : "no plan")}):");
+            if (o.Plan != null)
+                foreach (Step s in o.Plan.Steps)
+                {
+                    if (s.Done) continue;
+                    sb.Append($" {s.Kind} {s.Text} {s.State}");
+                    if (!double.IsNaN(s.Start)) sb.Append($" est {s.Start - ai.Now:0}..{s.Finish - ai.Now:0}s");
+                    if (s.Fails > 0) sb.Append($" fails {s.Fails}");
+                    sb.Append(';');
+                }
+            DeadlineNotes.Add(sb.ToString());
         }
 
         // ---- the projection (step 5) ----

@@ -50,6 +50,8 @@ namespace WAR2D.Ai
         public readonly Dictionary<ObjectiveEnd, int> Ends = new Dictionary<ObjectiveEnd, int>();
         /// <summary>Objectives started and done so far per kind (dev reads).</summary>
         public readonly Dictionary<ObjectiveKind, int> StartedByKind = new Dictionary<ObjectiveKind, int>(), DoneByKind = new Dictionary<ObjectiveKind, int>(), DroppedByKind = new Dictionary<ObjectiveKind, int>();
+        /// <summary>Objectives ended, by kind and by reason (Done included; stall 2, G6: the bench's ends by reason per kind).</summary>
+        public readonly Dictionary<ObjectiveKind, Dictionary<ObjectiveEnd, int>> EndsByKind = new Dictionary<ObjectiveKind, Dictionary<ObjectiveEnd, int>>();
         /// <summary>How late steps finished against their estimate (finish − estimate, seconds), the last 200 (dev reads).</summary>
         public readonly List<float> StepLateness = new List<float>(LatenessKept);
 
@@ -331,6 +333,9 @@ namespace WAR2D.Ai
             o.Ended = ai.Now;
             Ends.TryGetValue(why, out int n);
             Ends[why] = n + 1;
+            if (!EndsByKind.TryGetValue(o.Kind, out Dictionary<ObjectiveEnd, int> byKind)) EndsByKind[o.Kind] = byKind = new Dictionary<ObjectiveEnd, int>();
+            byKind.TryGetValue(why, out int nk);
+            byKind[why] = nk + 1;
             if (why == ObjectiveEnd.Done)
             {
                 Finished++;

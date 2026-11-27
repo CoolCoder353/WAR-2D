@@ -226,6 +226,12 @@ function commanderStats(games) {
     const kinds = {};
     let mistakes = 0;
     for (const x of p3) for (const [k, v] of Object.entries(x.mistakes || {})) { kinds[k] = (kinds[k] || 0) + v; mistakes += v; }
+    // Stall 2 (G6): objective ends by kind and reason (Done included).
+    const endsByKind = {};
+    for (const x of p3) for (const [kind, reasons] of Object.entries(x.objectiveEndsByKind || {})) {
+      endsByKind[kind] = endsByKind[kind] || {};
+      for (const [r, v] of Object.entries(reasons || {})) endsByKind[kind][r] = (endsByKind[kind][r] || 0) + v;
+    }
     const per = (k) => (p3.length ? p3.reduce((n, x) => n + (Number(x[k]) || 0), 0) / p3.length : NaN);
     return {
       seats: p3.length, started, done, deadline,
@@ -236,10 +242,14 @@ function commanderStats(games) {
       fitFailuresPerSeat: p3.some((x) => x.fitFailures != null) ? per('fitFailures') : NaN,
       mistakes, mistakeSeats: p3.filter((x) => Object.keys(x.mistakes || {}).length > 0 || x.mistakesDial > 0).length,
       topMistakes: Object.entries(kinds).sort((a, b) => b[1] - a[1]).slice(0, 3),
+      endsByKind,
     };
   };
   // The headline is the candidate's seats (all seats when there is no champion); the champion's seats are pooled apart.
-  return { ...pool(all.filter((x) => !x.champion)), champion: all.some((x) => x.champion) ? pool(all.filter((x) => x.champion)) : null };
+  // Stall 2 (G6): each HQ destroyed, by what stood by it last (match-level `hqKills`).
+  const hqKills = {};
+  for (const g of games) for (const k of g.hqKills || []) hqKills[k.category || 'unknown'] = (hqKills[k.category || 'unknown'] || 0) + 1;
+  return { ...pool(all.filter((x) => !x.champion)), champion: all.some((x) => x.champion) ? pool(all.filter((x) => x.champion)) : null, hqKills };
 }
 
 /**
@@ -311,6 +321,12 @@ function formatBrief(s) {
   if (diff.some(([, x]) => x.hasV021)) out.push(`  Per seat: posts ${diff.map(([d, x]) => `${d} ${x.postsTaken.toFixed(1)}`).join(' · ')}; forward bases ${diff.map(([d, x]) => `${d} ${x.forwardBases.toFixed(1)}`).join(' · ')}; breaches ${diff.map(([d, x]) => `${d} ${x.breaches.toFixed(1)}`).join(' · ')}`);
   const c = s.commander;
   if (c && c.seats > 0 && c.started > 0) out.push(`  objectives: done ${pc(c.doneShare)}, dropped at deadline ${pc(c.deadlineShare)} (target < 20%), switches ${Number.isFinite(c.switchesPerSeat) ? c.switchesPerSeat.toFixed(1) : '–'} a seat, lateness median seat p90 ${Number.isFinite(c.latenessP90) ? c.latenessP90.toFixed(1) + 's' : '–'}${Number.isFinite(c.fitFailuresPerSeat) ? `; repairs ${c.repairsPerSeat.toFixed(1)}, fit failures ${c.fitFailuresPerSeat.toFixed(1)} a seat` : ''}`);
+  // Stall 2 (G6): ends by kind and reason, and who destroyed each HQ.
+  if (c && c.endsByKind && Object.keys(c.endsByKind).length) {
+    const kinds = Object.entries(c.endsByKind).sort((a, b) => Object.values(b[1]).reduce((n, v) => n + v, 0) - Object.values(a[1]).reduce((n, v) => n + v, 0));
+    out.push(`  ends by kind: ${kinds.map(([k, r]) => `${k} ${Object.entries(r).sort((a, b) => b[1] - a[1]).map(([why, n]) => `${why} ${n}`).join(', ')}`).join(' · ')}`);
+  }
+  if (c && c.hqKills && Object.keys(c.hqKills).length) out.push(`  HQs destroyed by: ${Object.entries(c.hqKills).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ')}`);
   if (c && c.mistakeSeats > 0) out.push(`  mistakes: ${c.mistakes} total (${c.mistakeSeats} seats), top ${c.topMistakes.map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
   const cc = c && c.champion;
   if (cc && cc.seats > 0 && cc.started > 0) out.push(`  champion: objectives done ${pc(cc.doneShare)}, dropped at deadline ${pc(cc.deadlineShare)}, switches ${Number.isFinite(cc.switchesPerSeat) ? cc.switchesPerSeat.toFixed(1) : '–'} a seat, lateness median seat p90 ${Number.isFinite(cc.latenessP90) ? cc.latenessP90.toFixed(1) + 's' : '–'}`);

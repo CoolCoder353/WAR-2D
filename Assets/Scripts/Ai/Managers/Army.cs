@@ -145,6 +145,83 @@ namespace WAR2D.Ai
             lastMainAttack = ai.Now;
         }
 
+        // ---- who destroys an enemy HQ (stall 2, G6) ----
+
+        /// <summary>What its units near an enemy HQ were doing: a Destroy base's Main force, a raid (Raid, Post, Probe), a defence (Response, Guard, alarm responders), or a reflex (no force: the Army's own Defend and gathering).</summary>
+        public static readonly string[] HqCategories = { "planned", "raid", "defend", "reflex" };
+
+        /// <summary>Per enemy owner: its HQ it believes in, when its units were last near it, and their worth by <see cref="HqCategories"/>.</summary>
+        private readonly Dictionary<int, (int hq, double time, float[] worth)> hqNear = new Dictionary<int, (int, double, float[])>();
+        private readonly List<int> hqGone = new List<int>(2);
+
+        /// <summary>Enemy HQs it saw fall, by what stood nearest them in worth the last time any of its units did (dev reads).</summary>
+        public readonly Dictionary<string, int> HqKills = new Dictionary<string, int>();
+
+        /// <summary>Per enemy owner whose HQ it believes in: what of its units stood by it the last time any did (the bench reads it when the match ends at once).</summary>
+        public Dictionary<string, string> HqNear()
+        {
+            var d = new Dictionary<string, string>();
+            foreach (KeyValuePair<int, (int hq, double time, float[] worth)> e in hqNear) d[e.Key.ToString()] = Dominant(e.Value.worth);
+            return d;
+        }
+
+        private static string Dominant(float[] worth)
+        {
+            int best = -1;
+            for (int k = 0; k < worth.Length; k++) if (worth[k] > 0f && (best < 0 || worth[k] > worth[best])) best = k;
+            return best < 0 ? "unknown" : HqCategories[best];
+        }
+
+        /// <summary>
+        /// Every think: for each enemy HQ it believes in, the worth of its own units within <c>ArmyRadius</c> of it by what they
+        /// were doing (kept while any stood there); an HQ it no longer believes in is credited to the last such snapshot.
+        /// </summary>
+        private void WatchHqs(AiContext ai, TeamView view, AiState state)
+        {
+            hqGone.Clear();
+            foreach (KeyValuePair<int, (int hq, double time, float[] worth)> e in hqNear)
+                if (!ai.Beliefs.Knows(e.Value.hq)) hqGone.Add(e.Key);
+            foreach (int owner in hqGone)
+            {
+                string by = Dominant(hqNear[owner].worth);
+                HqKills.TryGetValue(by, out int n);
+                HqKills[by] = n + 1;
+                hqNear.Remove(owner);
+                string shown = by;
+                ai.Log.Add(ai.Now, AiLogKind.Order, "Army", owner, default, () => $"enemy {owner}'s HQ fell: {shown}");
+            }
+            ForceCommander forces = ai.Brain?.Manager<ForceCommander>();
+            float r2 = ai.Config.Play.ArmyRadius * ai.Config.Play.ArmyRadius;
+            foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
+            {
+                if (b.Type != BuildingType.Base || !view.IsEnemy(b.OwnerId)) continue;
+                float2 at = state.CentreOf(b);
+                float[] worth = null;
+                foreach (int i in state.Combat)
+                {
+                    AiUnit u = view.OwnUnits[i];
+                    if (math.distancesq(u.Position, at) > r2) continue;
+                    worth ??= new float[HqCategories.Length];
+                    worth[Category(state, forces, u.Id)] += math.max(1f, StrengthEstimate.Of(ai.Game, u));
+                }
+                if (worth != null) hqNear[b.OwnerId] = (b.Id, ai.Now, worth);
+                else if (hqNear.TryGetValue(b.OwnerId, out var held) && held.hq != b.Id) hqNear.Remove(b.OwnerId);
+            }
+        }
+
+        private static int Category(AiState state, ForceCommander forces, int id)
+        {
+            ForceGroup f = forces?.Of(id);
+            if (f != null)
+                switch (f.Kind)
+                {
+                    case ForceKind.Main: return 0;
+                    case ForceKind.Raid: case ForceKind.Post: case ForceKind.Probe: return 1;
+                    default: return 2; // Response, Guard
+                }
+            return state.Responding.Contains(id) ? 2 : 3;
+        }
+
         private void TickIdle(AiContext ai, AiState state)
         {
             double dt = double.IsNaN(idleTickedAt) ? 0.0 : ai.Now - idleTickedAt;
@@ -185,6 +262,7 @@ namespace WAR2D.Ai
             Defend(ai, view, state);
             if (!hasThreat) Gather(ai, view, state);
             TickIdle(ai, state);
+            WatchHqs(ai, view, state);
 
             ForceGroup returning = null;
             ForceCommander forces = ai.Brain?.Manager<ForceCommander>();
