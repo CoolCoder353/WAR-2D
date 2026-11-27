@@ -280,8 +280,8 @@ namespace WAR2D.Ai
         /// over the horizon, and what is free less what is committed) above <c>BankHigh</c>, kept in hand, from the think's
         /// one ledger (<see cref="AiState.ReflexBudget"/>, after the producer reflex's charge), each unit charged its price and
         /// its upkeep over <c>GoalHorizonSeconds</c> (which lowers the plans' later buckets);
-        /// every unit asks the economy first (cost and upkeep, under <c>UpkeepIncomeShare</c>). A producer that makes a type a
-        /// running Produce step still owes is the step's: the plans get their units first.
+        /// every unit asks the economy first (cost and upkeep, under <c>UpkeepIncomeShare</c>). While the running Produce steps
+        /// owe more units of a type than are queued, the producers of that type are the steps': the plans get their units first.
         /// </summary>
         private void FeedIdle(AiContext ai, TeamView view, AiState state)
         {
@@ -296,10 +296,11 @@ namespace WAR2D.Ai
                 if ((UnitType)t != UnitType.Builder) army += state.UnitCount[t] + state.QueuedCount[t];
             int ahead = ai.Config.Play.QueueAhead;
             float horizon = ai.Config.Commander.GoalHorizonSeconds;
+            CountOwed();
             foreach (int index in state.Producers)
             {
                 AiBuilding p = view.Buildings[index];
-                if (p.Type == BuildingType.Base || p.Queued >= ahead || WasTouched(ai, p.Id) || StepsOwe(p.Type)) continue;
+                if (p.Type == BuildingType.Base || p.Queued >= ahead || WasTouched(ai, p.Id) || StepsOwe(state, p.Type)) continue;
                 UnitType want = p.Queued > 0 ? (MixShare(p.Producing) > 0f ? p.Producing : UnitType.None) : ArmyChoice(state, p.Type, army);
                 if (want == UnitType.None || !SpawnerRules.MayProduce(p.Type, want)) continue;
                 // A unit costs the budget its price and its upkeep over the horizon (the plans' projection counts that upkeep).
@@ -348,11 +349,18 @@ namespace WAR2D.Ai
             return sum;
         }
 
-        /// <summary>True when a running Produce step still owes units of a type this producer type makes.</summary>
-        private bool StepsOwe(BuildingType producer)
+        /// <summary>
+        /// True while the running Produce steps owe more units of a type this producer type makes than are queued (read
+        /// after <see cref="CountOwed"/>): the type's producers are left to the steps until their units are all queued
+        /// (review M3: one owed unit already queued on one Barracks kept the reflex off every Barracks).
+        /// </summary>
+        private bool StepsOwe(AiState state, BuildingType producer)
         {
-            foreach (ProduceRun r in runs.Values)
-                if (r.Made < r.Count && ArmyMakeup.ProducerOf(r.Type) == producer) return true;
+            foreach (UnitType t in SpawnerRules.Produces(producer))
+            {
+                int i = (int)t;
+                if (i >= 0 && i < owed.Length && owed[i] > (i < state.QueuedCount.Length ? state.QueuedCount[i] : 0)) return true;
+            }
             return false;
         }
 

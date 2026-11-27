@@ -349,6 +349,42 @@ public class StallFixTests
 
     // ---- M3: a step that owes units already queued ----
 
+    [Test]
+    public void IdleProducersAreFedWhileAStepsUnitsAreAllQueued()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        int2 at = world.Buildings.Single(b => b.Id == hq).Anchor;
+        for (int i = 0; i < 3; i++) world.AddBuilding(world.Ai, BuildingType.Barracks, at + new int2(9, -6 + 5 * i));
+        world.Resources = 20000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(world.Brain.Context.Policy.BankSeconds + 10.0); // the reflex is filling the Barracks
+        var production = world.Brain.Manager<ProductionManager>();
+        var o = new Objective { Id = 7, Kind = ObjectiveKind.Army, Value = 1f, State = ObjectiveState.Running };
+        var step = new Step { Kind = StepKind.Produce, Unit = UnitType.Flamethrower, Building = BuildingType.Barracks, Count = 12 };
+        StepState state = StepState.Waiting;
+        int fedFrom = -1, fedTo = -1;
+        int Flamethrowers() => world.Units.Count(u => u.OwnerId == world.Ai && u.Type == UnitType.Flamethrower);
+        int before = Flamethrowers();
+        for (int i = 0; i < 60 && state != StepState.Done; i++)
+        {
+            world.Run(0.5);
+            state = production.Run(world.Brain.Context, o, step);
+            // Units the step still owes (the reflex's Flamethrowers count for it too), and what is queued of them.
+            int owed = step.Count - (Flamethrowers() - before);
+            int queued = world.Buildings.Where(b => b.OwnerId == world.Ai && b.Producing == UnitType.Flamethrower).Sum(b => b.Queued);
+            if (owed <= 1 || state == StepState.Done) continue; // the step's last unit: it is about to end either way
+            if (fedFrom < 0) { if (queued >= owed) fedFrom = production.IdleUnits; }
+            else fedTo = production.IdleUnits;
+        }
+        Assert.That(state, Is.EqualTo(StepState.Done), "the step made its units");
+        Assert.That(fedFrom, Is.GreaterThanOrEqualTo(0), "the test means something: all the step's units were queued while it still owed some");
+        Assert.That(fedTo, Is.GreaterThan(fedFrom), "the other Barracks were fed while the step's units were all queued");
+    }
+
     // ---- M4: an Army whose units only lost health ----
 
     // ---- M5: the placement budget, and the reflex's Builders in the projection ----
