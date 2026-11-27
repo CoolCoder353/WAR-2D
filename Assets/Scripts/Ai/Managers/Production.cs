@@ -277,7 +277,8 @@ namespace WAR2D.Ai
         /// <c>BankSeconds</c>), each army producer with room in its queue (<c>QueueAhead</c>) makes the type of the army mix
         /// (<see cref="ArmyMakeup.Shares"/> against every enemy it knows, part 3's mix) furthest below its share of the army,
         /// or carries on with the type it is making. It spends only the money no plan needs (the projection's lowest bank
-        /// over the horizon, <see cref="CommanderManager.SpareMoney"/>, and what is free) above <c>BankHigh</c>, kept in hand;
+        /// over the horizon, <see cref="CommanderManager.SpareMoney"/>, and what is free) above <c>BankHigh</c>, kept in hand,
+        /// each unit charged its price and its upkeep over <c>GoalHorizonSeconds</c> (which lowers the plans' later buckets);
         /// every unit asks the economy first (cost and upkeep, under <c>UpkeepIncomeShare</c>). A producer that makes a type a
         /// running Produce step still owes is the step's: the plans get their units first.
         /// </summary>
@@ -291,19 +292,21 @@ namespace WAR2D.Ai
             for (int t = 0; t < Types && t < state.UnitCount.Length; t++)
                 if ((UnitType)t != UnitType.Builder) army += state.UnitCount[t] + state.QueuedCount[t];
             int ahead = ai.Config.Play.QueueAhead;
+            float horizon = ai.Config.Commander.GoalHorizonSeconds;
             foreach (int index in state.Producers)
             {
                 AiBuilding p = view.Buildings[index];
                 if (p.Type == BuildingType.Base || p.Queued >= ahead || WasTouched(ai, p.Id) || StepsOwe(p.Type)) continue;
                 UnitType want = p.Queued > 0 ? (MixShare(p.Producing) > 0f ? p.Producing : UnitType.None) : ArmyChoice(state, p.Type, army);
                 if (want == UnitType.None || !SpawnerRules.MayProduce(p.Type, want)) continue;
-                float cost = state.CostOf(want);
-                int cap = cost > 0f ? (int)(budget / cost) : ahead;
+                // A unit costs the budget its price and its upkeep over the horizon (the plans' projection counts that upkeep).
+                float cost = state.CostOf(want), charge = cost + state.UpkeepOf(want) * horizon;
+                int cap = charge > 0f ? (int)(budget / charge) : ahead;
                 if (cap <= 0) continue;
                 if (Slips(ai)) continue;
                 int n = AddOrder(ai, state, p, want, ahead, cap);
                 if (n <= 0) continue;
-                budget -= n * cost;
+                budget -= n * charge;
                 army += n;
                 IdleUnits += n;
                 if (!(budget > 0f)) break;

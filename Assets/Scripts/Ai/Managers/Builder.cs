@@ -165,6 +165,7 @@ namespace WAR2D.Ai
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ai.Layouts.Update(ai); Part("layouts", _t); } // v0.21 part 2 §7.1: its bases' plots and corridors
             ExpansionPackages.Track(ai, state); // readouts only (claim and first-turret times)
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); KeepMiners(ai, state); Part("miners", _t); }
+            KeepProducers(ai, state);
             HoldLookers(ai, view, state);
             KeepFinishedWalls(ai, state);
             // v0.21 part 3 §13: the wall lines its wall steps want this think finished and kept (missing tiles placed,
@@ -1473,6 +1474,72 @@ namespace WAR2D.Ai
                 foreach (KeyValuePair<int, double> r in minerRetryAt) if (ai.Now >= r.Value) stale.Add(r.Key);
                 foreach (int key in stale) minerRetryAt.Remove(key);
             }
+        }
+
+        /// <summary>The idle reflex's producer placements stand under this objective (no commander objective: it owns no plan).</summary>
+        private readonly Objective producerOwner = new Objective { Id = -2, Kind = ObjectiveKind.Army, State = ObjectiveState.Running, Detail = "money piling up" };
+        private Step producerStep;
+
+        /// <summary>Producers the money-piling-up reflex finished (dev reads: AiBrain's <c>idleProducers</c>).</summary>
+        public int IdleProducers { get; private set; }
+
+        /// <summary>
+        /// v0.21.3 §6.4 reflex (stall 1, part 3's rule): while money piles up (<see cref="AiState.Banked"/>) and its upkeep
+        /// allows another unit's worth, it adds a producer, one at a time (none while any producer is a blueprint), up to the
+        /// style's <c>Producers</c> plus <c>ExtraProducers</c> shared by the style's weights; without that upkeep room only
+        /// while its income carries one more (<c>IncomePerProducer</c> per producer). The type furthest under its target goes
+        /// next. It spends only the money the plans leave (<see cref="CommanderManager.SpareMoney"/>) above <c>BankHigh</c>, its
+        /// price and its upkeep over <c>GoalHorizonSeconds</c>,
+        /// and is placed like a Place step (a free production plot of the home layout, else a search round home).
+        /// </summary>
+        private void KeepProducers(AiContext ai, AiState state)
+        {
+            if (producerStep != null)
+            {
+                StepState r = RunPlace(ai, producerOwner, producerStep);
+                if (r == StepState.Running) return;
+                if (r == StepState.Done) IdleProducers++;
+                producerStep = null;
+                return;
+            }
+            BuildingType next = NextProducer(ai, state);
+            if (next == BuildingType.None) return;
+            float spare = math.min(state.Free, ai.Commander != null ? ai.Commander.SpareMoney : float.PositiveInfinity) - ai.Policy.BankHigh;
+            if (!(spare >= state.CostOf(next) + state.UpkeepOf(next) * ai.Config.Commander.GoalHorizonSeconds)) return;
+            producerStep = new Step
+            {
+                Kind = StepKind.Place, Building = next, At = (int2)math.floor(state.Home), Count = 1,
+                Handle = AiKeys.Of(AiKeys.Place, (int)next, 0x7AB), Text = $"{next} (money piling up)",
+            };
+            if (RunPlace(ai, producerOwner, producerStep) != StepState.Running) producerStep = null;
+        }
+
+        /// <summary>The producer type the reflex adds next (see <see cref="KeepProducers"/>), or None.</summary>
+        private static BuildingType NextProducer(AiContext ai, AiState state)
+        {
+            if (!state.Banked || state.Builders.Count == 0) return BuildingType.None;
+            int producers = 0, styleProducers = 0;
+            foreach (BuildingType t in ArmyMakeup.ProducerTypes)
+            {
+                if (state.BuildingCount[(int)t] > state.CompleteCount[(int)t]) return BuildingType.None; // one at a time
+                producers += state.BuildingCount[(int)t];
+                if (ai.Style.Producers.TryGetValue(t, out int w) && w > 0) styleProducers += w;
+            }
+            AiDifficultyConfig d = ai.Difficulty;
+            int extra = 0;
+            bool affordable = d.IncomePerProducer <= 0f || state.Income >= d.IncomePerProducer * producers;
+            if (state.MayAddUpkeep(state.UpkeepOf(UnitType.Tank))) { affordable = true; extra = d.ExtraProducers; }
+            if (!affordable) return BuildingType.None;
+            BuildingType next = BuildingType.None;
+            float lowest = 1f;
+            foreach (BuildingType t in ArmyMakeup.ProducerTypes)
+            {
+                if (!ai.Style.Producers.TryGetValue(t, out int wanted) || wanted <= 0) continue;
+                float target = wanted + (styleProducers > 0 ? extra * wanted / (float)styleProducers : 0f);
+                float share = state.BuildingCount[(int)t] / target;
+                if (share < lowest) { lowest = share; next = t; }
+            }
+            return next;
         }
 
         private static void LogMiner(AiContext ai, int2 at, int key) =>

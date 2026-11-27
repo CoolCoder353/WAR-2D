@@ -249,4 +249,29 @@ public class StallFixTests
             Assert.That(blocked.Plots.Count(p => p.Kind == PlotKind.Defence && p.Lane == lane), Is.LessThanOrEqualTo(2), $"lane {lane} has at most two turret plots");
         Assert.That(blocked.Plots.Count(p => p.Kind == PlotKind.Defence && p.Lane == 0), Is.EqualTo(2), "lane 0 still gets two, further back");
     }
+
+    // ---- F7: producers while money piles up ----
+
+    [Test]
+    public void MoneyPilingUpAddsTheStylesProducersAndExtra()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, new BuilderManager(), new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        int2 at = world.Buildings.Single(b => b.Id == hq).Anchor;
+        world.AddBuilding(world.Ai, BuildingType.Barracks, at + new int2(9, 0));
+        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)at + new float2(-4 + i, -4));
+        world.Resources = 50000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        int Producers() => ArmyMakeup.ProducerTypes.Sum(t => world.Count(world.Ai, t));
+        world.Run(world.Brain.Context.Policy.BankSeconds - 5.0);
+        Assert.That(Producers(), Is.EqualTo(1), "not banked yet: no producer without a plan");
+        world.Run(150.0);
+        AiStyleConfig style = world.Brain.Context.Style;
+        Assert.That(Producers(), Is.GreaterThanOrEqualTo(3), "money piling up adds producers (one at a time) towards the style's and its extra");
+        Assert.That(world.Count(world.Ai, BuildingType.HeavyFactory) + world.Count(world.Ai, BuildingType.SiegeWorkshop), Is.GreaterThan(0),
+            "the type furthest under its share of the style's producers comes first (the Rusher has a Barracks already)");
+    }
 }
