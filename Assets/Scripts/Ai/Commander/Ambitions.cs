@@ -62,7 +62,6 @@ namespace WAR2D.Ai
         private int lastEnemy = -1;
         private BuildingType openingProducer = BuildingType.None;
         private string openingDetail = "";
-        private readonly float[] openingMix = new float[ArmyMakeup.Types], openingCounter = new float[ArmyMakeup.Types], openingScratch = new float[ArmyMakeup.Types];
         /// <summary>This round's beliefs, read once (the lists Beliefs rebuilds on each read).</summary>
         private IReadOnlyList<BelievedForce> forces;
         private IReadOnlyList<BelievedBuilding> believed;
@@ -716,9 +715,9 @@ namespace WAR2D.Ai
         /// <summary>
         /// The opening's Army (§4.3): the style's first producer's units (<see cref="Objective.Producer"/>), <c>AttackArmySize</c>
         /// of them, by its <c>FirstAttackSeconds</c>; its methods (Expand production first, by the style's method leaning) build
-        /// the producer. Its strength is <c>AttackArmySize</c> × the mean worth of the producer's units in its army mix
-        /// (<see cref="ArmyMakeup.Shares"/>, weighted by share), so the makeup comes to about that many units (stall 1: the
-        /// first unit the producer lists, a Barracks' Scout, made a Rusher's 8 into 6).
+        /// the producer. Its strength is the largest whose makeup comes to <c>AttackArmySize</c> units of the producer's
+        /// (<see cref="ArmyMakeup.StrengthFor"/>; stall 1: the first unit the producer lists, a Barracks' Scout, made a Rusher's
+        /// 8 into 6, and review M1: 8 × the mix's mean worth made it 10, each type's count rounding up).
         /// </summary>
         private void ProposeOpeningArmy(AiContext ai, CommanderManager c, AiState state, float value)
         {
@@ -731,33 +730,11 @@ namespace WAR2D.Ai
                 openingProducer = first;
                 openingDetail = $"opening: {first} first";
             }
-            float openingUnit = MeanWorth(ai, first);
-            if (openingUnit <= 0f) return;
+            float strength = ArmyMakeup.StrengthFor(ai, 0, math.max(1, ai.Style.AttackArmySize), first);
+            if (!(strength > 0f)) return;
             double by = (double.IsNaN(state.PlayingSince) ? ai.Now : state.PlayingSince) + ai.Style.FirstAttackSeconds;
             c.Propose(ObjectiveKind.Army, AmbitionKind.Eliminate, value, (int2)math.floor(state.Home), home,
-                      strength: openingUnit * math.max(1, ai.Style.AttackArmySize), by: by, detail: openingDetail, producer: first);
-        }
-
-        /// <summary>
-        /// The mean worth of a producer's army units, weighted by their shares of its army mix (none of them in the mix: of
-        /// the units it makes, unweighted); 0 when it makes none.
-        /// </summary>
-        private float MeanWorth(AiContext ai, BuildingType producer)
-        {
-            ArmyMakeup.Shares(ai, 0, openingMix, openingCounter, openingScratch);
-            float weight = 0f, worth = 0f, plain = 0f;
-            int n = 0;
-            foreach (UnitType t in SpawnerRules.Produces(producer))
-            {
-                float value = StrengthEstimate.Value(ai.Game, t);
-                if (value <= 0f) continue;
-                plain += value;
-                n++;
-                float share = (int)t < openingMix.Length ? openingMix[(int)t] : 0f;
-                weight += share;
-                worth += share * value;
-            }
-            return weight > 0f ? worth / weight : n > 0 ? plain / n : 0f;
+                      strength: strength, by: by, detail: openingDetail, producer: first);
         }
     }
 }

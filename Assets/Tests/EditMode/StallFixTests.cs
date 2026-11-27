@@ -178,8 +178,13 @@ public class StallFixTests
 
     // ---- F5: the opening Army ----
 
+    /// <summary>
+    /// F5 and review M1: the opening Army's makeup (<see cref="ArmyMakeup.For"/>, each type rounded up) comes to
+    /// <c>AttackArmySize</c> units. A strength of 8 × the mix's mean worth (400) made a Rusher's 8 into 10: Scout 3, Tank 5,
+    /// Flamethrower 2.
+    /// </summary>
     [Test]
-    public void TheOpeningArmyIsAttackArmySizeUnitsOfItsMixsMeanWorth()
+    public void TheOpeningArmyIsAttackArmySizeUnits()
     {
         var world = new AiSandbox(256, 5);
         world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher);
@@ -192,15 +197,12 @@ public class StallFixTests
         AiContext ai = world.Brain.Context;
         Objective opening = ai.Commander.All.FirstOrDefault(o => o.Kind == ObjectiveKind.Army && o.Producer == ai.Style.FirstProducer);
         Assert.That(opening, Is.Not.Null, "the opening Army was proposed and started");
-        // The Rusher's Barracks share of its mix: Scout 2, Tank 6, Flamethrower 2 (no enemy known: no counter shift).
-        float weight = 0f, worth = 0f;
-        foreach (UnitType t in SpawnerRules.Produces(BuildingType.Barracks))
-            if (ai.Style.ArmyMix.TryGetValue(t, out float w)) { weight += w; worth += w * StrengthEstimate.Value(world.Game, t); }
-        float mean = worth / weight;
-        Assert.That(mean, Is.GreaterThan(StrengthEstimate.Value(world.Game, UnitType.Scout)), "the test means something: the mix is worth more than a Scout");
-        Assert.That(opening.Strength, Is.EqualTo(mean * ai.Style.AttackArmySize).Within(0.01f));
-        int units = ArmyMakeup.For(ai, 0, opening.Strength, only: BuildingType.Barracks).Sum(x => x.count);
-        Assert.That(units, Is.GreaterThanOrEqualTo(ai.Style.AttackArmySize), "about AttackArmySize units");
+        Assert.That(opening.Strength, Is.GreaterThan(StrengthEstimate.Value(world.Game, UnitType.Scout) * ai.Style.AttackArmySize),
+            "worth more than as many Scouts (stall 1: the first unit listed, a Barracks' Scout, made 8 into 6)");
+        var makeup = ArmyMakeup.For(ai, 0, opening.Strength, only: BuildingType.Barracks);
+        Assert.That(makeup.Sum(x => x.count), Is.EqualTo(ai.Style.AttackArmySize), "AttackArmySize units, no more and no fewer");
+        Assert.That(makeup.Sum(x => x.count * StrengthEstimate.Value(world.Game, x.type)), Is.GreaterThanOrEqualTo(opening.Strength - 0.01f),
+            "the makeup holds the strength it is asked for (it is Done once made)");
     }
 
     // ---- F6: the expansions readout ----
