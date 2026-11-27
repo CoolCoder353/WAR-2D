@@ -6,9 +6,9 @@ namespace WAR2D.Ai
 {
     /// <summary>
     /// v0.21.3 §4.3: what the Know methods share. Know is done when it has a sighting of the area (<c>o.At</c>) newer than
-    /// when the objective started: every plan ends with a <c>WaitUntil</c> on <see cref="Blackboard.LastSeenAt"/> (a Scout's
-    /// look at a guessed site, on <see cref="Blackboard.ClearSeenAt"/>: the whole start clearing, stall fix 3, F2; a Probe or a
-    /// Radar that saw less leaves the site unseen, and the base guess comes back to it).
+    /// when the objective started: every plan ends with a <c>WaitUntil</c> on <see cref="Blackboard.LastSeenAt"/> (for a start
+    /// site the base guess picked, on <see cref="Blackboard.ClearSeenAt"/>: its whole clearing, stall fix 3, F2; a Probe,
+    /// which sees no whole clearing, doesn't apply there, nor a Radar too far to see all of it).
     /// </summary>
     public abstract class KnowMethod : MethodBase
     {
@@ -16,15 +16,22 @@ namespace WAR2D.Ai
         public override ObjectiveKind For => ObjectiveKind.Know;
 
         /// <summary>
-        /// The closing WaitUntil: a sighting of <c>o.At</c> newer than <c>o.Started</c>; with <paramref name="clearing"/> (a
-        /// Scout's look at a guessed start site, no target), its whole start clearing in sight since then (stall fix 3, F2: an
-        /// HQ may stand 12 tiles beyond the site's centre, out of sight of a Scout that sees the centre). Building the plan
-        /// starts the watch on <c>o.At</c>.
+        /// Stall fix 3 (F1, F2): a Know of a start site the base guess picked (no target; the site's index as its lane, so each
+        /// site is its own objective). It is done only once the site's whole clearing has been seen.
         /// </summary>
-        protected static Step Sighting(AiContext ai, Objective o, bool clearing = false)
+        public static bool GuessedSite(Objective o) => o.Kind == ObjectiveKind.Know && o.Target == 0 && o.Lane >= 0;
+
+        /// <summary>
+        /// The closing WaitUntil: a sighting of <c>o.At</c> newer than <c>o.Started</c>; for a guessed start site
+        /// (<see cref="GuessedSite"/>), its whole start clearing in sight since then (stall fix 3, F2: an HQ may stand 12 tiles
+        /// beyond the site's centre, out of sight of a Scout that sees the centre). Building the plan starts the watch on
+        /// <c>o.At</c>.
+        /// </summary>
+        protected static Step Sighting(AiContext ai, Objective o)
         {
             ai.Board.Watch(o.At);
             int2 at = o.At;
+            bool clearing = GuessedSite(o);
             return new Step
             {
                 Kind = StepKind.WaitUntil, At = at, Text = $"sight of {at.x},{at.y}",
@@ -83,7 +90,7 @@ namespace WAR2D.Ai
                 Needs = new Needs { Seconds = ScoutSeconds(ai, o.At) },
                 Text = $"scout {o.At.x},{o.At.y}",
             };
-            Then(p, Sighting(ai, o, clearing: o.Target == 0), Then(p, scout, -1));
+            Then(p, Sighting(ai, o), Then(p, scout, -1));
             return p;
         }
     }
@@ -105,13 +112,16 @@ namespace WAR2D.Ai
         /// <inheritdoc/>
         public override bool Applies(AiContext ai, Objective o) => PlotFor(ai, o, out _);
 
-        /// <summary>The first free intel plot of a held base within the Radar's sight of <c>o.At</c>.</summary>
+        /// <summary>The first free intel plot of a held base within the Radar's sight of <c>o.At</c> (of the whole clearing, for a guessed start site).</summary>
         public static bool PlotFor(AiContext ai, Objective o, out int2 anchor)
         {
             anchor = default;
             BuildingConfig radar = ai.State.BuildingOf(BuildingType.Radar);
             if (radar == null || radar.Sight <= 0f) return false;
-            float r2 = radar.Sight * radar.Sight;
+            // Stall fix 3 (F2): a guessed start site's whole clearing must be in its sight.
+            float reach = GuessedSite(o) ? radar.Sight - (ai.View.HqClearRadius + 1f) : radar.Sight;
+            if (reach <= 0f) return false;
+            float r2 = reach * reach;
             foreach (BaseLayout l in ai.Layouts.All)
                 foreach (Plot pl in l.Plots)
                 {
@@ -143,6 +153,9 @@ namespace WAR2D.Ai
 
         /// <inheritdoc/>
         public override string Name => "Know.Probe";
+
+        /// <summary>Stall fix 3 (F2): not for a guessed start site: a probe's few units never see its whole clearing at once.</summary>
+        public override bool Applies(AiContext ai, Objective o) => !GuessedSite(o);
 
         /// <inheritdoc/>
         public override IReadOnlyList<IAssumption> Assumptions => Holds;

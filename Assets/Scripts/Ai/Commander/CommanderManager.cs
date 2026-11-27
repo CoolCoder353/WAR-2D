@@ -172,7 +172,8 @@ namespace WAR2D.Ai
         /// Defend not seen ends Done (its alarm's quiet period is the attack beaten, §4.2). Then the best proposals start:
         /// Defend always, the rest while there is room, else by outscoring the weakest running objective that is past its
         /// commitment. A key that ended Done while proposed isn't started again until a round passes without it, unless it
-        /// is an Army short of the strength it asks for (stall 1: losses undo an Army's goal).
+        /// is an Army short of the strength it asks for (stall 1: losses undo an Army's goal) or a Know of the base of an
+        /// enemy whose HQ it doesn't know (stall fix 3, F1).
         /// </summary>
         private void Choose(AiContext ai, AiCommanderConfig cfg)
         {
@@ -208,7 +209,7 @@ namespace WAR2D.Ai
                 else if (complete && (!o.Seen || !StaysWhileProposed(o.Kind)))
                 {
                     End(ai, o, ObjectiveEnd.Done);
-                    if (o.Seen) doneKeys.Add(key);
+                    if (o.Seen && !SeeksHq(o)) doneKeys.Add(key);
                 }
                 // v0.21.3 §4.2: a Defend no longer proposed (its alarm's quiet period passed) had its attack beaten.
                 else if (!o.Seen && o.Kind == ObjectiveKind.Defend) End(ai, o, ObjectiveEnd.Done);
@@ -221,7 +222,7 @@ namespace WAR2D.Ai
                 long key = p.Key;
                 if (doneKeys.Contains(key))
                 {
-                    if (!Short(ai, p, own)) continue;
+                    if (!Short(ai, p, own) && !SeeksHq(p)) continue;
                     doneKeys.Remove(key);
                 }
                 // Defend always runs (§4.2): its key never rests.
@@ -250,6 +251,14 @@ namespace WAR2D.Ai
                 }
             }
         }
+
+        /// <summary>
+        /// Stall fix 3 (F1): a Know of the base of the enemy Eliminate chose (no target: a guessed start site) while it has no
+        /// HQ of theirs it believes in. It is not held by the Done-block: before, the guess stayed on one site, the Know of it
+        /// ended Done and was proposed again under the same key, and nothing looked for their base for the rest of the match.
+        /// </summary>
+        private bool SeeksHq(Objective o) =>
+            o.Kind == ObjectiveKind.Know && o.Target == 0 && Ambitions != null && Ambitions.SeekingHq && o.Owner == Ambitions.Enemy;
 
         /// <summary>
         /// True for an Army whose army now (<paramref name="own"/>, health-scaled) is under its strength × <c>RetreatAdvantage</c>

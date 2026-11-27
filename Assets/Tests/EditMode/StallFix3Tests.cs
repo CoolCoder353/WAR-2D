@@ -99,7 +99,8 @@ public partial class StallFix3Tests
     }
 
     /// <summary>
-    /// A Know of a guessed start site (no target) is done only once the site's whole clearing has been seen: a Scout 18 tiles
+    /// A Know of a start site the base guess picked (no target, the site's index as its lane) is done only once the site's
+    /// whole clearing has been seen: a Scout 18 tiles
     /// short of it, seeing its centre, walks on until it has (before, the Know ended Done at once with the HQ on the far side
     /// of the clearing unseen).
     /// </summary>
@@ -121,7 +122,8 @@ public partial class StallFix3Tests
         world.AddUnit(world.Ai, UnitType.Scout, (float2)site + 0.5f - dir * 18f);
         int hq = world.AddBuilding(world.Enemy, BuildingType.Base, (int2)math.floor((float2)site + dir * 9f));
         world.State = GameState.Playing;
-        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f, site, owner: world.Enemy) };
+        int index = System.Array.IndexOf(world.Sites, site);
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f, site, lane: index, owner: world.Enemy) };
         double start = world.Time;
         while (world.Time - start < 120.0 && c.Finished == 0) world.Run(0.5);
         Assert.That(c.Finished, Is.EqualTo(1), "the Know ended");

@@ -116,13 +116,13 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// Whether a Scout step's area is seen: for a Know's look at a guessed start site (no target), its whole clearing in sight
+        /// Whether a Scout step's area is seen: for a Know of a start site the base guess picked (<see cref="KnowMethod.GuessedSite"/>), its whole clearing in sight
         /// since the objective started (stall fix 3, F2: an HQ may stand 12 tiles beyond the centre); else a sighting around
         /// the tile since then, or its fog cell in sight now.
         /// </summary>
         internal static bool Sighted(AiContext ai, Objective o, Step s)
         {
-            if (o.Kind == ObjectiveKind.Know && o.Target == 0) return ai.Board.ClearSeenAt(s.At) > o.Started || Blackboard.ClearingSeen(ai.View, s.At);
+            if (KnowMethod.GuessedSite(o)) return ai.Board.ClearSeenAt(s.At) > o.Started || Blackboard.ClearingSeen(ai.View, s.At);
             return ai.Board.LastSeenAt(s.At) > o.Started || ai.View.FogAt((float2)s.At + 0.5f) == 2;
         }
 

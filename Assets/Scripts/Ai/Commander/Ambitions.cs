@@ -75,6 +75,14 @@ namespace WAR2D.Ai
         /// <summary>The enemy Eliminate chose last round (-1 none; dev reads).</summary>
         public int Enemy { get; private set; } = -1;
 
+        /// <summary>
+        /// Stall fix 3 (F1): true while the enemy Eliminate chose has no HQ it believes in: its Know of their base (a guessed
+        /// start site) is then not held by the commander's Done-block (<see cref="CommanderManager"/>), so it keeps looking.
+        /// </summary>
+        public bool SeekingHq { get; private set; }
+
+        private readonly List<float2> evidence = new List<float2>(16);
+
         /// <summary>The ally Support chose last round (-1 none; dev reads).</summary>
         public int Ally { get; private set; } = -1;
 
@@ -470,6 +478,7 @@ namespace WAR2D.Ai
                 enemies.Add((owner, Clean(v)));
             }
             Enemy = -1;
+            SeekingHq = false;
             float value = 0f;
             int chosen = -1;
             if (enemies.Count > 0)
@@ -509,6 +518,7 @@ namespace WAR2D.Ai
             double now = ai.Now;
             int2 homeTile = (int2)math.floor(state.Home);
             Read(enemy, out BelievedBuilding hq, out bool hasHq, out int2 _, out bool _);
+            SeekingHq = !hasHq;
 
             // Stall 2 (G4): the first push waits for the style's FirstAttackSeconds of play (part 3's first attack time).
             bool mayPush = state.PlayingSeconds >= ai.Style.FirstAttackSeconds;
@@ -556,7 +566,9 @@ namespace WAR2D.Ai
             {
                 float know = Clean(parity * e.KnowWorth);
                 if (hasHq) c.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, know, hq.Anchor, state.RegionAt((float2)hq.Anchor + 0.5f, 8f), owner: enemy, target: hq.Id, detail: "their base, old news");
-                else if (GuessBase(ai, enemy, out int2 site)) c.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, know, site, state.RegionAt(site, 8f), owner: enemy, detail: "their base");
+                // Stall fix 3 (F1): each start site is its own Know (its index as the key's lane), so a site seen empty is
+                // not the key the next guess is proposed under.
+                else if (GuessBase(ai, enemy, out int2 site, out int index)) c.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, know, site, state.RegionAt(site, 8f), lane: index, owner: enemy, detail: "their base");
             }
 
             if (hasHq && value > 0f) ProposeStrike(ai, c, enemy, hq, Clean(value * e.StrikeWorth));
@@ -688,20 +700,30 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// Where an enemy whose base it doesn't know may be: the start site nearest home that isn't its own, nor where it
-        /// believes another owner's HQ, nor an ally's home.
+        /// Where an enemy whose base it doesn't know may be (stall fix 3, F1): a start site that isn't its own, nor where it
+        /// believes another owner's HQ, nor an ally's home, and whose whole clearing it hasn't seen
+        /// (<see cref="Blackboard.SiteSeenAt(int)"/>: seen without their HQ, so empty); of those, the nearest what it knows of
+        /// them (the buildings of theirs it believes in, its last sighting of their army), else the nearest home. When it has
+        /// seen every site, the one it saw longest ago (it looks again). <paramref name="index"/> is the site's index.
         /// </summary>
-        private bool GuessBase(AiContext ai, int enemy, out int2 site)
+        private bool GuessBase(AiContext ai, int enemy, out int2 site, out int index)
         {
             site = default;
+            index = -1;
             TeamView view = ai.View;
             AiState state = ai.State;
             float r2 = ai.Config.Play.BaseRadius * ai.Config.Play.BaseRadius;
-            float best = float.MaxValue;
-            bool found = false;
-            foreach (int2 s in view.HqSites)
+            evidence.Clear();
+            for (int i = 0; i < believed.Count; i++)
+                if (believed[i].Owner == enemy) evidence.Add((float2)believed[i].Anchor + 0.5f);
+            if (ai.Beliefs.TryGetArmy(enemy, out ArmySighting army)) evidence.Add(army.Centre);
+            float bestD = float.MaxValue, oldD = float.MaxValue;
+            double oldest = double.PositiveInfinity;
+            int unseen = -1, old = -1;
+            int2[] sites = view.HqSites;
+            for (int k = 0; sites != null && k < sites.Length; k++)
             {
-                float2 at = (float2)s;
+                float2 at = (float2)sites[k];
                 if (math.distancesq(at, state.Home) <= r2) continue;
                 bool taken = false;
                 for (int i = 0; i < believed.Count && !taken; i++)
@@ -712,10 +734,20 @@ namespace WAR2D.Ai
                     if (post != null && math.distancesq(post.Home, at) <= r2) taken = true;
                 }
                 if (taken) continue;
-                float d = math.distancesq(at, state.Home);
-                if (d < best) { best = d; site = s; found = true; }
+                float d = float.MaxValue;
+                if (evidence.Count == 0) d = math.distancesq(at, state.Home);
+                else foreach (float2 e in evidence) d = math.min(d, math.distancesq(at, e));
+                double seen = ai.Board.SiteSeenAt(k);
+                if (!(seen > double.NegativeInfinity))
+                {
+                    if (d < bestD) { bestD = d; unseen = k; }
+                }
+                else if (seen < oldest || (seen == oldest && d < oldD)) { oldest = seen; oldD = d; old = k; }
             }
-            return found;
+            index = unseen >= 0 ? unseen : old;
+            if (index < 0) return false;
+            site = sites[index];
+            return true;
         }
 
         /// <summary>A Choice slip: one of the top three enemies (sorted best first) by weighted chance on their values.</summary>
