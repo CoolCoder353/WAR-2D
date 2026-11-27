@@ -256,6 +256,8 @@ namespace WAR2D.Ai
             Wants.Clear();
 
             HasHq = false;
+            queuedCost = 0f;
+            committedAt = double.NaN;
             float upkeep = 0f, income = 0f, buildingUpkeep = 0f;
             int minersBuilding = 0;
             int owner = ai.Owner;
@@ -274,9 +276,9 @@ namespace WAR2D.Ai
                     {
                         Producers.Add(i);
                         if ((uint)b.Producing < (uint)QueuedCount.Length) QueuedCount[(int)b.Producing] += b.Queued;
-                        // Queued units are upkeep it has already chosen (they are charged as they spawn).
+                        // Queued units are upkeep it has already chosen, and money (they are charged as they spawn).
                         UnitConfig queued = UnitOf(b.Producing);
-                        if (queued != null) upkeep += queued.RunningCost * b.Queued;
+                        if (queued != null) { upkeep += queued.RunningCost * b.Queued; queuedCost += queued.UpfrontCost * b.Queued; }
                     }
                     if (b.Type == BuildingType.Miner)
                         income += Game.Resources.MiningRate * MinerRules.RateOf(view.TileAt(b.Anchor + MinerRules.FacingOffset(b.Rotation * 90f)), Game.Resources.RichGemMultiplier);
@@ -423,6 +425,30 @@ namespace WAR2D.Ai
             if (Free < cost && Free + UpkeepReserve < cost) return false;
             Free -= cost;
             return true;
+        }
+
+        // ---- money committed, not yet charged (stall 1 review I1) ----
+
+        private float queuedCost, committed;
+        private double committedAt = double.NaN;
+        private ProductionManager production;
+
+        /// <summary>
+        /// Money it has committed that the server hasn't charged yet (stall 1 review I1): the units queued on its producers
+        /// (a unit is charged when it spawns, not when it is queued) and the units its running Produce steps still owe that
+        /// aren't queued yet (<see cref="ProductionManager.UnqueuedCost"/>). The projection's bank and the reflexes' budget
+        /// both take it off what they may spend, so neither spends the same money again on the next think. Worked out once a think, on its first read (the commander's, before anything is queued).
+        /// </summary>
+        public float Committed
+        {
+            get
+            {
+                if (committedAt == ai.Now) return committed;
+                committedAt = ai.Now;
+                if (production == null && ai.Brain != null) production = ai.Brain.Manager<ProductionManager>();
+                committed = queuedCost + (production != null ? production.UnqueuedCost(ai) : 0f);
+                return committed;
+            }
         }
 
         // ---- full areas ----

@@ -1504,7 +1504,7 @@ namespace WAR2D.Ai
             }
             BuildingType next = NextProducer(ai, state);
             if (next == BuildingType.None) return;
-            float spare = math.min(state.Free, ai.Commander != null ? ai.Commander.SpareMoney : float.PositiveInfinity) - ai.Policy.BankHigh;
+            float spare = math.min(state.Free - state.Committed, ai.Commander != null ? ai.Commander.SpareMoney : float.PositiveInfinity) - ai.Policy.BankHigh;
             if (!(spare >= state.CostOf(next) + state.UpkeepOf(next) * ai.Config.Commander.GoalHorizonSeconds)) return;
             producerStep = new Step
             {

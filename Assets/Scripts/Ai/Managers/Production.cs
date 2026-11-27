@@ -285,7 +285,8 @@ namespace WAR2D.Ai
         private void FeedIdle(AiContext ai, TeamView view, AiState state)
         {
             if (!state.Banked) return;
-            float budget = math.min(state.Free, ai.Commander != null ? ai.Commander.SpareMoney : float.PositiveInfinity) - ai.Policy.BankHigh;
+            // Queued units are charged as they spawn: money committed is not free (review I1).
+            float budget = math.min(state.Free - state.Committed, ai.Commander != null ? ai.Commander.SpareMoney : float.PositiveInfinity) - ai.Policy.BankHigh;
             if (!(budget > 0f)) return;
             BuildMix(ai, state);
             int army = 0;
@@ -311,6 +312,37 @@ namespace WAR2D.Ai
                 IdleUnits += n;
                 if (!(budget > 0f)) break;
             }
+        }
+
+        private readonly int[] owed = new int[Types];
+
+        /// <summary>Fills <see cref="owed"/>: the units the running Produce steps still owe, by type.</summary>
+        private void CountOwed()
+        {
+            System.Array.Clear(owed, 0, owed.Length);
+            foreach (ProduceRun r in runs.Values)
+                if (r.Made < r.Count && (int)r.Type >= 0 && (int)r.Type < owed.Length) owed[(int)r.Type] += r.Count - r.Made;
+        }
+
+        /// <summary>
+        /// Stall 1 review I1: the price of the units the running Produce steps still owe that aren't queued (a type's owed
+        /// units less what is queued of it; the queued ones are <see cref="AiState.Committed"/>'s already). The commander's fit
+        /// treats a running step's money as spent, so the projection's bank must not hold it either.
+        /// </summary>
+        internal float UnqueuedCost(AiContext ai)
+        {
+            if (runs.Count == 0 || ai.View == null || ai.State == null) return 0f;
+            Refresh(ai); // this think's new units credited first
+            CountOwed();
+            AiState state = ai.State;
+            float sum = 0f;
+            for (int t = 0; t < owed.Length; t++)
+            {
+                if (owed[t] <= 0) continue;
+                int queued = t < state.QueuedCount.Length ? state.QueuedCount[t] : 0;
+                if (owed[t] > queued) sum += (owed[t] - queued) * state.CostOf((UnitType)t);
+            }
+            return sum;
         }
 
         /// <summary>True when a running Produce step still owes units of a type this producer type makes.</summary>

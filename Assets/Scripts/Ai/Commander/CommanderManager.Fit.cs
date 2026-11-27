@@ -48,9 +48,10 @@ namespace WAR2D.Ai
         // ---- the projection (step 5) ----
 
         /// <summary>
-        /// Starts the projection from what it has now (§6.2): its bank, income and upkeep, the money it keeps back for upkeep
-        /// (<see cref="AiState.UpkeepReserve"/>; the policy has no other money reserve), its Builders, its finished producers
-        /// by type and its army's strength.
+        /// Starts the projection from what it has now (§6.2): its bank less the money it has committed but not yet been charged
+        /// (<see cref="AiState.Committed"/>: queued units and the running Produce steps' unqueued ones, stall 1 review I1), its
+        /// income and upkeep, the money it keeps back for upkeep (<see cref="AiState.UpkeepReserve"/>; the policy has no other
+        /// money reserve), its Builders, its finished producers by type and its army's strength.
         /// </summary>
         private void ResetProjection(AiContext ai)
         {
@@ -65,7 +66,7 @@ namespace WAR2D.Ai
                 producerCounts[t] = n + 1;
             }
             float strength = StrengthEstimate.Own(ai.Game, view, float2.zero, 0f);
-            projection.Reset(ai.Now, view.Resources, s.Income, s.Upkeep, s.UpkeepReserve, s.Builders.Count, producerCounts, strength);
+            projection.Reset(ai.Now, view.Resources - s.Committed, s.Income, s.Upkeep, s.UpkeepReserve, s.Builders.Count, producerCounts, strength);
         }
 
         /// <summary>Before methods are tried this think: the projection with every running plan fitted (once a think).</summary>

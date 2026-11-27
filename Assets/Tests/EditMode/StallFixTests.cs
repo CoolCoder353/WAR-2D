@@ -9,8 +9,10 @@ using WAR2D.AiView;
 /// <summary>
 /// v0.21.3 stall 1 (stall-1-diagnosis.md): the fixes for an AI that kept a huge bank and almost no army. F1 idle producers
 /// make the mix once money piles up; F3 an Army short of its strength isn't blocked by a Done; F4 a Defend no longer
-/// proposed ends Done; F5 the opening Army counts its mix's worth; F6 a Take region ending Done counts as built; N1 a lane
-/// never gets three turret plots.
+/// proposed ends Done; F5 the opening Army is AttackArmySize units; F6 a Take region ending Done counts as built; N1 a lane
+/// never gets three turret plots; F7 money piling up adds producers. The review's fixes (review-stall1.md): I1 to I4 the
+/// reflexes spend only what the plans leave (queued units are money spent, one ledger a think, the producer reflex's gate
+/// at each payment), M1 to M7.
 /// </summary>
 public class StallFixTests
 {
@@ -70,25 +72,27 @@ public class StallFixTests
 
     // ---- F1: idle producers ----
 
+    /// <summary>
+    /// F1 with the commander (review I1, I4): twenty Barracks with money piling up and a fitted plan that reserves money (a
+    /// turret's 400, paid at <c>payAt</c>) and a producer (four Flamethrowers on Barracks). Income covers the upkeep well, so
+    /// the projection's lowest bank is now. A queued unit is charged when it spawns: the bank less what is queued must stay
+    /// at <c>BankHigh</c> or more (before I1 each think spent the same money again, up to <c>QueueAhead</c> on every Barracks).
+    /// </summary>
     [Test]
-    public void IdleProducersMakeTheMixOnceMoneyPilesUpAndKeepBankHighInHand()
+    public void IdleProducersMakeTheMixOnceMoneyPilesUpAndLeaveAFittedPlansMoneyAlone()
     {
-        var world = new AiSandbox(256, 5);
-        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, new ProductionManager());
-        world.Brain.SetDials(1f, 0f);
-        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
-        world.AddBuilding(world.Ai, BuildingType.Barracks, world.Buildings.Single(b => b.Id == hq).Anchor + new int2(9, 0));
-        world.Resources = 6000f;
-        world.State = GameState.Playing;
-        world.RevealAll();
+        const double payAt = 50.0;
+        var production = new ProductionManager();
+        var (world, c, pay) = PlanFirst(barracks: 20, bank: 4000f, net: 400f, payAt, production);
         AiPolicyConfig policy = world.Brain.Context.Policy;
         world.Run(policy.BankSeconds - 5.0);
-        Assert.That(Army(world), Is.Zero, "not banked for BankSeconds yet: no army without an objective");
-        world.Run(40.0);
-        Assert.That(Army(world), Is.GreaterThan(5), "a Barracks with money piling up makes the style's mix");
+        Assert.That(Army(world), Is.Zero, "not banked for BankSeconds yet: no army but the plan's");
+        var watch = Watch(world, c, until: 75.0);
+        Assert.That(Army(world), Is.GreaterThan(5), "Barracks with money piling up make the style's mix");
         Assert.That(world.Units.Any(u => u.OwnerId == world.Ai && u.Type == UnitType.Tank), Is.True, "the Rusher's Barracks mix has Tanks");
-        float cost = world.Game.Units[UnitType.Flamethrower].UpfrontCost * world.Game.Ai.Play.QueueAhead;
-        Assert.That(world.Resources, Is.GreaterThanOrEqualTo(policy.BankHigh - cost), "it keeps BankHigh in hand (give or take one queue)");
+        Assert.That(production.IdleUnits, Is.GreaterThan(0));
+        Assert.That(watch.Lowest, Is.GreaterThanOrEqualTo(policy.BankHigh - 1f), $"the bank less what is queued (charged as it spawns) stays at BankHigh or more (lowest {watch.Lowest:0} at {watch.LowestAt:0.0} s)");
+        AssertPlanKept(watch, pay, payAt);
     }
 
     [Test]
@@ -273,5 +277,157 @@ public class StallFixTests
         Assert.That(Producers(), Is.GreaterThanOrEqualTo(3), "money piling up adds producers (one at a time) towards the style's and its extra");
         Assert.That(world.Count(world.Ai, BuildingType.HeavyFactory) + world.Count(world.Ai, BuildingType.SiegeWorkshop), Is.GreaterThan(0),
             "the type furthest under its share of the style's producers comes first (the Rusher has a Barracks already)");
+    }
+    // ---- I3: the producer reflex's gate at each payment ----
+
+    // ---- M2: a counted region lost and taken again ----
+
+    // ---- M3: a step that owes units already queued ----
+
+    // ---- M4: an Army whose units only lost health ----
+
+    // ---- M5: the placement budget, and the reflex's Builders in the projection ----
+
+    /// <summary>A plan that waits until <c>At</c>, then places a Radar at home (no plot: a search).</summary>
+    private sealed class RadarLater : IMethod
+    {
+        public double At;
+        public string Name => "RadarLater";
+        public ObjectiveKind For => ObjectiveKind.Capability;
+        public bool Applies(AiContext ai, Objective o) => true;
+        public float Weight(AiContext ai, Objective o) => 1f;
+        public IReadOnlyList<IAssumption> Assumptions => new IAssumption[0];
+        public Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            double at = At;
+            p.Add(new Step { Kind = StepKind.WaitUntil, Until = a => a.Now >= at, Needs = new Needs { Seconds = (float)math.max(1.0, at - ai.Now) }, ShareKey = 401, Text = "wait" });
+            Step place = MethodBase.Place(ai, BuildingType.Radar, (int2)math.floor(ai.State.Home), 1);
+            place.After = 0;
+            p.Add(place);
+            return p;
+        }
+    }
+
+    // ---- M7: KeepProducers is timed ----
+
+    // ---- the plans-first rig (review I4) ----
+
+    /// <summary>Pays a step's money when it runs (standing in for a turret's Place step) and records when.</summary>
+    private sealed class PayExecutor : IStepExecutor
+    {
+        public AiSandbox World;
+        public double PaidAt = double.NaN;
+        public bool Handles(StepKind kind) => kind == StepKind.Scout;
+        public StepState Run(AiContext ai, Objective o, Step s)
+        {
+            if (!double.IsNaN(PaidAt)) return StepState.Done;
+            if (!ai.State.TrySpend(s.Needs.Money, 0f)) return StepState.Running;
+            World.Resources -= s.Needs.Money;
+            PaidAt = ai.Now;
+            return StepState.Done;
+        }
+        public void Release(AiContext ai, Objective o, Step s) { }
+    }
+
+    /// <summary>
+    /// A plan that reserves money and a producer: a wait until <c>PayAt</c>, then a turret's 400 (a Scout step the
+    /// <see cref="PayExecutor"/> pays) and a Produce step of four Flamethrowers on Barracks.
+    /// </summary>
+    private sealed class Reserving : IMethod
+    {
+        public double PayAt;
+        public string Name => "Reserving";
+        public ObjectiveKind For => ObjectiveKind.Capability;
+        public bool Applies(AiContext ai, Objective o) => true;
+        public float Weight(AiContext ai, Objective o) => 1f;
+        public IReadOnlyList<IAssumption> Assumptions => new IAssumption[0];
+        public Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            double at = PayAt;
+            p.Add(new Step { Kind = StepKind.WaitUntil, Until = a => a.Now >= at, Needs = new Needs { Seconds = (float)math.max(1.0, at - ai.Now) }, ShareKey = 301, Text = "wait" });
+            p.Add(new Step { Kind = StepKind.Scout, After = 0, Needs = new Needs { Money = 400f, Seconds = 1f }, ShareKey = 302, Text = "a turret's 400" });
+            p.Add(new Step
+            {
+                Kind = StepKind.Produce, After = 0, Unit = UnitType.Flamethrower, Count = 4, Building = BuildingType.Barracks, ShareKey = 303, Text = "four Flamethrowers",
+                Needs = new Needs { Money = 4 * ai.State.CostOf(UnitType.Flamethrower), Unit = UnitType.Flamethrower, Units = 4, Producer = BuildingType.Barracks, Seconds = 6f },
+            });
+            return p;
+        }
+    }
+
+    /// <summary>
+    /// A playing Hard Rusher (Speed 1, Mistakes 0) with the commander and the given managers, an HQ, <paramref name="barracks"/>
+    /// Barracks, <paramref name="bank"/> money and income of their upkeep plus <paramref name="net"/>; its one objective's
+    /// plan is <see cref="Reserving"/>.
+    /// </summary>
+    private static (AiSandbox world, CommanderManager c, PayExecutor pay) PlanFirst(int barracks, float bank, float net, double payAt, params IAiManager[] more)
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, new IAiManager[] { c }.Concat(more).ToArray());
+        world.Brain.SetDials(1f, 0f);
+        var pay = new PayExecutor { World = world };
+        c.Register(pay);
+        var lib = new MethodLibrary(); lib.Add(new Reserving { PayAt = payAt });
+        c.Methods = lib;
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => { if (cm.Finished == 0) cm.Propose(ObjectiveKind.Capability, AmbitionKind.Prosper, 1f, (int2)math.floor(ai.State.Home)); } };
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        int2 at = world.Buildings.Single(b => b.Id == hq).Anchor;
+        for (int i = 0; i < barracks; i++) world.AddBuilding(world.Ai, BuildingType.Barracks, at + new int2(10 + 4 * (i % 5), -8 + 4 * (i / 5)));
+        world.Game.Resources.PassiveGenerationRate = barracks * world.Game.Buildings[BuildingType.Barracks].RunningCost + net;
+        world.Resources = bank;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        return (world, c, pay);
+    }
+
+    private sealed class Watched
+    {
+        public float Lowest = float.MaxValue;
+        public double LowestAt;
+        public Objective Objective;
+        public string Unfit;
+    }
+
+    /// <summary>
+    /// Runs a think at a time until <paramref name="until"/>, watching the bank less what is queued on its producers and
+    /// whether its objective's plan stays fitted (every step not yet under way holds its reservation).
+    /// </summary>
+    private static Watched Watch(AiSandbox world, CommanderManager c, double until)
+    {
+        var w = new Watched();
+        while (world.Time < until)
+        {
+            world.Run(world.Brain.ThinkSeconds);
+            float queued = world.Buildings.Where(b => b.OwnerId == world.Ai && b.Progress >= 100 && b.Queued > 0 && b.Producing != UnitType.None)
+                .Sum(b => b.Queued * world.Game.Units[b.Producing].UpfrontCost);
+            if (world.Resources - queued < w.Lowest) { w.Lowest = world.Resources - queued; w.LowestAt = world.Time; }
+            w.Objective ??= c.All.FirstOrDefault(o => o.Kind == ObjectiveKind.Capability);
+            Objective obj = w.Objective;
+            if (w.Unfit != null || obj == null || !obj.Running || obj.Plan == null) continue;
+            foreach (Step s in obj.Plan.Steps)
+                if (!s.Done && s.State != StepState.Running && !s.Reserved) { w.Unfit = $"{s.Text} unreserved at {world.Time:0.0} s"; break; }
+        }
+        return w;
+    }
+
+    /// <summary>The plan stayed fitted, paid its 400 when due and made its four Flamethrowers.</summary>
+    private static void AssertPlanKept(Watched w, PayExecutor pay, double payAt)
+    {
+        Assert.That(w.Objective, Is.Not.Null, "the plan's objective started");
+        Assert.That(w.Unfit, Is.Null, "the reflexes left the plan's reservation alone: it stayed fitted");
+        Assert.That(pay.PaidAt, Is.Not.NaN, "the plan's 400 was paid");
+        Assert.That(pay.PaidAt, Is.LessThanOrEqualTo(payAt + 2.0), "the plan's 400 was there when its step came due");
+        Assert.That(w.Objective.Plan == null || w.Objective.Plan.Steps.All(s => s.Done), Is.True, "its Produce step made its four");
+    }
+
+    /// <summary>Drops the home layout's plots, so a building goes where a placement search finds room.</summary>
+    private static void DropPlots(AiSandbox world)
+    {
+        BaseLayout home = world.Brain.Context.Layouts.Home;
+        Assert.That(home, Is.Not.Null, "the home layout is drawn");
+        foreach (Plot p in home.Plots) p.Dropped = true;
     }
 }
