@@ -216,14 +216,19 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// A newly fitted objective's deadline: its plan's estimated time times <c>DeadlineSlack</c>, and at least one
+        /// A newly fitted objective's deadline (or one to be estimated again, <see cref="Objective.Reestimate"/>): its plan's
+        /// estimated time times <c>DeadlineSlack</c>, and at least one
         /// <c>BucketSeconds</c> past the estimate: the projection places steps by the bucket (steps sharing a producer or
         /// Builders inside one bucket are all estimated from its start), so a short plan's estimate is only good to a bucket.
         /// A Defend gets none (§4.2: it ends by its "attack beaten" wait, or with the base).
         /// </summary>
         private static void SetDeadline(AiContext ai, Objective o, double last)
         {
-            if (!double.IsPositiveInfinity(o.Deadline) || o.Kind == ObjectiveKind.Defend) return; // a Defend has none (§4.2)
+            if (o.Kind == ObjectiveKind.Defend) return; // a Defend has none (§4.2)
+            // Stall fix 3 review (I1): a deadline to be estimated again is replaced by the first fit that fits; until then the
+            // one it had stands (never none, so nothing runs for ever).
+            if (o.Reestimate) o.Reestimate = false;
+            else if (!double.IsPositiveInfinity(o.Deadline)) return;
             double span = last - ai.Now;
             o.Deadline = ai.Now + math.max(span * ai.Config.Commander.DeadlineSlack, span + ai.Config.Commander.BucketSeconds);
         }
@@ -333,7 +338,14 @@ namespace WAR2D.Ai
                     {
                         // The commander owns waits: running until the condition holds (none: at once), then done.
                         if (double.IsNaN(s.Start)) s.Start = now;
-                        if (s.Until == null || s.Until(ai)) { s.State = StepState.Done; s.Finish = now; }
+                        if (s.Until == null || s.Until(ai))
+                        {
+                            s.State = StepState.Done;
+                            s.Finish = now;
+                            // Stall fix 3 review (I1): a wait that asked for its deadline to be estimated again gets it now,
+                            // from the steps after it (a fit that doesn't fit keeps the deadline it had).
+                            if (o.Reestimate) { Fit(ai, forSearch: false); ReserveReflexes(ai); }
+                        }
                         else s.State = StepState.Running;
                         continue;
                     }

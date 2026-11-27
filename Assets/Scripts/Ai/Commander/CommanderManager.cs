@@ -326,6 +326,7 @@ namespace WAR2D.Ai
             o.Started = ai.Now;
             o.CommittedAt = double.NaN;
             o.Deadline = double.PositiveInfinity;
+            o.Reestimate = false;
             o.Plan = null;
             objectives.Add(o);
             Started++;
@@ -388,8 +389,17 @@ namespace WAR2D.Ai
             return !(ai.Now - o.CommittedAt > ai.Config.Commander.CommitMaxSeconds);
         }
 
-        /// <summary>Stall fix 3 (F4): rebuild the projection at the next think (a plan's deadline was cleared to be estimated again).</summary>
-        internal void Refit() => dirty = true;
+        /// <summary>
+        /// Stall fix 3 (F4; review I1): the objective's deadline is estimated again from the steps still ahead. Its deadline
+        /// stands until a fit fits its plan: the commander refits as soon as the wait that asked for it is done (in the same
+        /// dispatch), and a fit that doesn't fit leaves the deadline it had, still an end point.
+        /// </summary>
+        internal void Reestimate(Objective o)
+        {
+            if (o == null || !o.Running) return;
+            o.Reestimate = true;
+            dirty = true;
+        }
 
         /// <summary>Lets go of the running steps of a plan through their executors.</summary>
         private void ReleaseRunning(AiContext ai, Objective o, Plan plan)

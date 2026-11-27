@@ -57,6 +57,11 @@ namespace WAR2D.Ai
         /// commitment that lapses and comes back doesn't start the cap again). <c>CommitMaxSeconds</c> counts from here.
         /// </summary>
         public double CommittedAt = double.NaN;
+        /// <summary>
+        /// Stall fix 3 review (I1): its deadline is to be estimated again (a Destroy base's army wait passed). The next fit that
+        /// fits its plan replaces the deadline and clears this; until then the deadline it had stands.
+        /// </summary>
+        internal bool Reestimate;
         /// <summary>A Commit mistake: broken assumptions are tolerated until this time.</summary>
         public double GraceUntil = double.NegativeInfinity;
         /// <summary>The objective that asked for it (an Army for a Destroy base), 0 none.</summary>

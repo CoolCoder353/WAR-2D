@@ -243,7 +243,8 @@ namespace WAR2D.Ai
         /// recomputed at each check, so it follows what it learns of them) and it has the style's <c>AttackArmySize</c> free
         /// fighting units (<see cref="Free"/>; part 3's <c>TryStartAttack</c>, review I3); while not, it refreshes the child
         /// Army's proposal at that size. As it passes, the FormForce is resized to the whole free army (review I1) and the
-        /// objective's deadline is estimated again by the next fit (stall fix 3, F4). It takes no time of its own: the
+        /// objective's deadline is estimated again by the first fit that fits (stall fix 3, F4; the one it had stands until then,
+        /// review I1). It takes no time of its own: the
         /// FormForce after it is fitted where the projection has the strength (the child Army's production is fitted first).
         /// </summary>
         protected static Step ArmyWait(AiContext ai, Objective o, float needed) => new Step
@@ -255,10 +256,9 @@ namespace WAR2D.Ai
                 if (StrengthEstimate.Own(ctx.Game, ctx.View, float2.zero, 0f) >= now && FreeCount(ctx, o) >= math.max(1, ctx.Style.AttackArmySize))
                 {
                     Resize(ctx, o, passed: true); // the force is its whole free army (review I1)
-                    // Stall fix 3 (F4): the deadline the first fit set assumed the army would come in time; the next fit
-                    // estimates it again from the steps still ahead (the march), once.
-                    o.Deadline = double.PositiveInfinity;
-                    ctx.Commander?.Refit();
+                    // Stall fix 3 (F4): the deadline the first fit set assumed the army would come in time; it is estimated
+                    // again from the steps still ahead (the march), once. Review I1: it stands until a refit fits.
+                    ctx.Commander?.Reestimate(o);
                     return true;
                 }
                 ProposeArmy(ctx, o, now, ArmyBy(ctx, o, now));
