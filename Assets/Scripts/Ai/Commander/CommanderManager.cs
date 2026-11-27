@@ -164,12 +164,12 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// The choose round: running objectives proposed again are seen (and take the new value); a complete plan ends Done
-        /// unless its kind stays running while proposed (Hold lane, Defend), or it is an Army still proposed for more strength
-        /// than it holds (its plan is rebuilt, <see cref="Replan"/>); one not seen ends NoLongerNeeded unless committed, and a
+        /// unless its kind stays running while proposed (Hold lane, Defend), or it is an Army still proposed for a strength it
+        /// is short of (<see cref="Short"/>: its plan is rebuilt, <see cref="Replan"/>); one not seen ends NoLongerNeeded unless committed, and a
         /// Defend not seen ends Done (its alarm's quiet period is the attack beaten, §4.2). Then the best proposals start:
         /// Defend always, the rest while there is room, else by outscoring the weakest running objective that is past its
         /// commitment. A key that ended Done while proposed isn't started again until a round passes without it, unless it
-        /// is an Army asking for more strength than it holds (stall 1: losses undo an Army's goal).
+        /// is an Army short of the strength it asks for (stall 1: losses undo an Army's goal).
         /// </summary>
         private void Choose(AiContext ai, AiCommanderConfig cfg)
         {
@@ -201,7 +201,7 @@ namespace WAR2D.Ai
                     // v0.21.3 §4.3: an Army asked for by a parent ends when its parent isn't running.
                     End(ai, o, ObjectiveEnd.NoLongerNeeded);
                 }
-                else if (complete && o.Seen && Short(o, own)) Replan(ai, o, own);
+                else if (complete && o.Seen && Short(ai, o, own)) Replan(ai, o, own);
                 else if (complete && (!o.Seen || !StaysWhileProposed(o.Kind)))
                 {
                     End(ai, o, ObjectiveEnd.Done);
@@ -218,7 +218,7 @@ namespace WAR2D.Ai
                 long key = p.Key;
                 if (doneKeys.Contains(key))
                 {
-                    if (!Short(p, own)) continue;
+                    if (!Short(ai, p, own)) continue;
                     doneKeys.Remove(key);
                 }
                 // Defend always runs (§4.2): its key never rests.
@@ -248,13 +248,19 @@ namespace WAR2D.Ai
             }
         }
 
-        /// <summary>True for an Army that asks for more strength than its army holds now (<paramref name="own"/>).</summary>
-        private static bool Short(Objective o, float own) => o.Kind == ObjectiveKind.Army && o.Strength > own;
+        /// <summary>
+        /// True for an Army whose army now (<paramref name="own"/>, health-scaled) is under its strength × <c>RetreatAdvantage</c>
+        /// / <c>AttackAdvantage</c>, the margin a Main force's FormForce accepts as formed: losses undo an Army's goal, but
+        /// units that only lost some health don't replan the whole strength (review M4).
+        /// </summary>
+        private static bool Short(AiContext ai, Objective o, float own) =>
+            o.Kind == ObjectiveKind.Army && o.Strength * math.max(0f, ai.Policy.RetreatAdvantage) / math.max(1e-3f, ai.Policy.AttackAdvantage) > own;
 
         /// <summary>
-        /// Stall 1: an Army whose plan is complete while it is still proposed for more strength than it holds (losses, or units
-        /// another objective took) gets a new plan: the next plan steps try its methods again from scratch (none of the old
-        /// plan's steps kept: they share its Produce keys and would count as done). Its deadline is set again by the next fit.
+        /// Stall 1: an Army whose plan is complete while it is still proposed for a strength it is short of
+        /// (<see cref="Short"/>: losses, or units another objective took) gets a new plan: the next plan steps try its methods
+        /// again from scratch (none of the old plan's steps kept: they share its Produce keys and would count as done). Its
+        /// deadline is set again by the next fit.
         /// </summary>
         private void Replan(AiContext ai, Objective o, float own)
         {

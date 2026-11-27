@@ -387,6 +387,25 @@ public class StallFixTests
 
     // ---- M4: an Army whose units only lost health ----
 
+    [Test]
+    public void ADoneArmyWhoseUnitsOnlyLostSomeHealthIsNotRestarted()
+    {
+        var (world, c, _, _) = Loop(ObjectiveKind.Army);
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Army, AmbitionKind.Eliminate, 1f, new int2(10, 10), owner: world.Enemy, strength: 300f) };
+        for (int i = 0; i < 6; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)world.Sites[0] + new float2(5 + i, 5));
+        world.Run(4.0);
+        Assert.That(c.Finished, Is.EqualTo(1), "Done: it holds the strength");
+        for (int i = 0; i < world.Units.Count; i++)
+        {
+            AiUnit u = world.Units[i];
+            if (u.OwnerId != world.Ai || u.Type != UnitType.Tank) continue;
+            u.Health = u.MaxHealth * 0.6f;
+            world.Units[i] = u;
+        }
+        world.Run(9.0);
+        Assert.That(c.StartedByKind[ObjectiveKind.Army], Is.EqualTo(1), "60% of its strength left is within the retreat line's margin: not started again");
+    }
+
     // ---- M5: the placement budget, and the reflex's Builders in the projection ----
 
     /// <summary>A plan that waits until <c>At</c>, then places a Radar at home (no plot: a search).</summary>
