@@ -331,7 +331,7 @@ namespace WAR2D.Ai
             ObserveSites(view);
         }
 
-        private sealed class Watched { public double Seen = double.NegativeInfinity, Cleared = double.NegativeInfinity, Touched; }
+        private sealed class Watched { public double Seen = double.NegativeInfinity, Touched; }
 
         private readonly Dictionary<int2, Watched> watched = new Dictionary<int2, Watched>();
         private readonly List<int2> watchKeys = new List<int2>();
@@ -356,7 +356,6 @@ namespace WAR2D.Ai
                 w = new Watched();
                 watched[at] = w;
                 if (View != null && VisibleAround(View, at)) w.Seen = Now;
-                if (View != null && ClearingSeen(View, at)) w.Cleared = Now;
             }
             w.Touched = Now;
         }
@@ -381,9 +380,7 @@ namespace WAR2D.Ai
             {
                 Watched w = watched[k];
                 if (Now - w.Touched > WatchExpirySeconds) { watched.Remove(k); continue; }
-                if (!VisibleAround(view, k)) continue;
-                w.Seen = Now;
-                if (ClearingSeen(view, k)) w.Cleared = Now;
+                if (VisibleAround(view, k)) w.Seen = Now;
             }
         }
 
@@ -496,14 +493,15 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// Stall fix 3 (F2): the newest time the whole clearing around a tile was in sight since it was watched (as
-        /// <see cref="LastSeenAt"/>, which only asks for the fog around the tile), or its start site's record: a Know of a
-        /// guessed start site is done by this.
+        /// Stall fix 3 (F2): the newest time the whole clearing of the start site at a tile was in sight
+        /// (<see cref="SiteSeenAt(int2)"/>; negative infinity: never, or not a start site); a Know of a guessed start site,
+        /// whose tile is the site's, is done by this. It keeps the tile watched, as <see cref="LastSeenAt"/>. Review minor 1:
+        /// the site's record only; before, every watched tile in sight also tested its clearing at every think.
         /// </summary>
         public double ClearSeenAt(int2 at)
         {
             Watch(at);
-            return System.Math.Max(watched[at].Cleared, SiteSeenAt(at));
+            return SiteSeenAt(at);
         }
 
         private static bool VisibleAround(TeamView view, int2 at)
