@@ -149,8 +149,9 @@ namespace WAR2D.Ai
             ai.WallOutcome = onWallOutcome;
             width = view.Width;
             now = ai.Now;
-            // v0.21.3 §6.4: the commander runs first, so the Place steps of the next think search with a fresh budget.
-            placeTries = ai.Config.Play.PlacementTriesPerThink;
+            // v0.21.3 §6.4: the commander runs first, so its Place steps search first with this think's budget; the reflexes
+            // here get what they left (review M5).
+            FreshTries(ai);
             if (view.State == GameState.PlacingHQ) { PlaceHq(ai, view, state); return; }
             if (view.State != GameState.Playing || !state.HasHq) return;
             FilterIdle(ai);
@@ -915,6 +916,7 @@ namespace WAR2D.Ai
         private readonly Dictionary<int, double> noticedAt = new Dictionary<int, double>(); // Builder id -> when its idleness is noticed (Idle mistake)
         private readonly List<int> cancelIds = new List<int>(1), claimScratch = new List<int>(8);
         private int placeTries = -1;
+        private double triesAt = double.NaN;
         private double idleFilteredAt = double.NaN;
 
         /// <summary>Place steps that failed: refused or without a spot <c>PlaceRefusals</c> times, or their blueprint lost (dev reads).</summary>
@@ -937,11 +939,24 @@ namespace WAR2D.Ai
         {
             if (ai.View == null || ai.State == null) return StepState.Running;
             if (!(ai.Now == idleFilteredAt)) { FilterIdle(ai); idleFilteredAt = ai.Now; }
-            if (placeTries < 0) placeTries = ai.Config.Play.PlacementTriesPerThink;
+            FreshTries(ai);
             if (s.Handle == 0) s.Handle = HandleOf(o, s);
             if (s.Kind == StepKind.ClaimBuilders) return RunClaim(ai, o, s);
             if (s.IsWall) return RunWall(ai, o, s);
             return RunPlace(ai, o, s);
+        }
+
+        /// <summary>
+        /// The placement search budget (<c>PlacementTriesPerThink</c>) is fresh at the first search of a think: the
+        /// commander's Place steps (its dispatch runs before this manager thinks) search first, the reflexes after them with
+        /// what is left. Before, it was reset in <see cref="Think"/>, after the dispatch, so a reflex's search spent the
+        /// budget the next think's plan steps searched with (review M5).
+        /// </summary>
+        private void FreshTries(AiContext ai)
+        {
+            if (triesAt == ai.Now) return;
+            triesAt = ai.Now;
+            placeTries = ai.Config.Play.PlacementTriesPerThink;
         }
 
         /// <summary>
@@ -1519,12 +1534,29 @@ namespace WAR2D.Ai
             }
             BuildingType next = NextProducer(ai, state);
             if (next == BuildingType.None || !ProducerMayPay(ai, state, next)) return;
-            producerStep = new Step
-            {
-                Kind = StepKind.Place, Building = next, At = (int2)math.floor(state.Home), Count = 1,
-                Handle = AiKeys.Of(AiKeys.Place, (int)next, 0x7AB), Text = $"{next} (money piling up)",
-            };
+            // Its needs as a plan's Place step would have them (the Builders a blueprint takes), for the projection.
+            producerStep = MethodBase.Place(ai, next, (int2)math.floor(state.Home), ai.Config.Play.BuildersPerBlueprint);
+            producerStep.Handle = AiKeys.Of(AiKeys.Place, (int)next, 0x7AB);
+            producerStep.Text = $"{next} (money piling up)";
+            producerStep.Start = ai.Now;
             if (RunPlace(ai, producerOwner, producerStep) != StepState.Running) producerStep = null;
+        }
+
+        /// <summary>
+        /// The producer reflex's work still to come, for the commander's projection (review M5: its blueprint's Builders
+        /// weren't in the plans' Builder reservations): its step's Builders and the Builder work left of its estimate, from
+        /// now (no money: the reflex pays from the ledger). False while it has no step.
+        /// </summary>
+        internal bool ReflexWork(AiContext ai, out Needs rest)
+        {
+            rest = default;
+            if (producerStep == null || double.IsNaN(producerStep.Start)) return false;
+            Needs n = producerStep.Needs;
+            float left = (float)math.max(0.0, producerStep.Start + n.Seconds - ai.Now);
+            rest.Builders = n.Builders;
+            rest.BuilderSeconds = n.Seconds > 0f ? n.BuilderSeconds * left / n.Seconds : 0f;
+            rest.Seconds = left;
+            return rest.Builders > 0;
         }
 
         /// <summary>What the producer reflex charges the think's ledger for a producer: its price and its upkeep over <c>GoalHorizonSeconds</c>.</summary>

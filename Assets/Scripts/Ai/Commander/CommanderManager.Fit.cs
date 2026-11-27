@@ -51,7 +51,8 @@ namespace WAR2D.Ai
         /// Starts the projection from what it has now (§6.2): its bank less the money it has committed but not yet been charged
         /// (<see cref="AiState.Committed"/>: queued units and the running Produce steps' unqueued ones, stall 1 review I1), its
         /// income and upkeep, the money it keeps back for upkeep (<see cref="AiState.UpkeepReserve"/>; the policy has no other
-        /// money reserve), its Builders, its finished producers by type and its army's strength.
+        /// money reserve), its Builders (less those the producer reflex's blueprint holds, review M5), its finished producers
+        /// by type and its army's strength.
         /// </summary>
         private void ResetProjection(AiContext ai)
         {
@@ -67,6 +68,9 @@ namespace WAR2D.Ai
             }
             float strength = StrengthEstimate.Own(ai.Game, view, float2.zero, 0f);
             projection.Reset(ai.Now, view.Resources - s.Committed, s.Income, s.Upkeep, s.UpkeepReserve, s.Builders.Count, producerCounts, strength);
+            // The reflexes' blueprints under way hold their Builders too, best effort like a running step (review M5).
+            foreach (IStepExecutor e in executors)
+                if (e is BuilderManager b && b.ReflexWork(ai, out Needs reflex)) projection.TryReserve(reflex, ai.Now);
         }
 
         /// <summary>Before methods are tried this think: the projection with every running plan fitted (once a think).</summary>

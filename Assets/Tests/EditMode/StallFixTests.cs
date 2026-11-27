@@ -429,6 +429,59 @@ public class StallFixTests
         }
     }
 
+    [Test]
+    public void APlansPlaceStepSearchesBeforeTheProducerReflex()
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        world.Game.Ai.Play.PlacementTriesPerThink = 1;
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, c, new BuilderManager(), new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        double planAt = world.Brain.Context.Policy.BankSeconds + 3.0;
+        var lib = new MethodLibrary(); lib.Add(new RadarLater { At = planAt });
+        c.Methods = lib;
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => { if (cm.Finished == 0) cm.Propose(ObjectiveKind.Capability, AmbitionKind.Prosper, 1f, (int2)math.floor(ai.State.Home)); } };
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        int2 at = world.Buildings.Single(b => b.Id == hq).Anchor;
+        world.AddBuilding(world.Ai, BuildingType.Barracks, at + new int2(9, 0));
+        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)at + new float2(-4 + i, -4));
+        world.Game.Resources.PassiveGenerationRate = 200f;
+        world.Resources = 50000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(5.0);
+        DropPlots(world);
+        double radarAt = double.NaN, producerAt = double.NaN;
+        while (world.Time < 200.0 && (double.IsNaN(radarAt) || double.IsNaN(producerAt)))
+        {
+            world.Run(0.25);
+            if (double.IsNaN(radarAt) && world.Count(world.Ai, BuildingType.Radar) > 0) radarAt = world.Time;
+            if (double.IsNaN(producerAt) && ArmyMakeup.ProducerTypes.Sum(t => world.Count(world.Ai, t)) > 1) producerAt = world.Time;
+        }
+        Assert.That(radarAt, Is.Not.NaN, "the plan's Radar was placed");
+        Assert.That(radarAt, Is.GreaterThan(planAt), "the test means something: the plan's step came due after the reflex started searching");
+        Assert.That(double.IsNaN(producerAt) || radarAt <= producerAt, Is.True,
+            $"the plan's step searched first (Radar at {radarAt:0.0} s, the reflex's producer at {producerAt:0.0} s)");
+    }
+
+    [Test]
+    public void TheProducerReflexsBlueprintHoldsItsBuildersInTheProjection()
+    {
+        var (world, c, _) = PlanFirst(barracks: 1, bank: 50000f, net: 200f, payAt: 200.0, new BuilderManager(), new ProductionManager());
+        int2 home = world.Sites[0];
+        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)home + new float2(-4 + i, -4));
+        int builders = world.Units.Count(u => u.OwnerId == world.Ai && u.Type == UnitType.Builder);
+        int held = -1;
+        while (world.Time < 90.0 && held < 0)
+        {
+            world.Run(world.Brain.ThinkSeconds);
+            bool blueprint = world.Buildings.Any(b => b.OwnerId == world.Ai && SpawnerRules.IsProducer(b.Type) && b.Type != BuildingType.Base && b.Progress < 100 && b.Progress > 10);
+            if (blueprint) held = builders - c.Projection.BuildersAt(world.Time);
+        }
+        Assert.That(held, Is.GreaterThanOrEqualTo(0), "the test means something: the reflex placed a producer while the plan ran");
+        Assert.That(held, Is.GreaterThan(0), "the reflex's blueprint holds Builders in the projection");
+    }
+
     // ---- M7: KeepProducers is timed ----
 
     // ---- the plans-first rig (review I4) ----
