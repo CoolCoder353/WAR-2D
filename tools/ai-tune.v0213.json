@@ -1,0 +1,20 @@
+{
+  "note": "v0.21.3 Task 8.2: tunes the top AI (Speed 1, Mistakes 0) against the champion v0213-0 on every map size. Knobs: the ambition bases, Prosper's bank weight, the commander's choice and plan numbers, the Builder work share, the attack advantage and the retreat loss share. Method weights are left at 1 (their paths name attribute values with a dot). Sized to finish in a few hours: one pass, 4 seeds per size screened, up to 12. Run: node tools/ai-tune.js tools/ai-tune.v0213.json --dry-run, then without --dry-run. Promote a winner only on the owner's word.",
+  "bench": { "sizes": "256 512 1024", "seeds": 4, "jobs": 6, "step": 4, "maxSeeds": 12 },
+  "objective": { "kind": "champion", "champion": "v0213-0" },
+  "knobs": {
+    "Eliminate.Base": [0.7, 1.5],
+    "Survive.Base": [0.15, 0.6],
+    "Prosper.Base": [0.7, 1.5],
+    "Prosper.BankWeight": [0.25, 1],
+    "Commander.SwitchMargin": [0.15, 0.4],
+    "Commander.CommitSeconds": [30, 120],
+    "Commander.MaxObjectives": [6, 12],
+    "Commander.DeadlineSlack": [1.25, 2],
+    "Commander.BuilderWorkShare": [0.45, 0.75],
+    "AttackAdvantage": [1.1, 1.6],
+    "RetreatLossShare": [0.45, 0.75]
+  },
+  "passes": 1,
+  "confirm": { "top": 2, "seeds": 16 }
+}
