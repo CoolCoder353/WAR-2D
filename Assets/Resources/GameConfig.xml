@@ -445,7 +445,7 @@
       <AmbitionSeconds>3</AmbitionSeconds>     <!-- seconds between ambition rounds (objectives proposed and chosen) -->
       <BucketSeconds>10</BucketSeconds>        <!-- seconds per bucket of the projection over GoalHorizonSeconds -->
       <RestSeconds>60</RestSeconds>            <!-- a dropped objective is not started again for this long -->
-      <CommitMaxSeconds>600</CommitMaxSeconds> <!-- a committed objective (Builders or a force on their way) outlives its deadline at most this long after it started -->
+      <CommitMaxSeconds>600</CommitMaxSeconds> <!-- a committed objective (Builders or a force on their way) outlives its deadline at most this long after it was first committed (not after it started) -->
       <PlaceRefusals>3</PlaceRefusals>         <!-- a building step whose placement is refused (or finds no spot) this often fails -->
       <ProducerWaitSeconds>30</ProducerWaitSeconds> <!-- a Produce step with no producer of its type standing, being built or planned this long fails -->
       <OpeningScoutSeconds>120</OpeningScoutSeconds> <!-- the Scouting reflex sweeps the start sites for this long from the start of Playing; later scouting is the commander's Scout steps -->
@@ -607,7 +607,7 @@
       <FinishAdvantage>4</FinishAdvantage>           <!-- this far ahead of an enemy's remembered army, its HQ is worth this many times more -->
       <MinerIncomeValue>150</MinerIncomeValue>       <!-- added to a Miner's worth for the income it denies -->
       <AvoidFactor>0.25</AvoidFactor>                <!-- a target where an attack lost badly scores this much ... -->
-      <AvoidSeconds>240</AvoidSeconds>               <!-- ... this long -->
+      <AvoidSeconds>240</AvoidSeconds>               <!-- ... this long; also how long a region whose Take region was dropped (deadline or no method) scores 0 -->
       <HomeGuardShare>0.2</HomeGuardShare>           <!-- army value kept home after a threat at its base ... -->
       <HomeGuardSeconds>300</HomeGuardSeconds>       <!-- ... this long after it -->
       <RaidSize>4</RaidSize>                         <!-- most units in a raid (0: no raids) -->
