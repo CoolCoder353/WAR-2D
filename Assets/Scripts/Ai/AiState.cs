@@ -258,6 +258,8 @@ namespace WAR2D.Ai
             HasHq = false;
             queuedCost = 0f;
             committedAt = double.NaN;
+            PlansLeave = float.PositiveInfinity;
+            reflexPaid = reflexCharged = 0f;
             float upkeep = 0f, income = 0f, buildingUpkeep = 0f;
             int minersBuilding = 0;
             int owner = ai.Owner;
@@ -437,7 +439,8 @@ namespace WAR2D.Ai
         /// Money it has committed that the server hasn't charged yet (stall 1 review I1): the units queued on its producers
         /// (a unit is charged when it spawns, not when it is queued) and the units its running Produce steps still owe that
         /// aren't queued yet (<see cref="ProductionManager.UnqueuedCost"/>). The projection's bank and the reflexes' budget
-        /// both take it off what they may spend, so neither spends the same money again on the next think. Worked out once a think, on its first read (the commander's, before anything is queued).
+        /// (<see cref="ReflexBudget"/>) both take it off what they may spend, so neither spends the same money again on the
+        /// next think. Worked out once a think, on its first read (the commander's, before anything is queued).
         /// </summary>
         public float Committed
         {
@@ -449,6 +452,33 @@ namespace WAR2D.Ai
                 committed = queuedCost + (production != null ? production.UnqueuedCost(ai) : 0f);
                 return committed;
             }
+        }
+
+        // ---- the reflexes' ledger (stall 1 review I2) ----
+
+        /// <summary>
+        /// The money the running plans leave this think: the projection's lowest bank over the horizon after the fit (its
+        /// committed money and upkeep reserve held back), set by the commander after its fit; infinite with no plan running.
+        /// </summary>
+        public float PlansLeave = float.PositiveInfinity;
+        private float reflexPaid, reflexCharged;
+
+        /// <summary>
+        /// One ledger a think for the reflexes that spend while money piles up (the producer reflex, then the idle producers):
+        /// what is free less <see cref="Committed"/>, at most what the plans leave, above <c>BankHigh</c>, less everything the
+        /// reflexes charged this think (a purchase's price and its upkeep over <c>GoalHorizonSeconds</c>,
+        /// <see cref="ChargeReflex"/>). Each reflex sees what the one before it charged, upkeep included.
+        /// </summary>
+        public float ReflexBudget => math.min(Free + reflexPaid - Committed, PlansLeave) - ai.Config.Policy.BankHigh - reflexCharged;
+
+        /// <summary>
+        /// A reflex's purchase this think: <paramref name="paid"/> is what it claimed from <see cref="Free"/> (its price),
+        /// <paramref name="charge"/> its whole charge (price and upkeep over the horizon). Negative gives a claim back.
+        /// </summary>
+        public void ChargeReflex(float paid, float charge)
+        {
+            reflexPaid += paid;
+            reflexCharged += charge;
         }
 
         // ---- full areas ----

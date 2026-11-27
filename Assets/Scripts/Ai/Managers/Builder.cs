@@ -1168,6 +1168,9 @@ namespace WAR2D.Ai
                 outcomes[state.Free < cost ? 0 : !state.MayAddUpkeep(upkeep) ? 1 : 2]++;
                 return StepState.Running;
             }
+            // The producer reflex's payment goes on the think's ledger, its upkeep over the horizon too (review I2).
+            float charge = o == producerOwner ? ProducerCharge(ai, state, type) : 0f;
+            if (o == producerOwner) state.ChargeReflex(cost, charge);
             float rotation = 0f;
             if (PlotFor(ai, o, s, type, out int2 anchor))
             {
@@ -1186,6 +1189,7 @@ namespace WAR2D.Ai
                 {
                     outcomes[5]++;
                     state.Release(cost, earner ? 0f : upkeep, building: !earner);
+                    if (o == producerOwner) state.ChargeReflex(-cost, -charge);
                     j.RetryAt = ai.Now + ai.Config.Play.SearchRetrySeconds;
                     Explore(ai, state, type, s.At, radius, s.Handle);
                     if (++j.Refusals >= ai.Config.Commander.PlaceRefusals) return Fail(ai, o, s, "no spot");
@@ -1488,9 +1492,10 @@ namespace WAR2D.Ai
         /// allows another unit's worth, it adds a producer, one at a time (none while any producer is a blueprint), up to the
         /// style's <c>Producers</c> plus <c>ExtraProducers</c> shared by the style's weights; without that upkeep room only
         /// while its income carries one more (<c>IncomePerProducer</c> per producer). The type furthest under its target goes
-        /// next. It spends only the money the plans leave (<see cref="CommanderManager.SpareMoney"/>) above <c>BankHigh</c>, its
-        /// price and its upkeep over <c>GoalHorizonSeconds</c>,
-        /// and is placed like a Place step (a free production plot of the home layout, else a search round home).
+        /// next. It spends only the money the plans leave above <c>BankHigh</c>, from the think's one ledger
+        /// (<see cref="AiState.ReflexBudget"/>), charged its price and its upkeep over <c>GoalHorizonSeconds</c> in every think
+        /// it pays, so the idle producers after it see that charge (stall 1 review I2). It is placed like a Place step (a free
+        /// production plot of the home layout, else a search round home).
         /// </summary>
         private void KeepProducers(AiContext ai, AiState state)
         {
@@ -1504,8 +1509,7 @@ namespace WAR2D.Ai
             }
             BuildingType next = NextProducer(ai, state);
             if (next == BuildingType.None) return;
-            float spare = math.min(state.Free - state.Committed, ai.Commander != null ? ai.Commander.SpareMoney : float.PositiveInfinity) - ai.Policy.BankHigh;
-            if (!(spare >= state.CostOf(next) + state.UpkeepOf(next) * ai.Config.Commander.GoalHorizonSeconds)) return;
+            if (!(state.ReflexBudget >= ProducerCharge(ai, state, next))) return;
             producerStep = new Step
             {
                 Kind = StepKind.Place, Building = next, At = (int2)math.floor(state.Home), Count = 1,
@@ -1513,6 +1517,10 @@ namespace WAR2D.Ai
             };
             if (RunPlace(ai, producerOwner, producerStep) != StepState.Running) producerStep = null;
         }
+
+        /// <summary>What the producer reflex charges the think's ledger for a producer: its price and its upkeep over <c>GoalHorizonSeconds</c>.</summary>
+        private static float ProducerCharge(AiContext ai, AiState state, BuildingType type) =>
+            state.CostOf(type) + state.UpkeepOf(type) * ai.Config.Commander.GoalHorizonSeconds;
 
         /// <summary>The producer type the reflex adds next (see <see cref="KeepProducers"/>), or None.</summary>
         private static BuildingType NextProducer(AiContext ai, AiState state)

@@ -256,28 +256,32 @@ public class StallFixTests
 
     // ---- F7: producers while money piles up ----
 
+    /// <summary>
+    /// F7 with the commander (review I2, I4): eight Barracks, income just covering their upkeep (the projection's lowest bank
+    /// is its last bucket), and a fitted plan that reserves money and a producer. Both reflexes run in the same think: the
+    /// Builder adds a Heavy factory (charged its price and 240 s of its upkeep), then the idle Barracks are fed. Before I2
+    /// the Barracks spent that same money again and the plan's later buckets went short: the plan stopped fitting.
+    /// </summary>
     [Test]
-    public void MoneyPilingUpAddsTheStylesProducersAndExtra()
+    public void MoneyPilingUpAddsTheStylesProducersAndLeavesAFittedPlansMoneyAlone()
     {
-        var world = new AiSandbox(256, 5);
-        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, new BuilderManager(), new ProductionManager());
-        world.Brain.SetDials(1f, 0f);
-        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
-        int2 at = world.Buildings.Single(b => b.Id == hq).Anchor;
-        world.AddBuilding(world.Ai, BuildingType.Barracks, at + new int2(9, 0));
-        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)at + new float2(-4 + i, -4));
-        world.Resources = 50000f;
-        world.State = GameState.Playing;
-        world.RevealAll();
+        const double payAt = 60.0;
+        var builder = new BuilderManager();
+        var production = new ProductionManager();
+        var (world, c, pay) = PlanFirst(barracks: 8, bank: 11000f, net: 0f, payAt, builder, production);
+        int2 home = world.Sites[0];
+        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)home + new float2(-4 + i, -4));
         int Producers() => ArmyMakeup.ProducerTypes.Sum(t => world.Count(world.Ai, t));
         world.Run(world.Brain.Context.Policy.BankSeconds - 5.0);
-        Assert.That(Producers(), Is.EqualTo(1), "not banked yet: no producer without a plan");
-        world.Run(150.0);
-        AiStyleConfig style = world.Brain.Context.Style;
-        Assert.That(Producers(), Is.GreaterThanOrEqualTo(3), "money piling up adds producers (one at a time) towards the style's and its extra");
+        Assert.That(Producers(), Is.EqualTo(8), "not banked yet: no producer without a plan");
+        var watch = Watch(world, c, until: 80.0);
+        Assert.That(Producers(), Is.GreaterThan(8), "money piling up adds a producer");
         Assert.That(world.Count(world.Ai, BuildingType.HeavyFactory) + world.Count(world.Ai, BuildingType.SiegeWorkshop), Is.GreaterThan(0),
-            "the type furthest under its share of the style's producers comes first (the Rusher has a Barracks already)");
+            "the type furthest under its share of the style's producers comes first (the Rusher has eight Barracks)");
+        Assert.That(production.IdleUnits, Is.GreaterThan(0), "and the idle Barracks were fed");
+        AssertPlanKept(watch, pay, payAt);
     }
+
     // ---- I3: the producer reflex's gate at each payment ----
 
     // ---- M2: a counted region lost and taken again ----

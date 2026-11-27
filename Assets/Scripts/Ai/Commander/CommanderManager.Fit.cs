@@ -104,11 +104,13 @@ namespace WAR2D.Ai
             bool plans = false;
             foreach (Objective o in objectives) if (o.Running && o.Plan != null) { plans = true; break; }
             SpareMoney = plans && projection != null ? projection.MinBank() : float.PositiveInfinity;
+            ai.State.PlansLeave = SpareMoney;
         }
 
         /// <summary>
         /// After this think's fit: the money the running plans leave (the projection's lowest bank over the horizon, its
-        /// upkeep reserve held back); infinite with no plan running. The idle-producer reflex spends only this (stall 1).
+        /// committed money and upkeep reserve held back); infinite with no plan running. The reflexes spend only this, through
+        /// one ledger a think (<see cref="AiState.ReflexBudget"/>; stall 1).
         /// </summary>
         public float SpareMoney { get; private set; } = float.PositiveInfinity;
 

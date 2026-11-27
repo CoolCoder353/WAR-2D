@@ -277,16 +277,18 @@ namespace WAR2D.Ai
         /// <c>BankSeconds</c>), each army producer with room in its queue (<c>QueueAhead</c>) makes the type of the army mix
         /// (<see cref="ArmyMakeup.Shares"/> against every enemy it knows, part 3's mix) furthest below its share of the army,
         /// or carries on with the type it is making. It spends only the money no plan needs (the projection's lowest bank
-        /// over the horizon, <see cref="CommanderManager.SpareMoney"/>, and what is free) above <c>BankHigh</c>, kept in hand,
-        /// each unit charged its price and its upkeep over <c>GoalHorizonSeconds</c> (which lowers the plans' later buckets);
+        /// over the horizon, and what is free less what is committed) above <c>BankHigh</c>, kept in hand, from the think's
+        /// one ledger (<see cref="AiState.ReflexBudget"/>, after the producer reflex's charge), each unit charged its price and
+        /// its upkeep over <c>GoalHorizonSeconds</c> (which lowers the plans' later buckets);
         /// every unit asks the economy first (cost and upkeep, under <c>UpkeepIncomeShare</c>). A producer that makes a type a
         /// running Produce step still owes is the step's: the plans get their units first.
         /// </summary>
         private void FeedIdle(AiContext ai, TeamView view, AiState state)
         {
             if (!state.Banked) return;
-            // Queued units are charged as they spawn: money committed is not free (review I1).
-            float budget = math.min(state.Free - state.Committed, ai.Commander != null ? ai.Commander.SpareMoney : float.PositiveInfinity) - ai.Policy.BankHigh;
+            // The think's one ledger (review I1, I2): free less committed, at most what the plans leave, above BankHigh, less
+            // what the producer reflex charged before it.
+            float budget = state.ReflexBudget;
             if (!(budget > 0f)) return;
             BuildMix(ai, state);
             int army = 0;
@@ -307,7 +309,8 @@ namespace WAR2D.Ai
                 if (Slips(ai)) continue;
                 int n = AddOrder(ai, state, p, want, ahead, cap);
                 if (n <= 0) continue;
-                budget -= n * charge;
+                state.ChargeReflex(n * cost, n * charge);
+                budget = state.ReflexBudget;
                 army += n;
                 IdleUnits += n;
                 if (!(budget > 0f)) break;
