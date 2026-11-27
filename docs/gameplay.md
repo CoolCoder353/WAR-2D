@@ -280,7 +280,7 @@ AI players run on the host and play by a player's rules: they see only what thei
 | --- | --- | --- |
 | **Eliminate** (one enemy: the most beatable and reachable, one an ally pushes counts for more) | its army and income against theirs and their known defence | Destroy base, Army, Capability, Know, Strike |
 | **Survive** | enemy strength near its lanes (from where it has been attacked and where it expects attacks), trusted forecasts, recent losses | Hold lane, Defend, Army |
-| **Prosper** | income below what it wants for the match time, free regions near it, a growing bank | Take region |
+| **Prosper** | income below what it wants for the match time, free regions near it, a growing bank (up to a cap, so it never crowds out the rest) | Take region |
 | **Support** (one ally) | an ally's base under attack, an ally's push it could join | Defend the ally's base, Destroy base (joint) |
 
 In the first 30 s a style's opening leaning applies (`<Style><Opening>`: a Rusher's Eliminate counts 1.5 times). Its opening Army is its style's first producer's units, so that producer goes up first (a Turtle's Barracks before its Heavy factory). A building lost that a plan needed just fails that plan's step and is repaired; there is no separate Recover.
