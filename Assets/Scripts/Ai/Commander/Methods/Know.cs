@@ -40,7 +40,8 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Stall 2 (G7): how long a Scout takes to see <paramref name="at"/>: the walk from its free Scout nearest there (none:
-        /// one made first, its build seconds, from home), over ground, so × <c>MarchSlack</c> as an army's march.
+        /// one made first, from home: the units of other types queued on its Barracks (<see cref="ArmyMethod.QueuedSeconds"/>,
+        /// review M9) and its build seconds), over ground, so × <c>MarchSlack</c> as an army's march.
         /// </summary>
         public static float ScoutSeconds(AiContext ai, int2 at)
         {
@@ -49,7 +50,12 @@ namespace WAR2D.Ai
             float2 to = (float2)at + 0.5f, from = ai.State.Home;
             float make = 0f;
             ScoutingManager scouting = ai.Brain?.Manager<ScoutingManager>();
-            if (scouting == null || !scouting.FreeScout(ai, to, out from)) { from = ai.State.Home; make = c != null ? c.BuildSeconds : 0f; }
+            if (scouting == null || !scouting.FreeScout(ai, to, out from))
+            {
+                from = ai.State.Home;
+                int barracks = math.max(1, ai.State.CompleteCount[(int)BuildingType.Barracks]);
+                make = ArmyMethod.QueuedSeconds(ai, BuildingType.Barracks, UnitType.Scout, barracks) + (c != null ? c.BuildSeconds : 0f);
+            }
             return make + math.distance(from, to) / math.max(0.5f, speed) * math.max(1f, ai.Config.Play.MarchSlack);
         }
 

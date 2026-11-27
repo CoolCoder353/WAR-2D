@@ -88,7 +88,7 @@ namespace WAR2D.Ai
                 // No Scout has come (none to be had, or it keeps dying): the same budget from home.
                 if (ai.Now - r.Started > budget) return Fail(ai, s, r);
                 r.Scout = 0;
-                index = PickScout(view, state, at, s.Handle);
+                index = PickScout(ai, at, s.Handle);
                 if (index < 0)
                 {
                     // None idle: Production makes one (once a Barracks stands, and while none is queued).
@@ -131,8 +131,11 @@ namespace WAR2D.Ai
         }
 
         /// <summary>The nearest own Scout, not another step's and not on the opening sweep; -1: none.</summary>
-        private int PickScout(TeamView view, AiState state, float2 at, int handle)
+        private int PickScout(AiContext ai, float2 at, int handle)
         {
+            TeamView view = ai.View;
+            AiState state = ai.State;
+            ForceCommander forces = ai.Brain?.Manager<ForceCommander>();
             taken.Clear();
             foreach (KeyValuePair<int, StepRun> e in runs) if (e.Key != handle && e.Value.Scout != 0) taken.Add(e.Value.Scout);
             foreach (ScoutRun sweep in scouts) taken.Add(sweep.Id);
@@ -141,8 +144,10 @@ namespace WAR2D.Ai
             for (int i = 0; i < view.OwnUnits.Count; i++)
             {
                 AiUnit u = view.OwnUnits[i];
-                // Stall 2 (G7): not a Scout in a force or an attack (its force's orders would keep it from the step's area).
+                // Stall 2 (G7): not a Scout in a force or an attack (its force's orders would keep it from the step's area);
+                // review M9: a force that took it this think is asked too (Tasked is refilled once a think).
                 if (u.Type != UnitType.Scout || taken.Contains(u.Id) || state.Responding.Contains(u.Id) || state.Tasked.Contains(u.Id) || state.InAttack.Contains(u.Id)) continue;
+                if (forces?.Of(u.Id) != null) continue;
                 float d = math.distancesq(u.Position, at);
                 if (d < bestD) { bestD = d; best = i; }
             }
@@ -157,7 +162,7 @@ namespace WAR2D.Ai
         {
             from = default;
             if (ai.View == null || ai.State == null) return false;
-            int index = PickScout(ai.View, ai.State, at, 0);
+            int index = PickScout(ai, at, 0);
             if (index < 0) return false;
             from = ai.View.OwnUnits[index].Position;
             return true;
