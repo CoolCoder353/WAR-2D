@@ -174,25 +174,37 @@ namespace WAR2D.Ai
         /// Stall 2 (G3): before its main force forms, a plan follows what the attack needs now (<see cref="Needed"/>: the enemy
         /// it believes in grows, the idle clock lowers the advantage it wants): its FormForce and the steps after it that hold
         /// the force's strength take the new strength, and its child Army follows. Once its army wait has passed
-        /// (<paramref name="passed"/>: it passes now) the force is its whole free army (<see cref="Free"/>), never less (review
-        /// I1: the idle clock and caution lower only the go/no-go bar, as in part 3). Returns true when the size changed by
-        /// more than <see cref="ResizeShare"/>. A plan whose force formed keeps its size (the retreat line judges it then).
+        /// (<paramref name="passed"/>: it passes now) the FormForce is its whole free army (<see cref="Free"/>), never less
+        /// (review I1: the idle clock and caution lower only the go/no-go bar, as in part 3), while the steps after it keep
+        /// holding what the attack needs (review R2-1: their strength is read only by the projection, which must keep the
+        /// slack between the army and the need, or an under-filled Defend fitted first pushes the formed force's Move a bucket
+        /// later every think). Returns true when either size changed by more than <see cref="ResizeShare"/>. A plan whose
+        /// force formed keeps its size (the retreat line judges it then).
         /// </summary>
         public static bool Resize(AiContext ai, Objective o, bool passed = false)
         {
             if (o.Kind != ObjectiveKind.DestroyBase || o.Plan == null) return false;
             Step form = WAR2D.Ai.Assumptions.FormStep(o);
             if (form == null || form.Done) return false;
+            int index = o.Plan.Steps.IndexOf(form);
             float need = Needed(ai, o), now = need, was = form.Needs.Strength;
             if (passed || (ArmyWaitOf(o)?.Done ?? false)) now = math.max(now, Free(ai, o, out _));
-            if (math.abs(now - was) <= ResizeShare * math.max(1f, was)) return false;
-            int index = o.Plan.Steps.IndexOf(form);
-            for (int i = index; i < o.Plan.Steps.Count; i++)
-            {
-                Step s = o.Plan.Steps[i];
-                if (s.Needs.Strength == was) s.Needs.Strength = now;
-            }
-            form.Text = $"main force of {now:0}";
+            // What the steps after it hold now (the first of them that holds a strength): the FormForce's own size until the
+            // wait passed, the need after.
+            float held = was;
+            for (int i = index + 1; i < o.Plan.Steps.Count; i++)
+                if (o.Plan.Steps[i].Needs.Strength > 0f) { held = o.Plan.Steps[i].Needs.Strength; break; }
+            bool formMoved = math.abs(now - was) > ResizeShare * math.max(1f, was);
+            bool heldMoved = math.abs(need - held) > ResizeShare * math.max(1f, held);
+            if (!formMoved && !heldMoved) return false;
+            if (formMoved) form.Needs.Strength = now;
+            if (heldMoved)
+                for (int i = index + 1; i < o.Plan.Steps.Count; i++)
+                {
+                    Step s = o.Plan.Steps[i];
+                    if (s.Needs.Strength == held) s.Needs.Strength = need;
+                }
+            form.Text = $"main force of {form.Needs.Strength:0}";
             ProposeArmy(ai, o, need, ArmyBy(ai, o, need));
             return true;
         }

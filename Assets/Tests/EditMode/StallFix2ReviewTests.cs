@@ -499,4 +499,50 @@ public class StallFix2ReviewTests
         ai.State.Tasked.Clear(); // as before the force commander's next think refills it
         Assert.That(scouting.FreeScout(ai, (float2)world.Sites[2], out _), Is.False, "the force's Scout isn't free");
     }
+
+    // ---- Round 2 (review-stall2.md "Round 2") ----
+
+    /// <summary>
+    /// Review R2-1: once the army wait passes, only the FormForce takes the whole free army. The Move and the Attacks after it
+    /// hold what the attack needs, so the projection keeps the slack between the army and the need (a Defend whose Response
+    /// formed short of its need still holds that need, and a formed main force isn't fitted a bucket later every think). A
+    /// later change in the need (the idle clock) moves the Move and the Attacks, not the FormForce.
+    /// </summary>
+    [Test]
+    public void APassedArmyWaitResizesOnlyTheFormForce()
+    {
+        Rig r = Make(AiStyle.Balanced, 30);
+        SeenThenGone(r, UnitType.Tank, 10);
+        Objective o = DestroyBase(r);
+        o.Plan = new DestroyBaseTiming().Build(r.Ai, o);
+        float need = DestroyBaseMethod.Needed(r.Ai, o);
+        float free = DestroyBaseMethod.Free(r.Ai, o, out _);
+        Assume.That(free, Is.GreaterThan(need * 1.5f), "its free army is well above the need");
+        Assert.That(DestroyBaseMethod.Resize(r.Ai, o, passed: true), Is.True, "the wait passed: the FormForce takes the free army");
+        Step form = Assumptions.FormStep(o);
+        Assert.That(form.Needs.Strength, Is.EqualTo(free).Within(free * 1e-3f), "the FormForce: the whole free army");
+        AssertHeld(o, form, need, "after the wait passed");
+        Assert.That(DestroyBaseMethod.Resize(r.Ai, o, passed: true), Is.False, "nothing changed: no new size");
+
+        SetIdle(r.Army, 1e6); // the idle clock lowers the advantage it wants: the need falls
+        float lower = DestroyBaseMethod.Needed(r.Ai, o);
+        Assume.That(lower, Is.LessThan(need * 0.95f), "the idle clock lowered the need");
+        Assert.That(DestroyBaseMethod.Resize(r.Ai, o, passed: true), Is.True, "the need moved");
+        Assert.That(form.Needs.Strength, Is.EqualTo(free).Within(free * 1e-3f), "the FormForce still takes the whole free army");
+        AssertHeld(o, form, lower, "after the need fell");
+    }
+
+    private static void AssertHeld(Objective o, Step form, float need, string when)
+    {
+        int index = o.Plan.Steps.IndexOf(form);
+        int held = 0;
+        for (int i = index + 1; i < o.Plan.Steps.Count; i++)
+        {
+            Step s = o.Plan.Steps[i];
+            if (s.Kind != StepKind.Move && s.Kind != StepKind.Attack) continue;
+            held++;
+            Assert.That(s.Needs.Strength, Is.EqualTo(need).Within(need * 1e-3f), $"{s.Kind} \"{s.Text}\" holds what the attack needs, {when}");
+        }
+        Assert.That(held, Is.GreaterThanOrEqualTo(3), "the Move and the two Attacks");
+    }
 }
