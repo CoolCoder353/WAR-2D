@@ -52,6 +52,11 @@ namespace WAR2D.Ai
         public ObjectiveEnd End;
         /// <summary>Under way for real (Builders or a force on their way): can't be outscored.</summary>
         public bool Committed;
+        /// <summary>
+        /// Stall fix 3 (F4): when the commander first saw it committed (NaN until then; never reset while it runs, so a
+        /// commitment that lapses and comes back doesn't start the cap again). <c>CommitMaxSeconds</c> counts from here.
+        /// </summary>
+        public double CommittedAt = double.NaN;
         /// <summary>A Commit mistake: broken assumptions are tolerated until this time.</summary>
         public double GraceUntil = double.NegativeInfinity;
         /// <summary>The objective that asked for it (an Army for a Destroy base), 0 none.</summary>

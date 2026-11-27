@@ -41,6 +41,8 @@ namespace WAR2D.Ai
             double now = ai.Now;
             foreach (Objective o in objectives)
             {
+                // Stall fix 3 (F4): the commit cap counts from the think it is first seen committed.
+                if (o.Running && o.Committed && double.IsNaN(o.CommittedAt)) o.CommittedAt = now;
                 if (!o.Running || o.Kind == ObjectiveKind.Defend || !(now > o.Deadline) || CommitHolds(ai, o)) continue;
                 if (o.Plan != null && o.Plan.Complete) continue;
                 NoteDeadline(ai, o);

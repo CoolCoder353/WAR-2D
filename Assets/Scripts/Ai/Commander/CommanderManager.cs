@@ -317,6 +317,7 @@ namespace WAR2D.Ai
             o.State = ObjectiveState.Running;
             o.End = ObjectiveEnd.None;
             o.Started = ai.Now;
+            o.CommittedAt = double.NaN;
             o.Deadline = double.PositiveInfinity;
             o.Plan = null;
             objectives.Add(o);
@@ -365,11 +366,20 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// v0.21.3 §6.1: true while an objective's commitment (Builders or a force on their way) keeps it running past its
-        /// deadline and while no longer proposed: committed, and started at most <c>CommitMaxSeconds</c> ago. Commitment
-        /// blocks outscoring for as long as it lasts (<see cref="Weakest"/>).
+        /// deadline and while no longer proposed: committed, and committed at most <c>CommitMaxSeconds</c> ago (stall fix 3,
+        /// F4: from the commitment, not the start: a Destroy base that waited minutes for its army was cut off on its march).
+        /// The cap is still an end point: the deadline applies once it passes. Commitment blocks outscoring for as long as it
+        /// lasts (<see cref="Weakest"/>).
         /// </summary>
-        private static bool CommitHolds(AiContext ai, Objective o) =>
-            o.Committed && !(ai.Now - o.Started > ai.Config.Commander.CommitMaxSeconds);
+        private static bool CommitHolds(AiContext ai, Objective o)
+        {
+            if (!o.Committed) return false;
+            if (double.IsNaN(o.CommittedAt)) o.CommittedAt = ai.Now;
+            return !(ai.Now - o.CommittedAt > ai.Config.Commander.CommitMaxSeconds);
+        }
+
+        /// <summary>Stall fix 3 (F4): rebuild the projection at the next think (a plan's deadline was cleared to be estimated again).</summary>
+        internal void Refit() => dirty = true;
 
         /// <summary>Lets go of the running steps of a plan through their executors.</summary>
         private void ReleaseRunning(AiContext ai, Objective o, Plan plan)
