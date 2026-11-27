@@ -320,6 +320,33 @@ public class StallFixTests
 
     // ---- M2: a counted region lost and taken again ----
 
+    [Test]
+    public void ARegionTakenAgainAfterItWasLostCountsAsBuiltAgain()
+    {
+        var economy = new EconomyManager();
+        var (world, c, _, _) = Loop(ObjectiveKind.TakeRegion, economy);
+        bool propose = true;
+        c.Ambitions = new FakeAmbitions
+        {
+            Do = (ai, cm) =>
+            {
+                if (!propose) return;
+                int home = ai.State.RegionAt(ai.State.Home);
+                int region = Enumerable.Range(0, ai.View.Regions.Length).First(r => r != home);
+                cm.Propose(ObjectiveKind.TakeRegion, AmbitionKind.Prosper, 1f, ai.View.Regions[region].Centre, region);
+            },
+        };
+        world.Run(5.0);
+        Assert.That(economy.ExpansionsBuilt, Is.EqualTo(1), "its first take ended Done");
+        propose = false; // a round without it (no Miner of its own stands there: the region is not held)
+        world.Run(4.0);
+        propose = true;
+        world.Run(5.0);
+        Assert.That(c.StartedByKind[ObjectiveKind.TakeRegion], Is.EqualTo(2), "taken again");
+        Assert.That(economy.ExpansionsStarted, Is.EqualTo(2));
+        Assert.That(economy.ExpansionsBuilt, Is.EqualTo(2), "a region lost and taken again counts as built again");
+    }
+
     // ---- M3: a step that owes units already queued ----
 
     // ---- M4: an Army whose units only lost health ----

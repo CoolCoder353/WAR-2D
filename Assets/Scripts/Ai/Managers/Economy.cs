@@ -22,7 +22,7 @@ namespace WAR2D.Ai
         private readonly List<int> releaseScratch = new List<int>(8);
         /// <summary>Dev reads (AiBrain's readouts), counted from the commander's Take region objectives: started, built (its Take region ended Done, or Miner and turret standing; stall 1) and dropped (ended not Done).</summary>
         public int ExpansionsStarted, ExpansionsBuilt, ExpansionsDropped;
-        /// <summary>built expansions later wiped out (un-packaged, so they may be taken again).</summary>
+        /// <summary>Built expansions later lost (no longer claimed, or no Miner of its own there), so they may be counted again.</summary>
         public int ExpansionsLost;
         public double StartToPackageSum;
         private readonly HashSet<int> counted = new HashSet<int>();
@@ -82,15 +82,19 @@ namespace WAR2D.Ai
             }
             // A packaged region no longer claimed, or with no Miner standing, is lost: un-packaged (it may be taken again).
             packagedScratch.Clear();
-            foreach (int index in state.PackagedExpansions)
-            {
-                bool standing = index >= 0 && index < view.Regions.Length && state.Claimed.Contains(index)
-                    && state.CountNear(BuildingType.Miner, view.Regions[index].Centre, view.Regions[index].Radius + 4f) > 0;
-                if (!standing) packagedScratch.Add(index);
-            }
+            foreach (int index in state.PackagedExpansions) if (!Standing(view, state, index)) packagedScratch.Add(index);
             foreach (int index in packagedScratch)
             {
                 state.PackagedExpansions.Remove(index);
+                counted.Remove(index);
+                ExpansionsLost++;
+            }
+            // Review M2: so is a region counted as built because its take ended Done (a Quick take has no turret, so it is
+            // never packaged): taken again, it counts again.
+            packagedScratch.Clear();
+            foreach (int index in counted) if (!Standing(view, state, index)) packagedScratch.Add(index);
+            foreach (int index in packagedScratch)
+            {
                 counted.Remove(index);
                 ExpansionsLost++;
             }
@@ -165,6 +169,11 @@ namespace WAR2D.Ai
             }
             foreach (int id in takeScratch) takes.Remove(id);
         }
+
+        /// <summary>True while a region is claimed and a Miner of its own stands (or is placed) there.</summary>
+        private static bool Standing(TeamView view, AiState state, int index) =>
+            index >= 0 && index < view.Regions.Length && state.Claimed.Contains(index)
+            && state.CountNear(BuildingType.Miner, view.Regions[index].Centre, view.Regions[index].Radius + 4f) > 0;
 
         /// <summary>Claims of Builders that died are let go (the rest are the Builder executor's: it lets an objective's go when it ends).</summary>
         private void ReleaseDeadClaims(TeamView view, AiState state)
