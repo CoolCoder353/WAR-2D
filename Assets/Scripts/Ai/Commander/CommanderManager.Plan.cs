@@ -134,10 +134,9 @@ namespace WAR2D.Ai
             bool preForm = o.Kind == ObjectiveKind.DestroyBase && Assumptions.FormStep(o) is Step form && !form.Done;
             if (preForm && DestroyBaseMethod.Resize(ai, o))
             {
-                dirty = true;
-                Repairs++;
+                dirty = true; // refitted at its new size (not a repair: the plan follows its need every check)
                 Objective resized = o;
-                ai.Log.Add(now, AiLogKind.Repair, Name, o.Id, o.At, () => $"{resized}: resized to {Assumptions.FormStep(resized)?.Needs.Strength:0} before its force formed");
+                ai.Log.Add(now, AiLogKind.Plan, Name, o.Id, o.At, () => $"{resized}: resized to {Assumptions.FormStep(resized)?.Needs.Strength:0} before its force formed");
             }
             IReadOnlyList<IAssumption> assumptions = plan.Method.Assumptions;
             if (assumptions != null)

@@ -22,13 +22,36 @@ namespace WAR2D.Ai
         }
     }
 
-    /// <summary>Know, Scout: a <c>Scout</c> step at the area (the Scouting executor sends a Scout), then the sighting wait.</summary>
+    /// <summary>
+    /// Know, Scout: a <c>Scout</c> step at the area (the Scouting executor sends a Scout no force holds), then the sighting
+    /// wait. Its estimate counts making a Scout when none is free and the walk over ground (stall 2, G7: a Scout taken from a
+    /// force never went, and the bare straight walk dropped most Know objectives at their deadline).
+    /// </summary>
     public sealed class KnowScout : KnowMethod
     {
         private static readonly IAssumption[] None = new IAssumption[0];
 
         /// <inheritdoc/>
         public override string Name => "Know.Scout";
+
+        /// <summary>Stall 2 (G7): it has a Scout no force holds, or a Barracks to make one (the executor asks Production then).</summary>
+        public override bool Applies(AiContext ai, Objective o) =>
+            ai.Brain?.Manager<ScoutingManager>()?.FreeScout(ai, (float2)o.At + 0.5f, out _) == true || ai.State.CompleteCount[(int)BuildingType.Barracks] > 0;
+
+        /// <summary>
+        /// Stall 2 (G7): how long a Scout takes to see <paramref name="at"/>: the walk from its free Scout nearest there (none:
+        /// one made first, its build seconds, from home), over ground, so × <c>MarchSlack</c> as an army's march.
+        /// </summary>
+        public static float ScoutSeconds(AiContext ai, int2 at)
+        {
+            UnitConfig c = ai.State.UnitOf(UnitType.Scout);
+            float speed = c != null && c.MoveSpeed > 0f ? c.MoveSpeed : ArmySpeed(ai);
+            float2 to = (float2)at + 0.5f, from = ai.State.Home;
+            float make = 0f;
+            ScoutingManager scouting = ai.Brain?.Manager<ScoutingManager>();
+            if (scouting == null || !scouting.FreeScout(ai, to, out from)) { from = ai.State.Home; make = c != null ? c.BuildSeconds : 0f; }
+            return make + math.distance(from, to) / math.max(0.5f, speed) * math.max(1f, ai.Config.Play.MarchSlack);
+        }
 
         /// <inheritdoc/>
         public override IReadOnlyList<IAssumption> Assumptions => None;
@@ -37,11 +60,10 @@ namespace WAR2D.Ai
         public override Plan Build(AiContext ai, Objective o)
         {
             var p = new Plan(this);
-            float speed = ai.Game.Units.TryGetValue(UnitType.Scout, out UnitConfig c) && c.MoveSpeed > 0f ? c.MoveSpeed : ArmySpeed(ai);
             var scout = new Step
             {
                 Kind = StepKind.Scout, At = o.At, Unit = UnitType.Scout, Count = 1,
-                Needs = new Needs { Seconds = math.distance(ai.State.Home, (float2)o.At + 0.5f) / math.max(0.5f, speed) },
+                Needs = new Needs { Seconds = ScoutSeconds(ai, o.At) },
                 Text = $"scout {o.At.x},{o.At.y}",
             };
             Then(p, Sighting(ai, o), Then(p, scout, -1));

@@ -7,7 +7,7 @@ namespace WAR2D.Ai
 {
     /// <summary>
     /// Scouting (v0.21.3 §6.4): the executor of the commander's Scout steps, and the opening sweep reflex. A Scout step sends
-    /// one of its own Scouts (an idle one, the nearest; with none it asks Production for one) to the step's area, and is Done
+    /// one of its own Scouts (an idle one, the nearest, in no force or attack; with none it asks Production for one) to the step's area, and is Done
     /// once the area is seen (a sighting of it newer than the step's first run, or its fog cell in sight now); Failed when the
     /// Scout can't get there in <c>ScoutStopSeconds</c> on top of the walk. The commander's Know objectives pick what to look
     /// at, nothing here does. The reflex: for the first <c>OpeningScoutSeconds</c> of Playing its Scouts (or, after
@@ -141,11 +141,26 @@ namespace WAR2D.Ai
             for (int i = 0; i < view.OwnUnits.Count; i++)
             {
                 AiUnit u = view.OwnUnits[i];
-                if (u.Type != UnitType.Scout || taken.Contains(u.Id) || state.Responding.Contains(u.Id)) continue;
+                // Stall 2 (G7): not a Scout in a force or an attack (its force's orders would keep it from the step's area).
+                if (u.Type != UnitType.Scout || taken.Contains(u.Id) || state.Responding.Contains(u.Id) || state.Tasked.Contains(u.Id) || state.InAttack.Contains(u.Id)) continue;
                 float d = math.distancesq(u.Position, at);
                 if (d < bestD) { bestD = d; best = i; }
             }
             return best;
+        }
+
+        /// <summary>
+        /// Stall 2 (G7): where the Scout a new Scout step would take stands (the nearest to <paramref name="at"/> that no run,
+        /// sweep, alarm, force or attack has), or false when it has none (the step asks Production for one).
+        /// </summary>
+        public bool FreeScout(AiContext ai, float2 at, out float2 from)
+        {
+            from = default;
+            if (ai.View == null || ai.State == null) return false;
+            int index = PickScout(ai.View, ai.State, at, 0);
+            if (index < 0) return false;
+            from = ai.View.OwnUnits[index].Position;
+            return true;
         }
 
         public void Think(AiContext ai)

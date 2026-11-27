@@ -303,4 +303,89 @@ public class StallFix2Tests
         Assert.That(kills, Is.Not.Null, "part3.hqKills");
         Assert.That(kills.GetValueOrDefault("reflex"), Is.EqualTo(1), "the HQ it saw fall is credited to what stood by it");
     }
+
+    // ---- G7: the Army and Know deadline drops ----
+
+    /// <summary>
+    /// An Army on producers whose queues the idle reflex filled: the queued units run out before the step's start, which the
+    /// estimate didn't count (a 4-Heavy queue on a Heavy factory is 20 s), so the Army was dropped at a deadline a few
+    /// seconds past its bare build time (the bench's deadlineDrops: Armies of every size dropped 12 to 16 s after starting).
+    /// </summary>
+    [Test]
+    public void AnArmyOnProducersWithFullQueuesFinishesBeforeItsDeadline()
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, new ProductionManager());
+        world.Brain.SetDials(1f, 0f);
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        int2 at = world.Buildings.Single(b => b.Id == hq).Anchor;
+        for (int i = 0; i < 12; i++) world.AddBuilding(world.Ai, BuildingType.Barracks, at + new int2(-30 + 5 * (i % 6), 10 + 5 * (i / 6)));
+        for (int i = 0; i < 6; i++) world.AddBuilding(world.Ai, BuildingType.HeavyFactory, at + new int2(-30 + 6 * i, 22));
+        world.Resources = 500000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        bool propose = false;
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => { if (propose) cm.Propose(ObjectiveKind.Army, AmbitionKind.Eliminate, 1f, at, owner: world.Enemy, strength: 5000f); } };
+        world.Run(60.0); // money piles up: the idle reflex fills every producer's queue
+        Assume.That(world.Buildings.Count(b => b.OwnerId == world.Ai && b.Type == BuildingType.HeavyFactory && b.Queued > 0), Is.GreaterThan(0), "the reflex queued units on the Heavy factories");
+        propose = true;
+        Objective o = null;
+        var seen = new List<string>();
+        for (int t = 0; t < 120 && (o == null || o.Running); t++)
+        {
+            world.Run(1.0);
+            o ??= c.All.FirstOrDefault(x => x.Kind == ObjectiveKind.Army);
+            if (o?.Plan != null && t % 4 == 0)
+                seen.Add($"{t}s deadline {o.Deadline - world.Brain.Context.Now:0}: " + string.Join(", ", o.Plan.Steps.Select(st => $"{st.Text} {st.State} est {st.Finish - world.Brain.Context.Now:0}")));
+        }
+        Assert.That(o, Is.Not.Null, "the Army started");
+        Assert.That(o.End, Is.EqualTo(ObjectiveEnd.Done), "its units were made before its deadline: " + string.Join(" | ", seen));
+    }
+
+    /// <summary>A Scout step doesn't take a Scout a force holds (its force's orders kept it from the area, and the Know was dropped at its deadline).</summary>
+    [Test]
+    public void AScoutStepDoesNotTakeAScoutAForceHolds()
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        var forces = new ForceCommander();
+        var scouting = new ScoutingManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, forces, new ArmyManager(), scouting);
+        world.Brain.SetDials(1f, 0f);
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        float2 home = (float2)world.Sites[0];
+        int scout = world.AddUnit(world.Ai, UnitType.Scout, home + new float2(6f, 6f));
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(150.0); // past the opening sweep
+        AiContext ai = world.Brain.Context;
+        var raid = new Objective { Id = 31, Kind = ObjectiveKind.Strike, At = world.Sites[1], Value = 1f, State = ObjectiveState.Running, Started = ai.Now };
+        var form = new Step { Kind = StepKind.FormForce, At = (int2)math.floor(home), Needs = new Needs { Strength = 20f }, ShareKey = ShareKeys.Force(raid.Id) };
+        raid.Plan = new Plan(new StrikeRaid());
+        raid.Plan.Add(form);
+        Assume.That(forces.Run(ai, raid, form), Is.EqualTo(StepState.Done));
+        Assume.That(forces.Of(scout), Is.Not.Null, "the raid holds the Scout");
+        var know = new Objective { Id = 32, Kind = ObjectiveKind.Know, At = world.Sites[2], Value = 1f, State = ObjectiveState.Running, Started = ai.Now };
+        var look = new Step { Kind = StepKind.Scout, At = world.Sites[2], Unit = UnitType.Scout, Count = 1 };
+        know.Plan = new Plan(new KnowScout());
+        know.Plan.Add(look);
+        scouting.Run(ai, know, look);
+        Assert.That(ai.State.Scouts.Contains(scout), Is.False, "the raid's Scout isn't sent to look");
+    }
+
+    /// <summary>A Know.Scout with no Scout to send counts making one, and the walk over ground (× MarchSlack), in its estimate.</summary>
+    [Test]
+    public void AKnowScoutsEstimateCountsMakingAScoutAndTheWalkOverGround()
+    {
+        var (world, ai) = Brain(AiStyle.Balanced);
+        world.Units.RemoveAll(u => u.OwnerId == world.Ai && u.Type == UnitType.Scout);
+        world.Run(1.0);
+        int2 far = FarSite(world, ai);
+        var o = new Objective { Id = 41, Kind = ObjectiveKind.Know, At = far, Value = 1f, State = ObjectiveState.Running, Started = ai.Now };
+        Plan p = Method(ai, ObjectiveKind.Know, "Know.Scout").Build(ai, o);
+        UnitConfig scout = ai.State.UnitOf(UnitType.Scout);
+        float walk = math.distance(ai.State.Home, (float2)far + 0.5f) / scout.MoveSpeed;
+        Assert.That(p.Steps[0].Needs.Seconds, Is.GreaterThanOrEqualTo(scout.BuildSeconds + walk * ai.Config.Play.MarchSlack - 0.01f), "making a Scout, then its walk over ground");
+    }
 }

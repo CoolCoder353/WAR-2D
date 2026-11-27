@@ -216,7 +216,8 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// A Produce step for <paramref name="n"/> units of a type; <paramref name="extraProducers"/> counts a producer of its
-        /// type the plan places first (it makes units as well once it stands).
+        /// type the plan places first (it makes units as well once it stands). Its seconds are the units' build seconds over
+        /// the producers, after the units of other types already queued on them run out (<see cref="QueuedSeconds"/>).
         /// </summary>
         protected static Step ProduceStep(AiContext ai, Objective o, UnitType type, int n, int extraProducers = 0)
         {
@@ -230,11 +231,33 @@ namespace WAR2D.Ai
                 Needs = new Needs
                 {
                     Money = cost * n, Unit = type, Units = n, Producer = producer,
-                    Seconds = (c != null ? c.BuildSeconds : 0f) * n / producers,
+                    Seconds = QueuedSeconds(ai, producer, type, producers) + (c != null ? c.BuildSeconds : 0f) * n / producers,
                     Strength = -StrengthEstimate.Value(ai.Game, type) * n,
                 },
                 ShareKey = ShareKeys.Produce(type, o.Id), Text = $"{n} {type}",
             };
+        }
+
+        /// <summary>
+        /// Stall 2 (G7): the seconds before a producer of <paramref name="producer"/>'s type starts on <paramref name="type"/>:
+        /// the units of other types queued on them (the idle reflex keeps their queues full; a producer runs its queue out
+        /// before it switches type) in build seconds, over <paramref name="producers"/>. The step's estimate, and its
+        /// deadline, missed them: Armies were dropped at deadlines a few seconds past their bare build time.
+        /// </summary>
+        public static float QueuedSeconds(AiContext ai, BuildingType producer, UnitType type, int producers)
+        {
+            float seconds = 0f;
+            TeamView view = ai.View;
+            if (view == null) return 0f;
+            foreach (int i in ai.State.Producers)
+            {
+                if (i < 0 || i >= view.Buildings.Count) continue;
+                AiBuilding b = view.Buildings[i];
+                if (b.Type != producer || b.Queued <= 0 || b.Producing == type || b.Producing == UnitType.None) continue;
+                UnitConfig u = ai.State.UnitOf(b.Producing);
+                if (u != null) seconds += b.Queued * u.BuildSeconds;
+            }
+            return seconds / math.max(1, producers);
         }
     }
 
