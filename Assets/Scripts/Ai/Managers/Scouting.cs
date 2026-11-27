@@ -8,10 +8,11 @@ namespace WAR2D.Ai
     /// <summary>
     /// Scouting (v0.21.3 §6.4): the executor of the commander's Scout steps, and the opening sweep reflex. A Scout step sends
     /// one of its own Scouts (an idle one, the nearest, in no force or attack; with none it asks Production for one) to the step's area, and is Done
-    /// once the area is seen (a sighting of it newer than the step's first run, or its fog cell in sight now); Failed when the
+    /// once the area is seen (a sighting of it newer than the step's first run, or its fog cell in sight now; for a Know of a
+    /// guessed start site, its whole clearing: stall fix 3); Failed when the
     /// Scout can't get there in <c>ScoutStopSeconds</c> on top of the walk. The commander's Know objectives pick what to look
     /// at, nothing here does. The reflex: for the first <c>OpeningScoutSeconds</c> of Playing its Scouts (or, after
-    /// <c>ScoutAfterSeconds</c>, its fastest fighter) share one sweep over the start sites it hasn't explored, nearest next,
+    /// <c>ScoutAfterSeconds</c>, its fastest fighter) share one sweep over the start sites whose whole clearing it hasn't seen, nearest next,
     /// to find the first enemy bases. Its Radar is the Builder manager's.
     /// </summary>
     public sealed class ScoutingManager : IAiManager, IStepExecutor
@@ -73,7 +74,7 @@ namespace WAR2D.Ai
                 if (double.IsNaN(s.Start)) s.Start = ai.Now;
             }
             float2 at = (float2)s.At + 0.5f;
-            if (ai.Board.LastSeenAt(s.At) > o.Started || view.FogAt(at) == 2)
+            if (Sighted(ai, o, s))
             {
                 runs.Remove(s.Handle);
                 s.Finish = ai.Now;
@@ -112,6 +113,17 @@ namespace WAR2D.Ai
                 r.OrderedAt = ai.Now;
             }
             return StepState.Running;
+        }
+
+        /// <summary>
+        /// Whether a Scout step's area is seen: for a Know's look at a guessed start site (no target), its whole clearing in sight
+        /// since the objective started (stall fix 3, F2: an HQ may stand 12 tiles beyond the centre); else a sighting around
+        /// the tile since then, or its fog cell in sight now.
+        /// </summary>
+        internal static bool Sighted(AiContext ai, Objective o, Step s)
+        {
+            if (o.Kind == ObjectiveKind.Know && o.Target == 0) return ai.Board.ClearSeenAt(s.At) > o.Started || Blackboard.ClearingSeen(ai.View, s.At);
+            return ai.Board.LastSeenAt(s.At) > o.Started || ai.View.FogAt((float2)s.At + 0.5f) == 2;
         }
 
         private StepState Fail(AiContext ai, Step s, StepRun r)
@@ -194,13 +206,11 @@ namespace WAR2D.Ai
                 if (index < 0) continue;
                 AiUnit u = view.OwnUnits[index];
                 state.Scouts.Add(u.Id);
-                UnitConfig config = state.UnitOf(u.Type);
-                float reach = config != null ? config.Sight * 0.5f : 1f;
-                // Its stop seen (or reached): the next stop nobody has taken that isn't in sight now.
+                // Its stop seen (its whole clearing in sight, stall fix 3, F2): the next stop nobody has taken that isn't seen.
                 // A stop it can't get to (walled off, or it keeps getting turned back) is given up after StopSeconds.
-                if (run.Stop < 0 || Done(view, run.Stop, u.Position, reach) || ai.Now - run.StopSince > play.ScoutStopSeconds)
+                if (run.Stop < 0 || Seen(ai, run.Stop) || ai.Now - run.StopSince > play.ScoutStopSeconds)
                 {
-                    while (next < route.Count && Done(view, next, u.Position, reach)) next++;
+                    while (next < route.Count && Seen(ai, next)) next++;
                     run.Stop = next < route.Count ? next++ : -1;
                     run.StopSince = ai.Now;
                 }
@@ -221,8 +231,8 @@ namespace WAR2D.Ai
             }
         }
 
-        private bool Done(TeamView view, int stop, float2 at, float reach) =>
-            view.FogAt((float2)route[stop] + 0.5f) == 2 || math.distancesq(at, (float2)route[stop] + 0.5f) < reach * reach;
+        /// <summary>Stall fix 3 (F2): a stop is seen once its whole start clearing has been in sight (<see cref="Blackboard.ClearingSeen"/>).</summary>
+        private bool Seen(AiContext ai, int stop) => ai.Board.SiteSeenAt(route[stop]) > double.NegativeInfinity;
 
         private bool AnyRunning()
         {
@@ -251,7 +261,9 @@ namespace WAR2D.Ai
             foreach (int2 site in view.HqSites)
             {
                 if (math.distance(site, state.Home) < own || TeammatePick(view, site)) continue;
-                if (view.FogAt((float2)site + 0.5f) == 0) Add(site, view.HqClearRadius);
+                // Stall fix 3 (F2): a site is explored when its whole clearing has been in sight, not its centre's cell (seen
+                // from 21 tiles away, with an HQ that may stand 12 tiles beyond it).
+                if (!(ai.Board.SiteSeenAt(site) > double.NegativeInfinity)) Add(site, view.HqClearRadius);
             }
             float2 from = state.Home;
             SortNearestNext(0, route.Count, ref from);

@@ -327,9 +327,10 @@ namespace WAR2D.Ai
             ObserveBuildings(view);
             ObserveThreats(view);
             ObserveWatched(view);
+            ObserveSites(view);
         }
 
-        private sealed class Watched { public double Seen = double.NegativeInfinity, Touched; }
+        private sealed class Watched { public double Seen = double.NegativeInfinity, Cleared = double.NegativeInfinity, Touched; }
 
         private readonly Dictionary<int2, Watched> watched = new Dictionary<int2, Watched>();
         private readonly List<int2> watchKeys = new List<int2>();
@@ -354,6 +355,7 @@ namespace WAR2D.Ai
                 w = new Watched();
                 watched[at] = w;
                 if (View != null && VisibleAround(View, at)) w.Seen = Now;
+                if (View != null && ClearingSeen(View, at)) w.Cleared = Now;
             }
             w.Touched = Now;
         }
@@ -378,8 +380,74 @@ namespace WAR2D.Ai
             {
                 Watched w = watched[k];
                 if (Now - w.Touched > WatchExpirySeconds) { watched.Remove(k); continue; }
-                if (VisibleAround(view, k)) w.Seen = Now;
+                if (!VisibleAround(view, k)) continue;
+                w.Seen = Now;
+                if (ClearingSeen(view, k)) w.Cleared = Now;
             }
+        }
+
+        // ---- v0.21.3 stall fix 3 (F2): a start site is seen when its whole clearing is ----
+
+        /// <summary>Per start site (<see cref="TeamView.HqSites"/>), the newest time its whole clearing was in sight (negative infinity: never).</summary>
+        private double[] siteSeen = System.Array.Empty<double>();
+
+        /// <summary>
+        /// Stall fix 3 (F2): true when every fog cell within a start clearing of <paramref name="centre"/>
+        /// (<see cref="TeamView.HqClearRadius"/> + 1 tiles, where an HQ's footprint must stand) is in sight now. A site's centre
+        /// in sight is not enough: a Scout sees 21 tiles, and an HQ may stand 12 tiles beyond the centre on the far side.
+        /// </summary>
+        public static bool ClearingSeen(TeamView view, int2 centre)
+        {
+            if (view == null || view.FogCellSize <= 0) return false;
+            float2 c = (float2)centre + 0.5f;
+            if (view.FogAt(c) != 2) return false;
+            float r = view.HqClearRadius + 1f, cell = view.FogCellSize;
+            int2 lo = (int2)math.floor((c - r) / cell), hi = (int2)math.floor((c + r) / cell);
+            for (int y = lo.y; y <= hi.y; y++)
+                for (int x = lo.x; x <= hi.x; x++)
+                {
+                    float2 at = (new float2(x, y) + 0.5f) * cell;
+                    if (at.x < 0f || at.y < 0f || at.x >= view.Width || at.y >= view.Height) continue;
+                    if (math.distancesq(at, c) > r * r) continue;
+                    if (view.FogAt(at) != 2) return false;
+                }
+            return true;
+        }
+
+        /// <summary>Records, per start site, when its whole clearing is in sight (<see cref="ClearingSeen"/>).</summary>
+        private void ObserveSites(TeamView view)
+        {
+            int2[] sites = view.HqSites;
+            if (sites == null) return;
+            if (siteSeen.Length != sites.Length)
+            {
+                siteSeen = new double[sites.Length];
+                for (int i = 0; i < siteSeen.Length; i++) siteSeen[i] = double.NegativeInfinity;
+            }
+            for (int i = 0; i < sites.Length; i++)
+                if (ClearingSeen(view, sites[i])) siteSeen[i] = Now;
+        }
+
+        /// <summary>Stall fix 3 (F1, F2): when start site <paramref name="index"/>'s whole clearing was last in sight (negative infinity: never).</summary>
+        public double SiteSeenAt(int index) => index >= 0 && index < siteSeen.Length ? siteSeen[index] : double.NegativeInfinity;
+
+        /// <summary>When the start site at <paramref name="site"/> had its whole clearing in sight last (negative infinity: never, or not a site).</summary>
+        public double SiteSeenAt(int2 site)
+        {
+            int2[] sites = View?.HqSites;
+            if (sites != null) for (int i = 0; i < sites.Length; i++) if (sites[i].Equals(site)) return SiteSeenAt(i);
+            return double.NegativeInfinity;
+        }
+
+        /// <summary>
+        /// Stall fix 3 (F2): the newest time the whole clearing around a tile was in sight since it was watched (as
+        /// <see cref="LastSeenAt"/>, which only asks for the fog around the tile), or its start site's record: a Know of a
+        /// guessed start site is done by this.
+        /// </summary>
+        public double ClearSeenAt(int2 at)
+        {
+            Watch(at);
+            return System.Math.Max(watched[at].Cleared, SiteSeenAt(at));
         }
 
         private static bool VisibleAround(TeamView view, int2 at)

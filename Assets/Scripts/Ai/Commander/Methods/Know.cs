@@ -6,19 +6,30 @@ namespace WAR2D.Ai
 {
     /// <summary>
     /// v0.21.3 §4.3: what the Know methods share. Know is done when it has a sighting of the area (<c>o.At</c>) newer than
-    /// when the objective started: every plan ends with a <c>WaitUntil</c> on <see cref="Blackboard.LastSeenAt"/>.
+    /// when the objective started: every plan ends with a <c>WaitUntil</c> on <see cref="Blackboard.LastSeenAt"/> (a Scout's
+    /// look at a guessed site, on <see cref="Blackboard.ClearSeenAt"/>: the whole start clearing, stall fix 3, F2; a Probe or a
+    /// Radar that saw less leaves the site unseen, and the base guess comes back to it).
     /// </summary>
     public abstract class KnowMethod : MethodBase
     {
         /// <inheritdoc/>
         public override ObjectiveKind For => ObjectiveKind.Know;
 
-        /// <summary>The closing WaitUntil: a sighting of <c>o.At</c> newer than <c>o.Started</c>. Building the plan starts the watch on <c>o.At</c>.</summary>
-        protected static Step Sighting(AiContext ai, Objective o)
+        /// <summary>
+        /// The closing WaitUntil: a sighting of <c>o.At</c> newer than <c>o.Started</c>; with <paramref name="clearing"/> (a
+        /// Scout's look at a guessed start site, no target), its whole start clearing in sight since then (stall fix 3, F2: an
+        /// HQ may stand 12 tiles beyond the site's centre, out of sight of a Scout that sees the centre). Building the plan
+        /// starts the watch on <c>o.At</c>.
+        /// </summary>
+        protected static Step Sighting(AiContext ai, Objective o, bool clearing = false)
         {
             ai.Board.Watch(o.At);
             int2 at = o.At;
-            return new Step { Kind = StepKind.WaitUntil, At = at, Until = ai => ai.Board.LastSeenAt(at) > o.Started, Text = $"sight of {at.x},{at.y}" };
+            return new Step
+            {
+                Kind = StepKind.WaitUntil, At = at, Text = $"sight of {at.x},{at.y}",
+                Until = ctx => clearing ? ctx.Board.ClearSeenAt(at) > o.Started : ctx.Board.LastSeenAt(at) > o.Started,
+            };
         }
     }
 
@@ -72,7 +83,7 @@ namespace WAR2D.Ai
                 Needs = new Needs { Seconds = ScoutSeconds(ai, o.At) },
                 Text = $"scout {o.At.x},{o.At.y}",
             };
-            Then(p, Sighting(ai, o), Then(p, scout, -1));
+            Then(p, Sighting(ai, o, clearing: o.Target == 0), Then(p, scout, -1));
             return p;
         }
     }
