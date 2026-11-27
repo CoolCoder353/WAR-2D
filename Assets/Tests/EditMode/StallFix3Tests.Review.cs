@@ -122,6 +122,7 @@ public partial class StallFix3Tests
             Assert.That(c.All.Any(o => OfTarget(o) && o.End == ObjectiveEnd.Done), Is.True, "Support's Know of the ally's target ran and ended Done");
             Assert.That(c.All.Count(OfTarget), Is.EqualTo(1), "and was not started again while still proposed");
             Assert.That(c.KnowBlocked, Is.GreaterThan(blocked), "the Done-block held it");
+            Assert.That(System.Convert.ToInt32(Part3(world)["knowBlocked"]), Is.EqualTo(c.KnowBlocked), "and the readout counts it (review minor 10)");
         }
         finally { TeamBoard.Clear(); }
     }

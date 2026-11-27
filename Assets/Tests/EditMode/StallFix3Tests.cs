@@ -127,6 +127,8 @@ public partial class StallFix3Tests
         double start = world.Time;
         while (world.Time - start < 120.0 && c.Finished == 0) world.Run(0.5);
         Assert.That(c.Finished, Is.EqualTo(1), "the Know ended");
+        Objective ended = c.All.Single(o => o.Kind == ObjectiveKind.Know);
+        Assert.That(ended.End, Is.EqualTo(ObjectiveEnd.Done), "Done (review minor 10: by its sighting of the clearing, not dropped)");
         Assert.That(world.Brain.Context.Beliefs.Knows(hq), Is.True, "it was not done before the HQ on the far side of the clearing was seen");
     }
 }
