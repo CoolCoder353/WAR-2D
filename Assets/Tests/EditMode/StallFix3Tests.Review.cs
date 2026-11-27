@@ -80,4 +80,49 @@ public partial class StallFix3Tests
         Assert.That(o.Running, Is.False, "the deadline ends it");
         Assert.That(o.End, Is.EqualTo(ObjectiveEnd.Deadline));
     }
+
+    // ---- I2 (F1): the Done-block exemption is a guessed site's ----
+
+    /// <summary>
+    /// Review I2: in a team game, an ally pushes the enemy whose HQ it doesn't know, and its force stands at its target in
+    /// shared vision. Support's Know of the ally's target (no target, no lane) ends Done at once; while still proposed it is
+    /// held by the Done-block (before, the exemption for a guessed site's Know caught it too, and it started again every
+    /// ambition round for as long as the ally pushed).
+    /// </summary>
+    [Test]
+    public void SupportsKnowOfTheAllysTargetIsStillHeldByTheDoneBlock()
+    {
+        TeamBoard.Clear();
+        try
+        {
+            var (world, ai) = Brain(AiStyle.Balanced, noSweep: true, reveal: false);
+            int mate = world.AddPlayer(9, 0);
+            world.SharesWithAi.Add(mate);
+            int2 far = FarSite(world, ai);
+            int2 target = (int2)math.floor(math.lerp(ai.State.Home, (float2)far + 0.5f, 0.5f));
+            world.AddUnit(world.Ai, UnitType.Scout, ai.State.Home + new float2(3f, 3f));
+            TeamPost post = TeamBoard.PostOf(mate);
+            post.Time = ai.Now;
+            post.Home = (float2)far;
+            post.Pushing = true;
+            post.PushOwner = world.Enemy;
+            post.PushTarget = target;
+            post.PushArrival = ai.Now + 1000;
+            world.SeeAll = true; // the ally's force at its target, in shared vision
+            CommanderManager c = ai.Commander;
+            bool OfTarget(Objective o) => o.Kind == ObjectiveKind.Know && o.Target == 0 && o.Lane < 0 && o.At.Equals(target);
+            int blocked = c.KnowBlocked;
+            double start = world.Time;
+            while (world.Time - start < 30.0)
+            {
+                post.Time = ai.Now; // the ally keeps posting
+                world.Run(1.0);
+            }
+            Assert.That(c.Ambitions.SeekingHq, Is.True, "it still knows no HQ of theirs");
+            Assert.That(c.All.Any(o => OfTarget(o) && o.End == ObjectiveEnd.Done), Is.True, "Support's Know of the ally's target ran and ended Done");
+            Assert.That(c.All.Count(OfTarget), Is.EqualTo(1), "and was not started again while still proposed");
+            Assert.That(c.KnowBlocked, Is.GreaterThan(blocked), "the Done-block held it");
+        }
+        finally { TeamBoard.Clear(); }
+    }
 }

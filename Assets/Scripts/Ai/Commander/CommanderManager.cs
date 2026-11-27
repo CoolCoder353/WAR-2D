@@ -260,12 +260,14 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
-        /// Stall fix 3 (F1): a Know of the base of the enemy Eliminate chose (no target: a guessed start site) while it has no
-        /// HQ of theirs it believes in. It is not held by the Done-block: before, the guess stayed on one site, the Know of it
-        /// ended Done and was proposed again under the same key, and nothing looked for their base for the rest of the match.
+        /// Stall fix 3 (F1): a Know of a start site the base guess picked (<see cref="KnowMethod.GuessedSite"/>) for the enemy
+        /// Eliminate chose while it has no HQ of theirs it believes in. It is not held by the Done-block: before, the guess
+        /// stayed on one site, the Know of it ended Done and was proposed again under the same key, and nothing looked for their
+        /// base for the rest of the match. Review I2: only a guessed site's; Support's Know of an ally's target (no target
+        /// either) is still held, or it started again every round while the ally pushed.
         /// </summary>
         private bool SeeksHq(Objective o) =>
-            o.Kind == ObjectiveKind.Know && o.Target == 0 && Ambitions != null && Ambitions.SeekingHq && o.Owner == Ambitions.Enemy;
+            KnowMethod.GuessedSite(o) && Ambitions != null && Ambitions.SeekingHq && o.Owner == Ambitions.Enemy;
 
         /// <summary>
         /// True for an Army whose army now (<paramref name="own"/>, health-scaled) is under its strength × <c>RetreatAdvantage</c>
