@@ -52,6 +52,9 @@ namespace WAR2D.Ai
         public readonly Dictionary<ObjectiveKind, int> StartedByKind = new Dictionary<ObjectiveKind, int>(), DoneByKind = new Dictionary<ObjectiveKind, int>(), DroppedByKind = new Dictionary<ObjectiveKind, int>();
         /// <summary>Objectives ended, by kind and by reason (Done included; stall 2, G6: the bench's ends by reason per kind).</summary>
         public readonly Dictionary<ObjectiveKind, Dictionary<ObjectiveEnd, int>> EndsByKind = new Dictionary<ObjectiveKind, Dictionary<ObjectiveEnd, int>>();
+        /// <summary>Stall fix 3 (F7): Know proposals the Done-block held (choose rounds), and what broke its Take regions' plans (assumption or failed step kind; dev reads).</summary>
+        public int KnowBlocked;
+        public readonly Dictionary<string, int> TakeRegionBreaks = new Dictionary<string, int>();
         /// <summary>How late steps finished against their estimate (finish − estimate, seconds), the last 200 (dev reads).</summary>
         public readonly List<float> StepLateness = new List<float>(LatenessKept);
 
@@ -222,7 +225,11 @@ namespace WAR2D.Ai
                 long key = p.Key;
                 if (doneKeys.Contains(key))
                 {
-                    if (!Short(ai, p, own) && !SeeksHq(p)) continue;
+                    if (!Short(ai, p, own) && !SeeksHq(p))
+                    {
+                        if (p.Kind == ObjectiveKind.Know) KnowBlocked++;
+                        continue;
+                    }
                     doneKeys.Remove(key);
                 }
                 // Defend always runs (§4.2): its key never rests.

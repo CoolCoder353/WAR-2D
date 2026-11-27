@@ -127,7 +127,7 @@ namespace WAR2D.Ai
             double now = ai.Now;
             o.Checked = now;
             Plan plan = o.Plan;
-            string broken = null;
+            string broken = null, cause = null;
             // Stall 2 (G3): before its main force forms, a Destroy base's plan is resized to what the attack needs now (the
             // enemy it believes in grew, or the idle clock lowered the advantage it wants), and a "stronger there" break then
             // is no failed method: it waits for its army. A method fails for good only once its force formed and engaged.
@@ -151,6 +151,7 @@ namespace WAR2D.Ai
                         continue;
                     }
                     broken = a.Name;
+                    cause = a.Name;
                     break;
                 }
             if (broken == null)
@@ -167,9 +168,17 @@ namespace WAR2D.Ai
                         continue;
                     }
                     broken = $"{s.Kind} {s.Text} failed {s.Fails} times";
+                    cause = $"{s.Kind} failed";
                     break;
                 }
-            if (broken != null) SwitchMethod(ai, o, broken);
+            if (broken == null) return;
+            // Stall fix 3 (F7): what broke a Take region's plan (by assumption, or the kind of step that failed).
+            if (o.Kind == ObjectiveKind.TakeRegion)
+            {
+                TakeRegionBreaks.TryGetValue(cause, out int n);
+                TakeRegionBreaks[cause] = n + 1;
+            }
+            SwitchMethod(ai, o, broken);
         }
 
         /// <summary>

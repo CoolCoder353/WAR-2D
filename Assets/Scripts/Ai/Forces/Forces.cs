@@ -70,6 +70,11 @@ namespace WAR2D.Ai
         public int Raids => Formed.TryGetValue(ForceKind.Raid, out int n) ? n : 0;
         /// <summary>Post forces that reached their spot so far (a Strike objective's Post method; dev reads).</summary>
         public int PostsTaken { get; private set; }
+        /// <summary>Stall fix 3 (F7): forces a Defend's Recall took over, and the seconds forces were held so, in all (dev reads).</summary>
+        public int RecallHolds { get; private set; }
+        public double RecallSeconds { get; private set; }
+        private readonly HashSet<int> heldNow = new HashSet<int>(), heldScratch = new HashSet<int>();
+        private double heldTickedAt = double.NaN;
 
         /// <summary>Tests: adds a force as if it had been formed (its id as the test set it).</summary>
         internal void Track(ForceGroup f)
@@ -91,12 +96,30 @@ namespace WAR2D.Ai
             if (view.State != GameState.Playing || !state.HasHq) { state.Tasked.Clear(); return; }
             Refresh(ai);
 
+            CountRecalls(ai);
             ended.Clear();
             foreach (ForceGroup f in forces) if (f.Objective != 0) Maintain(ai, view, state, f);
             foreach (ForceGroup f in ended) Release(ai, f);
 
             state.Tasked.Clear();
             foreach (ForceGroup f in forces) foreach (int id in f.Units) state.Tasked.Add(id);
+        }
+
+        /// <summary>Stall fix 3 (F7): counts each force a Recall takes over, and the seconds forces stay held.</summary>
+        private void CountRecalls(AiContext ai)
+        {
+            double dt = double.IsNaN(heldTickedAt) ? 0.0 : ai.Now - heldTickedAt;
+            heldTickedAt = ai.Now;
+            heldScratch.Clear();
+            foreach (ForceGroup f in forces)
+            {
+                if (f.TakenBy == 0) continue;
+                heldScratch.Add(f.Id);
+                if (heldNow.Contains(f.Id)) RecallSeconds += dt;
+                else RecallHolds++;
+            }
+            heldNow.Clear();
+            foreach (int id in heldScratch) heldNow.Add(id);
         }
 
         /// <summary>Counts a post force's first arrival at its spot (<see cref="PostsTaken"/>).</summary>

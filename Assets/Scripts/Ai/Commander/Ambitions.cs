@@ -81,6 +81,9 @@ namespace WAR2D.Ai
         /// </summary>
         public bool SeekingHq { get; private set; }
 
+        /// <summary>Stall fix 3 (F7): the seconds of play when it first believed an enemy HQ (-1: not yet; the bench's <c>hqBelievedAt</c>).</summary>
+        public double HqBelievedAt { get; private set; } = -1.0;
+
         private readonly List<float2> evidence = new List<float2>(16);
 
         /// <summary>The ally Support chose last round (-1 none; dev reads).</summary>
@@ -98,6 +101,9 @@ namespace WAR2D.Ai
             float own = StrengthEstimate.Own(ai.Game, view, float2.zero, 0f);
             forces = ai.Beliefs.Forces;
             believed = ai.Beliefs.Buildings;
+            if (HqBelievedAt < 0.0)
+                for (int i = 0; i < believed.Count; i++)
+                    if (believed[i].Type == BuildingType.Base && view.IsEnemy(believed[i].Owner)) { HqBelievedAt = ai.State.PlayingSeconds; break; }
             values[(int)AmbitionKind.Survive] = Survive(ai, c, cfg, own, Factor(ai, AmbitionKind.Survive, opening));
             values[(int)AmbitionKind.Prosper] = Prosper(ai, c, cfg, Factor(ai, AmbitionKind.Prosper, opening));
             values[(int)AmbitionKind.Support] = Support(ai, c, cfg, Factor(ai, AmbitionKind.Support, opening));

@@ -233,6 +233,18 @@ function commanderStats(games) {
       for (const [r, v] of Object.entries(reasons || {})) endsByKind[kind][r] = (endsByKind[kind][r] || 0) + v;
     }
     const per = (k) => (p3.length ? p3.reduce((n, x) => n + (Number(x[k]) || 0), 0) / p3.length : NaN);
+    // Stall fix 3 (F7): when each seat first believed an enemy HQ, Know proposals the Done-block held, Recall holds, what
+    // broke Take regions, claims that failed in time and claimed Builders lost (seats with the keys only).
+    const s3 = p3.filter((x) => x.hqBelievedAt !== undefined);
+    const breaks = {};
+    for (const x of s3) for (const [k, v] of Object.entries(x.takeRegionBreaks || {})) breaks[k] = (breaks[k] || 0) + v;
+    const per3 = (k) => (s3.length ? s3.reduce((n, x) => n + (Number(x[k]) || 0), 0) / s3.length : NaN);
+    const stall3 = s3.length ? {
+      seats: s3.length, hqBy15: s3.filter((x) => x.hqBelievedAt >= 0 && x.hqBelievedAt <= 900).length, hqNever: s3.filter((x) => !(x.hqBelievedAt >= 0)).length,
+      hqMedian: median(s3.filter((x) => x.hqBelievedAt >= 0).map((x) => x.hqBelievedAt)),
+      knowBlocked: per3('knowBlocked'), recallHolds: per3('recallHolds'), recallSeconds: per3('recallSeconds'),
+      claimFailures: per3('claimFailures'), claimDeaths: per3('claimDeaths'), breaks,
+    } : null;
     return {
       seats: p3.length, started, done, deadline,
       doneShare: started > 0 ? done / started : NaN, deadlineShare: started > 0 ? deadline / started : NaN,
@@ -242,7 +254,7 @@ function commanderStats(games) {
       fitFailuresPerSeat: p3.some((x) => x.fitFailures != null) ? per('fitFailures') : NaN,
       mistakes, mistakeSeats: p3.filter((x) => Object.keys(x.mistakes || {}).length > 0 || x.mistakesDial > 0).length,
       topMistakes: Object.entries(kinds).sort((a, b) => b[1] - a[1]).slice(0, 3),
-      endsByKind,
+      endsByKind, stall3,
     };
   };
   // The headline is the candidate's seats (all seats when there is no champion); the champion's seats are pooled apart.
@@ -325,6 +337,11 @@ function formatBrief(s) {
   if (c && c.endsByKind && Object.keys(c.endsByKind).length) {
     const kinds = Object.entries(c.endsByKind).sort((a, b) => Object.values(b[1]).reduce((n, v) => n + v, 0) - Object.values(a[1]).reduce((n, v) => n + v, 0));
     out.push(`  ends by kind: ${kinds.map(([k, r]) => `${k} ${Object.entries(r).sort((a, b) => b[1] - a[1]).map(([why, n]) => `${why} ${n}`).join(', ')}`).join(' · ')}`);
+  }
+  // Stall fix 3 (F7).
+  if (c && c.stall3) {
+    const t = c.stall3;
+    out.push(`  enemy HQ believed by 15 min: ${t.hqBy15}/${t.seats} seats (never ${t.hqNever}, median ${Number.isFinite(t.hqMedian) ? (t.hqMedian / 60).toFixed(1) + ' min' : '–'}); Know held by Done/seat ${t.knowBlocked.toFixed(1)}; Recall holds/seat ${t.recallHolds.toFixed(1)} (${t.recallSeconds.toFixed(0)} s); claims failed/seat ${t.claimFailures.toFixed(1)}, claimed Builders lost/seat ${t.claimDeaths.toFixed(1)}; Take region breaks ${Object.entries(t.breaks).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'}`);
   }
   if (c && c.hqKills && Object.keys(c.hqKills).length) out.push(`  HQs destroyed by: ${Object.entries(c.hqKills).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ')}`);
   if (c && c.mistakeSeats > 0) out.push(`  mistakes: ${c.mistakes} total (${c.mistakeSeats} seats), top ${c.topMistakes.map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
