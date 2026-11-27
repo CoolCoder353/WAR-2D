@@ -1213,9 +1213,9 @@ public partial class MethodTests
         // Stall 2 (G2): the expansion is struck as a whole (its region), with at least a threat's worth.
         int region = ai.State.RegionAt((float2)away[0] + 0.5f, 8f);
         Assume.That(region, Is.GreaterThanOrEqualTo(0), "the expansion's site is in a region");
-        Assert.That(p.Steps[0].ShareKey, Is.EqualTo(ShareKeys.ForceForExpansion(region)));
+        Assert.That(p.Steps[0].ShareKey, Is.EqualTo(ShareKeys.ForceForExpansion(region, miner)));
         Assert.That(p.Steps[0].Needs.Strength, Is.GreaterThanOrEqualTo(ai.Config.Commander.Ambitions.Survive.ThreatMin * ai.Policy.AttackAdvantage - 0.01f));
-        Assert.That(p.Steps[1].ShareKey, Is.EqualTo(ShareKeys.HitExpansion(region)));
+        Assert.That(p.Steps[1].ShareKey, Is.EqualTo(ShareKeys.HitExpansion(region, miner)));
         Assert.That(p.Steps[1].Target, Is.EqualTo(0), "the whole expansion");
         Assert.That(p.Steps[1].Radius, Is.GreaterThan(0f));
         Assert.That(p.Steps[1].At, Is.EqualTo(ai.View.Regions[region].Centre));

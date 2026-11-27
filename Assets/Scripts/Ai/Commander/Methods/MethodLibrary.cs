@@ -84,9 +84,12 @@ namespace WAR2D.Ai
         public static bool IsForceFor(long key) => key >> 60 == 5L || key >> 60 == 7L;
         /// <summary>Attacking one target (a Starve method's expansion).</summary>
         public static long Hit(int target) => 6L << 60 | (uint)target;
-        /// <summary>Forming a force to strike one expansion, by its region (stall 2, G2: a Starve method's strike).</summary>
-        public static long ForceForExpansion(int region) => 7L << 60 | (uint)region;
-        /// <summary>Attacking one expansion, by its region (stall 2, G2).</summary>
-        public static long HitExpansion(int region) => 8L << 60 | (uint)region;
+        /// <summary>
+        /// Forming a force to strike one expansion, by its region and the lowest id of its Miners (stall 2, G2: a Starve
+        /// method's strike; review M8: an expansion rebuilt there has new Miners, so a new key, and is struck again).
+        /// </summary>
+        public static long ForceForExpansion(int region, int miner) => 7L << 60 | (long)((uint)region & 0x0FFFFFFFu) << 32 | (uint)miner;
+        /// <summary>Attacking one expansion, by its region and the lowest id of its Miners (stall 2, G2; review M8).</summary>
+        public static long HitExpansion(int region, int miner) => 8L << 60 | (long)((uint)region & 0x0FFFFFFFu) << 32 | (uint)miner;
     }
 }

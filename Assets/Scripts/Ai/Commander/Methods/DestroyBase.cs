@@ -468,15 +468,16 @@ namespace WAR2D.Ai
     /// <summary>
     /// Destroy base, Starve: each known expansion of the enemy (its Miners it believes in further than <c>BaseRadius</c> from
     /// the HQ, grouped by region: stall 2, G2, one strike an expansion, not one a Miner), nearest home first, gets a
-    /// <c>FormForce</c> (its defence, at least a threat's worth (<c>Survive ThreatMin</c>), × <c>AttackAdvantage</c>: share
-    /// key <c>ForceForExpansion(region)</c>) and an <c>Attack</c> on the whole expansion (every building of theirs within
-    /// the region's radius + 4: share key <c>HitExpansion(region)</c>), then Timing. A Miner in no region is struck alone.
+    /// <c>FormForce</c> (the defence in the area it attacks, at least a threat's worth (<c>Survive ThreatMin</c>), ×
+    /// <c>AttackAdvantage</c>: share key <c>ForceForExpansion(region, its lowest Miner id)</c>) and an <c>Attack</c> on the
+    /// whole expansion (every building of theirs within the region's radius + 4: share key <c>HitExpansion</c> of the same),
+    /// then Timing. A Miner in no region is struck alone.
     /// Applies while it knows an expansion; it weighs 2 × the share of their Miners it believes in that stand outside their
     /// base (1 at half).
     /// </summary>
     public sealed class DestroyBaseStarve : DestroyBaseMethod
     {
-        /// <summary>An expansion to strike: its region (-1: a lone Miner, <c>id</c>), where, the area's radius, its distance from home.</summary>
+        /// <summary>An expansion to strike: its region (-1: a lone Miner, <c>id</c>; else <c>id</c> is its lowest Miner id), where, the area's radius, its distance from home.</summary>
         private readonly List<(int region, int id, int2 at, float radius, float d)> targets = new List<(int, int, int2, float, float)>(4);
         private static readonly System.Comparison<(int region, int id, int2 at, float radius, float d)> Nearest = (a, b) =>
         {
@@ -525,7 +526,7 @@ namespace WAR2D.Ai
                 int k = -1;
                 for (int i = 0; i < targets.Count && k < 0; i++) if (targets[i].region == region) k = i;
                 if (k < 0) targets.Add((region, b.Id, (int2)regions[region].Centre, regions[region].Radius + 4f, d));
-                else if (d < targets[k].d) targets[k] = (region, targets[k].id, targets[k].at, targets[k].radius, d);
+                else targets[k] = (region, math.min(targets[k].id, b.Id), targets[k].at, targets[k].radius, math.min(d, targets[k].d));
             }
             targets.Sort(Nearest);
             return targets.Count;
@@ -544,18 +545,18 @@ namespace WAR2D.Ai
             foreach ((int region, int id, int2 at, float radius, float _) in targets)
             {
                 bool area = region >= 0;
-                float strength = StrikeMethod.Strength(ai, StrikeMethod.DefenceOf(ai, at, o.Owner, area ? 0 : id));
+                float strength = StrikeMethod.Strength(ai, StrikeMethod.DefenceOf(ai, at, o.Owner, area ? 0 : id, area ? radius : 0f));
                 after = Then(p, new Step
                 {
                     Kind = StepKind.FormForce, At = (int2)math.floor(home), Needs = new Needs { Strength = strength },
-                    ShareKey = area ? ShareKeys.ForceForExpansion(region) : ShareKeys.ForceFor(id),
+                    ShareKey = area ? ShareKeys.ForceForExpansion(region, id) : ShareKeys.ForceFor(id),
                     Text = $"force of {strength:0} for the expansion at {at.x},{at.y}",
                 }, after);
                 after = Then(p, new Step
                 {
                     Kind = StepKind.Attack, At = at, Target = area ? 0 : id, Radius = radius,
                     Needs = new Needs { Strength = strength, Seconds = March(ai, home, (float2)at + 0.5f) },
-                    ShareKey = area ? ShareKeys.HitExpansion(region) : ShareKeys.Hit(id), Text = $"strike the expansion at {at.x},{at.y}",
+                    ShareKey = area ? ShareKeys.HitExpansion(region, id) : ShareKeys.Hit(id), Text = $"strike the expansion at {at.x},{at.y}",
                 }, after);
             }
             AppendTiming(ai, o, p, after, needed, GatherPoint(ai, o));
