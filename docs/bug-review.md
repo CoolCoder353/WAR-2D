@@ -39,6 +39,21 @@ Findings from code reviews and scans, from an outside review (2026-10-14, triage
 
 ---
 
+## v0.21.3 stall fix 2 review, round 2 (2026-11-27): the AI
+
+From `.superpowers/sdd/2026-11-25-v0.21.3-goal-commander/review-stall2.md`, "Round 2".
+
+### Fixed (2026-11-28)
+
+- **A siege staged at an arbitrary wall tile of the ring (pre-existing, R2-5).** Every wall tile of a ring that touches the outside cost the same to break, and `ReachMap`'s search kept the first one it found, so `DestroyBaseSiege` gathered `BreachStage` short of a side or far-side tile, on or inside the ring; in a real game the Move there ended NotReached and the Siege was given up. The breach is now the cheapest and, among equals, the one on the shortest way from home; the gathering point is on home's side of that wall (`DestroyBaseMethod.BreachGather`).
+- **A passed army wait wrote the whole free army into the Move and the Attacks (R2-1)**, so an under-filled Defend held a formed main force at home in the projection. Only the FormForce takes it now.
+- **"unknown" HQ kills (R2-4)**: the brain counted only its units within `ArmyRadius` (14) of an enemy HQ, and Artillery (36) and Snipers (28) kill from farther. The bench takes the killer from `GameCore.HqLastHitBy`, and the brain counts within the longest weapon range.
+
+### Open (rulings)
+
+- **R2-2:** the army wait's bar weighs the whole army, but the force is only the free army (Guard and Post forces persist while their objectives run). Matches part 3.
+- **R2-3:** the plan-level retreat line (`IMethod`, `own >= enemy × RetreatAdvantage`) is still a linear worth ratio, while the in-fight retreat and the bar use the fight model.
+
 ## Test pass (2026-11-13): tests against a changed config
 
 The EditMode suite was run against copies of `GameConfig.xml` with the unit, building and damage-table numbers scaled, and again with the rule sections (Siege, Bomber, Combat, Burn, Artillery, Sniper, AutoWork, Orders, Formation, Gifting, Defend) scaled. Tests that failed only because they repeated today's numbers now read them from the config or pin what their scenario needs. One finding in the game's code came out of it.
