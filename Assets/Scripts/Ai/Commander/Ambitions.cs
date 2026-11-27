@@ -26,15 +26,21 @@ namespace WAR2D.Ai
     /// lacking its turrets or its wall line, Defend (worth <c>DefendValue</c>; one per base) for each base attacked (until
     /// <c>AlarmQuietSeconds</c> after the last sighting) or forecast, and an Army of the threat × <c>DefendMargin</c> when
     /// its own is short of that.</item>
-    /// <item><b>Prosper</b>: <c>Base × the share its income is short of IncomeWant + BankWeight × bank / BankRef</c>. It
-    /// proposes Take region on the best <c>ExpandCandidates</c> regions by <see cref="RegionScore"/> no ally claims.</item>
+    /// <item><b>Prosper</b>: <c>Base × the share its income is short of IncomeWant + BankWeight × bank / (bank + BankRef)</c>
+    /// (the bank term saturates: half its weight at BankRef, under BankWeight however large the bank, so Prosper stays under
+    /// Base + BankWeight). It proposes Take region on the best <c>ExpandCandidates</c> regions by <see cref="RegionScore"/>
+    /// no ally claims.</item>
     /// <item><b>Support</b>: per ally, <c>AllyAttacked × the share of its worth threatened + AllyPush × (a push it could
     /// join)</c>. For the best ally it proposes Defend (the ally's) and a joint Destroy base on the ally's target's HQ
     /// (under the same key as Eliminate's, <see cref="Objective.Joint"/> set), or Know that owner when no HQ of theirs is
     /// believed.</item>
     /// </list>
     /// Every enemy reading goes through <see cref="AiContext.Beliefs"/>, so its hallucinations act here. Values are finite
-    /// and at least 0. Subclass it (tests) to propose other objectives.
+    /// and at least 0, and bounded by the config's numbers wherever they would grow with the bank, income, match time or
+    /// army size (ambitions stay comparable for choosing and fit order): Eliminate under 2 × Base + AllyPushBonus, Prosper
+    /// under Base + BankWeight, Support under AllyAttacked + AllyPush, each times its leaning. Survive's forecast and loss
+    /// ratios (against its own strength and worth) are left unbounded: they grow only as it is outmatched, a real danger.
+    /// Subclass it (tests) to propose other objectives.
     /// </summary>
     public class Ambitions
     {
@@ -274,7 +280,11 @@ namespace WAR2D.Ai
             TeamView view = ai.View;
             AiState state = ai.State;
             float want = math.max(1f, p.IncomeWantAt0 + p.IncomeWantPerMinute * (float)(state.PlayingSeconds / 60.0));
-            float value = Clean(factor * (p.Base * math.max(0f, want - state.Income) / want + p.BankWeight * math.max(0f, view.Resources) / math.max(1f, p.BankRef)));
+            // The bank term saturates (ambition values): bank / (bank + BankRef), half its weight at BankRef, under BankWeight
+            // however large the bank. Unbounded (bank / BankRef) a 2M bank made Prosper about 200 against Eliminate's 1 or so,
+            // and its Take regions held every objective slot.
+            float bank = math.max(0f, view.Resources);
+            float value = Clean(factor * (p.Base * math.max(0f, want - state.Income) / want + p.BankWeight * bank / (bank + math.max(1f, p.BankRef))));
 
             // Take region: the best regions to take that are not its bases, not packaged yet, and no ally's; a region it is
             // taking stays proposed (while an enemy hasn't taken it: its score falls to 0).

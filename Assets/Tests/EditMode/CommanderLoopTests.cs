@@ -278,6 +278,30 @@ public class CommanderLoopTests
         Assert.Greater(world.Brain.Context.Commander.StartedByKind.GetValueOrDefault(ObjectiveKind.TakeRegion), 0);
     }
 
+    /// <summary>
+    /// Ambition values (a Hard Rusher with a 2M bank never started a Destroy base in 40 minutes): Prosper's bank term
+    /// saturates, <c>BankWeight × bank / (bank + BankRef)</c>, so Prosper stays under its leaning × (Base + BankWeight)
+    /// however large the bank, comparable with Eliminate's (under 2 × Base). Unbounded (bank / BankRef) a 2M bank made it
+    /// about 200, and its Take regions took every objective slot.
+    /// </summary>
+    [Test]
+    public void ProsperStaysBoundedWithAHugeBank()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher);
+        world.ThinkNow(); world.Run(2.0);
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Resources = 2000000f;
+        AiAmbitionsConfig cfg = world.Game.Ai.Commander.Ambitions;
+        world.Run(cfg.OpeningSeconds + 5.0); // past the opening's factors
+        float lean = world.Brain.Context.Style.AmbitionLeanOf((int)AmbitionKind.Prosper);
+        float value = world.Brain.Context.Commander.AmbitionValue(AmbitionKind.Prosper);
+        Assert.That(world.Resources, Is.GreaterThan(1000000f), "the test means something: the bank is still huge");
+        Assert.That(value, Is.LessThanOrEqualTo(lean * (cfg.Prosper.Base + cfg.Prosper.BankWeight) + 1e-4f), "the bank term is bounded by BankWeight");
+        Assert.That(value, Is.GreaterThanOrEqualTo(lean * cfg.Prosper.BankWeight * 0.99f), "a huge bank brings the bank term to its bound");
+    }
+
     [Test]
     public void AStyleLeansOnItsAmbitions()
     {

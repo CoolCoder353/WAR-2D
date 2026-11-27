@@ -823,8 +823,8 @@ namespace Config
     }
 
     /// <summary>
-    /// Prosper: <c>Base × max(0, IncomeWant − income) / IncomeWant + BankWeight × bank / BankRef</c>, IncomeWant =
-    /// <c>IncomeWantAt0 + IncomeWantPerMinute × minutes of play</c>.
+    /// Prosper: <c>Base × max(0, IncomeWant − income) / IncomeWant + BankWeight × bank / (bank + BankRef)</c>, IncomeWant =
+    /// <c>IncomeWantAt0 + IncomeWantPerMinute × minutes of play</c>. The bank term saturates (half of BankWeight at BankRef).
     /// </summary>
     public class AiProsperConfig
     {
