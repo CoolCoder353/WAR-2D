@@ -87,4 +87,32 @@ public partial class StallFix3Tests
         Assume.That(world.Sees(corner + new int2(8, 8)), Is.True, "the cell's centre is in sight");
         Assert.That(ai.Board.EnemySeenNear(q, 6f, ai.Board.EventMemorySeconds), Is.EqualTo(seen), "the army seen there is kept");
     }
+
+    // ---- Minor 5: Starve's weight counts the Miners it strikes ----
+
+    /// <summary>
+    /// Review minor 5: Starve's weight is the share of their Miners at the expansions it would strike. Three of their four
+    /// Miners stand where an army bigger than its free army was seen, so that expansion is left out and the weight falls to
+    /// a quarter. Before, it still counted the Miners it left out (Starve could lead with one small expansion to strike).
+    /// </summary>
+    [Test]
+    public void StarvesWeightCountsOnlyTheMinersOfTheExpansionsItStrikes()
+    {
+        var (world, ai) = Brain(AiStyle.Balanced);
+        int2 hqAt = FarSite(world, ai);
+        int hq = world.AddBuilding(world.Enemy, BuildingType.Base, hqAt);
+        int2[] away = AwaySites(world, ai, hqAt, 2);
+        foreach (int2 d in new[] { new int2(0, 0), new int2(3, 0), new int2(0, 3) }) world.AddBuilding(world.Enemy, BuildingType.Miner, away[0] + d);
+        world.AddBuilding(world.Enemy, BuildingType.Miner, away[1]);
+        Units(world, world.Ai, UnitType.Tank, 10, ai.State.Home + new float2(4f, 4f));
+        world.SeeAll = true;
+        world.Run(2.0);
+        Objective o = DestroyBase(ai, world.Enemy, hqAt, hq);
+        IMethod starve = Method(ai, ObjectiveKind.DestroyBase, "DestroyBase.Starve");
+        float all = starve.Weight(ai, o);
+        Assume.That(all, Is.GreaterThan(0f), "every Miner of theirs is out: Starve weighs 2 × 4 / 4");
+        Units(world, world.Enemy, UnitType.Tank, 40, (float2)away[0] + new float2(5f, 5f));
+        world.Run(2.0);
+        Assert.That(starve.Weight(ai, o), Is.EqualTo(all * 0.25f).Within(all * 0.01f), "only the expansion it strikes: 2 × 1 / 4");
+    }
 }

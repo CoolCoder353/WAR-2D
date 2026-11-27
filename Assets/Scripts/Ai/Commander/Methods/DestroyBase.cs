@@ -530,14 +530,14 @@ namespace WAR2D.Ai
     /// whole expansion (every building of theirs within the region's radius + 4: share key <c>HitExpansion</c> of the same),
     /// then Timing. A Miner in no region is struck alone. An expansion whose army seen there lately is bigger than its free
     /// army is left out (stall fix 3, F5).
-    /// Applies while it knows an expansion; it weighs 2 × the share of their Miners it believes in that stand outside their
-    /// base (1 at half), and 0 when its marches outlast <c>CommitMaxSeconds</c>.
+    /// Applies while it knows an expansion; it weighs 2 × the share of their Miners it believes in that stand at the
+    /// expansions it strikes (1 at half), and 0 when its marches outlast <c>CommitMaxSeconds</c>.
     /// </summary>
     public sealed class DestroyBaseStarve : DestroyBaseMethod
     {
-        /// <summary>An expansion to strike: its region (-1: a lone Miner, <c>id</c>; else <c>id</c> is its lowest Miner id), where, the area's radius, its distance from home.</summary>
-        private readonly List<(int region, int id, int2 at, float radius, float d)> targets = new List<(int, int, int2, float, float)>(4);
-        private static readonly System.Comparison<(int region, int id, int2 at, float radius, float d)> Nearest = (a, b) =>
+        /// <summary>An expansion to strike: its region (-1: a lone Miner, <c>id</c>; else <c>id</c> is its lowest Miner id), where, the area's radius, its distance from home, its Miners.</summary>
+        private readonly List<(int region, int id, int2 at, float radius, float d, int miners)> targets = new List<(int, int, int2, float, float, int)>(4);
+        private static readonly System.Comparison<(int region, int id, int2 at, float radius, float d, int miners)> Nearest = (a, b) =>
         {
             int c = a.d.CompareTo(b.d);
             return c != 0 ? c : a.region != b.region ? a.region.CompareTo(b.region) : a.id.CompareTo(b.id);
@@ -550,9 +550,9 @@ namespace WAR2D.Ai
         public override bool Applies(AiContext ai, Objective o) => base.Applies(ai, o) && Expansions(ai, o, out _) > 0;
 
         /// <summary>
-        /// 2 × the share of their Miners outside their base; 0 (Timing is tried first) when its strikes' marches from home
-        /// and the push's march outlast <c>CommitMaxSeconds</c> (stall fix 3, F5: on a big map the strikes spent the push's
-        /// time).
+        /// 2 × the share of their Miners at the expansions it would strike (review minor 5: not those it leaves out, defended
+        /// beyond its free army); 0 (Timing is tried first) when its strikes' marches from home and the push's march outlast
+        /// <c>CommitMaxSeconds</c> (stall fix 3, F5: on a big map the strikes spent the push's time).
         /// </summary>
         protected override float Situation(AiContext ai, Objective o)
         {
@@ -560,7 +560,7 @@ namespace WAR2D.Ai
             if (miners <= 0 || targets.Count == 0) return 0f;
             float2 home = ai.State.Home;
             float march = March(ai, home, (float2)GatherPoint(ai, o) + 0.5f);
-            foreach ((int _, int _, int2 at, float _, float _) in targets) march += March(ai, home, (float2)at + 0.5f);
+            foreach ((int _, int _, int2 at, float _, float _, int _) in targets) march += March(ai, home, (float2)at + 0.5f);
             if (march > ai.Config.Commander.CommitMaxSeconds) return 0f;
             return 2f * outside / miners;
         }
@@ -569,7 +569,8 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Fills the targets with their expansions (nearest home first) and returns how many; <paramref name="miners"/> counts
-        /// all their Miners it believes in, <paramref name="outside"/> those outside their base.
+        /// all their Miners it believes in, <paramref name="outside"/> those at the expansions it strikes (outside their base,
+        /// and not left out for the army seen there).
         /// </summary>
         private int Expansions(AiContext ai, Objective o, out int miners, out int outside)
         {
@@ -587,13 +588,13 @@ namespace WAR2D.Ai
                 int region = ai.State.RegionAt((float2)b.Anchor + 0.5f, 8f);
                 if (region < 0 || region >= regions.Length)
                 {
-                    targets.Add((-1, b.Id, b.Anchor, 0f, d));
+                    targets.Add((-1, b.Id, b.Anchor, 0f, d, 1));
                     continue;
                 }
                 int k = -1;
                 for (int i = 0; i < targets.Count && k < 0; i++) if (targets[i].region == region) k = i;
-                if (k < 0) targets.Add((region, b.Id, (int2)regions[region].Centre, regions[region].Radius + 4f, d));
-                else targets[k] = (region, math.min(targets[k].id, b.Id), targets[k].at, targets[k].radius, math.min(d, targets[k].d));
+                if (k < 0) targets.Add((region, b.Id, (int2)regions[region].Centre, regions[region].Radius + 4f, d, 1));
+                else targets[k] = (region, math.min(targets[k].id, b.Id), targets[k].at, targets[k].radius, math.min(d, targets[k].d), targets[k].miners + 1);
             }
             targets.Sort(Nearest);
             // Stall fix 3 (F5): an expansion whose army seen there lately is bigger than its free army is left out for now.
@@ -603,7 +604,7 @@ namespace WAR2D.Ai
                 float near = StrikeMethod.ArmyNear(ai, targets[i].at, o.Owner);
                 if (near <= 0f) continue;
                 if (free < 0f) free = Free(ai, o, out _);
-                if (near > free) targets.RemoveAt(i);
+                if (near > free) { outside -= targets[i].miners; targets.RemoveAt(i); }
             }
             return targets.Count;
         }
@@ -618,7 +619,7 @@ namespace WAR2D.Ai
             Expansions(ai, o, out _);
             float2 home = ai.State.Home;
             int after = -1;
-            foreach ((int region, int id, int2 at, float radius, float _) in targets)
+            foreach ((int region, int id, int2 at, float radius, float _, int _) in targets)
             {
                 bool area = region >= 0;
                 float strength = StrikeMethod.Strength(ai, StrikeMethod.DefenceOf(ai, at, o.Owner, area ? 0 : id, area ? radius : 0f));
