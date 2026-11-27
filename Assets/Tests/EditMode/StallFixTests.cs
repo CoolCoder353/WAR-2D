@@ -484,6 +484,19 @@ public class StallFixTests
 
     // ---- M7: KeepProducers is timed ----
 
+    [Test]
+    public void TheProducerReflexIsTimedInTheBuildersParts()
+    {
+        var world = new AiSandbox(256, 5);
+        var builder = new BuilderManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, builder);
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(2.0);
+        Assert.That(builder.PartMs.ContainsKey("producers"), Is.True, "perf.part shows the producer reflex's time");
+    }
+
     // ---- the plans-first rig (review I4) ----
 
     /// <summary>Pays a step's money when it runs (standing in for a turret's Place step) and records when.</summary>

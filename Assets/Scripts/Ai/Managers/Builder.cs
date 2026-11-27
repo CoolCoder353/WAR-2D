@@ -166,7 +166,7 @@ namespace WAR2D.Ai
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); ai.Layouts.Update(ai); Part("layouts", _t); } // v0.21 part 2 §7.1: its bases' plots and corridors
             ExpansionPackages.Track(ai, state); // readouts only (claim and first-turret times)
             { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); KeepMiners(ai, state); Part("miners", _t); }
-            KeepProducers(ai, state);
+            { long _t = System.Diagnostics.Stopwatch.GetTimestamp(); KeepProducers(ai, state); Part("producers", _t); }
             HoldLookers(ai, view, state);
             KeepFinishedWalls(ai, state);
             // v0.21 part 3 §13: the wall lines its wall steps want this think finished and kept (missing tiles placed,
