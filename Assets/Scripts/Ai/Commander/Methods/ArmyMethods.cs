@@ -149,10 +149,14 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// The largest strength whose makeup (<see cref="For"/> against <paramref name="owner"/>, with <paramref name="only"/>:
-        /// the same mix and the same rounding up) comes to <paramref name="units"/> units, at least one of each type in the mix
-        /// (stall 1 review M1: the opening Army's <c>AttackArmySize</c>; a strength of that many units at the mix's mean worth
-        /// made a Rusher's 8 into 10, each type's count rounding up). The counts go one at a time to the type whose count
-        /// limits the strength most; the strength is the lowest of count × worth / share over the types. 0 when nothing qualifies.
+        /// the same mix and the same rounding up) comes to <paramref name="units"/> units (stall 1 review M1: the opening Army's
+        /// <c>AttackArmySize</c>; a strength of that many units at the mix's mean worth made a Rusher's 8 into 10, each type's
+        /// count rounding up). For gives a type of worth w and share s the count ceil(strength × s / w − 1e-4): it gains its
+        /// (k+1)th unit once the strength passes (k + 1e-4) × w / s, so the makeup's size is the number of those thresholds
+        /// under the strength, taken here in order. On a tie (types reaching their next unit at the same strength) no strength
+        /// gives exactly <paramref name="units"/>: the tied types gain their next unit together and the makeup comes to more,
+        /// never fewer (review R2-4: two types of equal share and worth asked for 3 came out 1 + 1, now 2 + 2). Under the mix's
+        /// type count it is the types reaching their first unit soonest, not one of each. 0 when nothing qualifies.
         /// </summary>
         public static float StrengthFor(AiContext ai, int owner, int units, BuildingType only = BuildingType.None)
         {
@@ -165,27 +169,29 @@ namespace WAR2D.Ai
                 if (!Eligible(ai, (UnitType)t, false, BuildingType.None) || (only != BuildingType.None && ProducerOf((UnitType)t) != only)) mix[t] = 0f;
                 total += mix[t];
             }
-            if (total <= 0f) return 0f;
-            int count = 0;
-            for (int t = 0; t < mix.Length; t++) { n[t] = mix[t] > 0f ? 1 : 0; count += n[t]; }
-            float strength = float.PositiveInfinity;
-            while (true)
+            if (total <= 0f || units <= 0) return 0f;
+            System.Array.Clear(n, 0, n.Length);
+            float last = 0f, next = 0f;
+            for (int i = 0; i <= units; i++)
             {
-                // The strength the counts carry: each type's count holds its share of it at most.
-                int limit = -1;
-                strength = float.PositiveInfinity;
+                // The next threshold: the strength at which a type gains its next unit, lowest first.
+                int pick = -1;
+                next = float.PositiveInfinity;
                 for (int t = 0; t < mix.Length; t++)
                 {
-                    if (n[t] <= 0) continue;
-                    float carried = n[t] * StrengthEstimate.Value(ai.Game, (UnitType)t) / (mix[t] / total);
-                    if (carried < strength) { strength = carried; limit = t; }
+                    if (mix[t] <= 0f) continue;
+                    float at = (n[t] + 1e-4f) * StrengthEstimate.Value(ai.Game, (UnitType)t) / (mix[t] / total);
+                    if (at < next) { next = at; pick = t; }
                 }
-                if (count >= units || limit < 0) break;
-                n[limit]++;
-                count++;
+                if (pick < 0) return 0f;
+                if (i == units) break;
+                n[pick]++;
+                last = next;
             }
-            // Just under the limit: For's rounding (ceil less 1e-4) then gives the limiting type its count, not one more.
-            return float.IsInfinity(strength) ? 0f : strength * (1f - 1e-5f);
+            // Just under the next threshold, so the makeup is the units counted; on a tie (next at last) just over the last,
+            // so the tied types gain their next unit together rather than the makeup coming out short.
+            float under = next * (1f - 1e-5f), over = last * (1f + 1e-5f);
+            return under > over ? under : over;
         }
 
         private static bool Eligible(AiContext ai, UnitType t, bool producibleOnly, BuildingType extra)

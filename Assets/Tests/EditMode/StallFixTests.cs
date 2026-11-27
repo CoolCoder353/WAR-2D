@@ -205,6 +205,37 @@ public class StallFixTests
             "the makeup holds the strength it is asked for (it is Done once made)");
     }
 
+    /// <summary>
+    /// Review R2-4: <see cref="ArmyMakeup.StrengthFor"/>'s makeup is never short of the units asked for. On an exact tie (two
+    /// types of equal share and worth) no strength gives an odd count: 3 units came out 1 + 1, and now come out 2 + 2 (the
+    /// tied types gain their next unit together). Under the mix's type count it no longer starts at one of each.
+    /// </summary>
+    [Test]
+    public void StrengthForIsNeverShortOfItsUnits()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher);
+        world.Brain.SetDials(1f, 0f);
+        world.ThinkNow();
+        world.Run(2.0);
+        AiContext ai = world.Brain.Context;
+        int Units(int units) => ArmyMakeup.For(ai, 0, ArmyMakeup.StrengthFor(ai, 0, units, BuildingType.Barracks), only: BuildingType.Barracks).Sum(x => x.count);
+        // The Rusher's Barracks mix (Scout 2, Tank 6, Flamethrower 2 of differing worths): no tie up to twelve.
+        for (int units = 1; units <= 12; units++) Assert.That(Units(units), Is.EqualTo(units), $"{units} units of the Rusher's mix");
+        // An exact tie: Scouts and Tanks of equal share and worth.
+        ai.Style.ArmyMix.Clear();
+        ai.Style.ArmyMix[UnitType.Scout] = 1f;
+        ai.Style.ArmyMix[UnitType.Tank] = 1f;
+        world.Game.Units[UnitType.Scout].UpfrontCost = world.Game.Units[UnitType.Tank].UpfrontCost;
+        for (int units = 1; units <= 9; units++)
+        {
+            int n = Units(units);
+            Assert.That(n, Is.GreaterThanOrEqualTo(units), $"{units} units on a tie: never short");
+            Assert.That(n, Is.LessThanOrEqualTo(units + 1), $"{units} units on a tie: at most the tied types' next unit more");
+        }
+        Assert.That(Units(3), Is.EqualTo(4), "3 on a tie is 2 + 2");
+    }
+
     // ---- F6: the expansions readout ----
 
     [Test]
