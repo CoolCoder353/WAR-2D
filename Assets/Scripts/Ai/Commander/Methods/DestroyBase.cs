@@ -43,15 +43,19 @@ namespace WAR2D.Ai
         // ---- the army ----
 
         /// <summary>
-        /// The strength the attack needs: the enemy's believed strength at home (Eliminate's reading) × <c>AttackAdvantage</c>
-        /// × what its attack memory asks there (<see cref="AttackMemory.Need"/>: <c>FailedRaise</c> per failure from the side
-        /// it attacks from, the side <see cref="GatherPoint"/> picks; the attack execution applies it only to its own target
-        /// choice, which phase 5 removes), at least 1 (and at least <c>o.Strength</c> when the objective names one).
+        /// The strength the attack needs: the enemy's believed strength at home (Eliminate's reading, an army it has never seen
+        /// taken as its own army's equal: stall 2, G4), and at least the enemy forces believed at the target
+        /// (<see cref="WAR2D.Ai.Assumptions.BelievedThere"/>, what <c>StrongerProjected</c> weighs it against), × the advantage the attack
+        /// wants now (<see cref="AttackFactor"/>) × what its attack memory asks there (<see cref="AttackMemory.Need"/>:
+        /// <c>FailedRaise</c> per failure from the side it attacks from, the side <see cref="GatherPoint"/> picks), at least 1
+        /// (and at least <c>o.Strength</c> when the objective names one).
         /// </summary>
         public static float Needed(AiContext ai, Objective o)
         {
-            float theirs = Ambitions.Theirs(ai, o.Owner, ai.Config.Commander.Ambitions.Eliminate, out bool _);
-            float need = math.max(1f, theirs) * math.max(1f, ai.Policy.AttackAdvantage);
+            float own = StrengthEstimate.Own(ai.Game, ai.View, float2.zero, 0f);
+            float theirs = Ambitions.Theirs(ai, o.Owner, ai.Config.Commander.Ambitions.Eliminate, out bool _, own);
+            theirs = math.max(theirs, WAR2D.Ai.Assumptions.BelievedThere(ai, o));
+            float need = theirs * AttackFactor(ai);
             AttackMemory memory = MemoryOf(ai);
             if (memory != null)
             {
@@ -66,6 +70,58 @@ namespace WAR2D.Ai
             }
             need = math.max(need, o.Strength);
             return math.isfinite(need) ? math.max(1f, need) : 1f;
+        }
+
+        /// <summary>
+        /// The advantage an attack wants now (stall 2, G1: part 3's <c>ArmyManager.Need</c>): <c>AttackAdvantage</c> × the
+        /// style's <c>AttackRatioScale</c> × its <c>Caution</c> (raised by bad trades, lowered by good ones) × its idle factor
+        /// (<see cref="ArmyManager.IdleFactor"/>: down to <c>IdleFloor</c> of itself the longer its army waits for a push).
+        /// No floor at parity: a style and an idle army may attack an equal.
+        /// </summary>
+        public static float AttackFactor(AiContext ai)
+        {
+            ArmyManager army = ai.Brain?.Manager<ArmyManager>();
+            float f = ai.Policy.AttackAdvantage * ai.Style.AttackRatioScale * (army?.Caution ?? 1f) * (army?.IdleFactor(ai) ?? 1f);
+            return math.isfinite(f) && f > 0f ? f : math.max(0.1f, ai.Policy.AttackAdvantage);
+        }
+
+        /// <summary>True while a Destroy base runs whose main force hasn't formed yet (its army is waiting for the push: the idle clock runs).</summary>
+        public static bool Waiting(AiContext ai)
+        {
+            IReadOnlyList<Objective> all = ai.Commander?.All;
+            if (all == null) return false;
+            for (int i = 0; i < all.Count; i++)
+            {
+                Objective o = all[i];
+                if (!o.Running || o.Kind != ObjectiveKind.DestroyBase || o.Plan == null) continue;
+                Step form = WAR2D.Ai.Assumptions.FormStep(o);
+                if (form != null && !form.Done && form.State != StepState.Running) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Stall 2 (G3): before its main force forms, a plan follows what the attack needs now (<see cref="Needed"/>: the enemy
+        /// it believes in grows, the idle clock lowers the advantage it wants): its FormForce and the steps after it that hold
+        /// the force's strength take the new strength, and its army wait and child Army follow. Returns true when it changed.
+        /// A plan whose force formed keeps its size (the retreat line judges it then).
+        /// </summary>
+        public static bool Resize(AiContext ai, Objective o)
+        {
+            if (o.Kind != ObjectiveKind.DestroyBase || o.Plan == null) return false;
+            Step form = WAR2D.Ai.Assumptions.FormStep(o);
+            if (form == null || form.Done) return false;
+            float now = Needed(ai, o), was = form.Needs.Strength;
+            if (math.abs(now - was) <= 0.5f) return false;
+            int index = o.Plan.Steps.IndexOf(form);
+            for (int i = index; i < o.Plan.Steps.Count; i++)
+            {
+                Step s = o.Plan.Steps[i];
+                if (s.Needs.Strength == was) s.Needs.Strength = now;
+            }
+            form.Text = $"main force of {now:0}";
+            ProposeArmy(ai, o, now, ArmyBy(ai, o, now));
+            return true;
         }
 
         /// <summary>Its attack memory (the Army manager's), or null when its difficulty keeps none.</summary>
@@ -103,7 +159,11 @@ namespace WAR2D.Ai
             Until = ctx =>
             {
                 float now = Needed(ctx, o);
-                if (StrengthEstimate.Own(ctx.Game, ctx.View, float2.zero, 0f) >= now) return true;
+                if (StrengthEstimate.Own(ctx.Game, ctx.View, float2.zero, 0f) >= now)
+                {
+                    Resize(ctx, o); // the force forms at what the attack needs now
+                    return true;
+                }
                 ProposeArmy(ctx, o, now, ArmyBy(ctx, o, now));
                 return false;
             },
@@ -326,18 +386,22 @@ namespace WAR2D.Ai
     }
 
     /// <summary>
-    /// Destroy base, Starve: each known expansion of the enemy (a Miner of theirs it believes in further than
-    /// <c>BaseRadius</c> from the HQ), nearest home first, gets a <c>FormForce</c> (its defence × <c>AttackAdvantage</c>,
-    /// share key <c>ForceFor(target)</c>) and an <c>Attack</c> (share key <c>Hit(target)</c>), then Timing. Applies while it
-    /// knows an expansion; it weighs 2 × the share of their Miners it believes in that stand outside their base (1 at half).
+    /// Destroy base, Starve: each known expansion of the enemy (its Miners it believes in further than <c>BaseRadius</c> from
+    /// the HQ, grouped by region: stall 2, G2, one strike an expansion, not one a Miner), nearest home first, gets a
+    /// <c>FormForce</c> (its defence, at least a threat's worth (<c>Survive ThreatMin</c>), × <c>AttackAdvantage</c>: share
+    /// key <c>ForceForExpansion(region)</c>) and an <c>Attack</c> on the whole expansion (every building of theirs within
+    /// the region's radius + 4: share key <c>HitExpansion(region)</c>), then Timing. A Miner in no region is struck alone.
+    /// Applies while it knows an expansion; it weighs 2 × the share of their Miners it believes in that stand outside their
+    /// base (1 at half).
     /// </summary>
     public sealed class DestroyBaseStarve : DestroyBaseMethod
     {
-        private readonly List<(int id, int2 at, float d)> targets = new List<(int, int2, float)>(4);
-        private static readonly System.Comparison<(int id, int2 at, float d)> Nearest = (a, b) =>
+        /// <summary>An expansion to strike: its region (-1: a lone Miner, <c>id</c>), where, the area's radius, its distance from home.</summary>
+        private readonly List<(int region, int id, int2 at, float radius, float d)> targets = new List<(int, int, int2, float, float)>(4);
+        private static readonly System.Comparison<(int region, int id, int2 at, float radius, float d)> Nearest = (a, b) =>
         {
             int c = a.d.CompareTo(b.d);
-            return c != 0 ? c : a.id.CompareTo(b.id);
+            return c != 0 ? c : a.region != b.region ? a.region.CompareTo(b.region) : a.id.CompareTo(b.id);
         };
 
         /// <inheritdoc/>
@@ -349,22 +413,39 @@ namespace WAR2D.Ai
         /// <inheritdoc/>
         protected override float Situation(AiContext ai, Objective o)
         {
-            int outside = Expansions(ai, o, out int miners);
+            Expansions(ai, o, out int miners, out int outside);
             return miners > 0 ? 2f * outside / miners : 0f;
         }
 
-        /// <summary>Fills the targets with their expansions' Miners (nearest home first) and returns how many; <paramref name="miners"/> counts all their Miners it believes in.</summary>
-        private int Expansions(AiContext ai, Objective o, out int miners)
+        private int Expansions(AiContext ai, Objective o, out int miners) => Expansions(ai, o, out miners, out _);
+
+        /// <summary>
+        /// Fills the targets with their expansions (nearest home first) and returns how many; <paramref name="miners"/> counts
+        /// all their Miners it believes in, <paramref name="outside"/> those outside their base.
+        /// </summary>
+        private int Expansions(AiContext ai, Objective o, out int miners, out int outside)
         {
             targets.Clear();
-            miners = 0;
+            miners = outside = 0;
             float r2 = ai.Config.Play.BaseRadius * ai.Config.Play.BaseRadius;
+            AiRegion[] regions = ai.View.Regions;
             foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
             {
                 if (b.OwnerId != o.Owner || b.Type != BuildingType.Miner) continue;
                 miners++;
                 if (math.distancesq((float2)b.Anchor, (float2)o.At) <= r2) continue;
-                targets.Add((b.Id, b.Anchor, math.distance((float2)b.Anchor + 0.5f, ai.State.Home)));
+                outside++;
+                float d = math.distance((float2)b.Anchor + 0.5f, ai.State.Home);
+                int region = ai.State.RegionAt((float2)b.Anchor + 0.5f, 8f);
+                if (region < 0 || region >= regions.Length)
+                {
+                    targets.Add((-1, b.Id, b.Anchor, 0f, d));
+                    continue;
+                }
+                int k = -1;
+                for (int i = 0; i < targets.Count && k < 0; i++) if (targets[i].region == region) k = i;
+                if (k < 0) targets.Add((region, b.Id, (int2)regions[region].Centre, regions[region].Radius + 4f, d));
+                else if (d < targets[k].d) targets[k] = (region, targets[k].id, targets[k].at, targets[k].radius, d);
             }
             targets.Sort(Nearest);
             return targets.Count;
@@ -379,20 +460,22 @@ namespace WAR2D.Ai
             ProposeArmy(ai, o, needed, by);
             Expansions(ai, o, out _);
             float2 home = ai.State.Home;
-            float advantage = math.max(1f, ai.Policy.AttackAdvantage);
             int after = -1;
-            foreach ((int id, int2 at, float _) in targets)
+            foreach ((int region, int id, int2 at, float radius, float _) in targets)
             {
-                float strength = math.max(1f, StrikeMethod.DefenceOf(ai, at, o.Owner, id) * advantage);
+                bool area = region >= 0;
+                float strength = StrikeMethod.Strength(ai, StrikeMethod.DefenceOf(ai, at, o.Owner, area ? 0 : id));
                 after = Then(p, new Step
                 {
                     Kind = StepKind.FormForce, At = (int2)math.floor(home), Needs = new Needs { Strength = strength },
-                    ShareKey = ShareKeys.ForceFor(id), Text = $"force of {strength:0} for the expansion at {at.x},{at.y}",
+                    ShareKey = area ? ShareKeys.ForceForExpansion(region) : ShareKeys.ForceFor(id),
+                    Text = $"force of {strength:0} for the expansion at {at.x},{at.y}",
                 }, after);
                 after = Then(p, new Step
                 {
-                    Kind = StepKind.Attack, At = at, Target = id, Needs = new Needs { Strength = strength, Seconds = March(ai, home, (float2)at + 0.5f) },
-                    ShareKey = ShareKeys.Hit(id), Text = $"strike the expansion at {at.x},{at.y}",
+                    Kind = StepKind.Attack, At = at, Target = area ? 0 : id, Radius = radius,
+                    Needs = new Needs { Strength = strength, Seconds = March(ai, home, (float2)at + 0.5f) },
+                    ShareKey = area ? ShareKeys.HitExpansion(region) : ShareKeys.Hit(id), Text = $"strike the expansion at {at.x},{at.y}",
                 }, after);
             }
             AppendTiming(ai, o, p, after, needed, GatherPoint(ai, o));

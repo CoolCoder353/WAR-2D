@@ -34,6 +34,11 @@ namespace WAR2D.Ai
         public int Target;
         /// <summary>A force id it is about (0 none).</summary>
         public int ForceId;
+        /// <summary>
+        /// An Attack on an area (stall 2, G2: a whole expansion): every building of the objective's owner it believes in within
+        /// this many tiles of <see cref="At"/>, nearest first; Done once none is left (0: not an area).
+        /// </summary>
+        public float Radius;
         /// <summary>A WaitUntil's condition.</summary>
         public System.Func<AiContext, bool> Until;
         /// <summary>A key that is the same across methods for the same work (keeps done steps across a method switch: §6.3).</summary>

@@ -170,7 +170,7 @@ namespace WAR2D.Ai
         {
             public enum Outcome : byte { Running, Done, Failed }
 
-            private enum Aim : byte { Building, Breach, Base, Place }
+            private enum Aim : byte { Building, Breach, Base, Place, Area }
 
             private readonly ArmyManager army;
             private readonly ForceCommander forces;
@@ -187,6 +187,9 @@ namespace WAR2D.Ai
 
             public int TargetId, TargetOwner;
             public int2 Target;
+            /// <summary>The area a Base or Area aim clears: its centre and radius (a Destroy base's HQ spot and <c>BaseRadius</c>; an Attack step's At and Radius).</summary>
+            private readonly int2 areaAt;
+            private readonly float areaRadius;
             public bool Engaged, Sieging;
             public double LastTick = double.NegativeInfinity;
             public HashSet<int> Units => Force.Units;
@@ -232,8 +235,11 @@ namespace WAR2D.Ai
                 reinforces = force.Kind == ForceKind.Main;
                 Target = s.At;
                 TargetOwner = o.Owner;
+                areaAt = o.At;
+                areaRadius = 0f;
                 if (s.Target != 0) { aim = Aim.Building; TargetId = s.Target; }
                 else if (s.Count > 0 && breaches) { aim = Aim.Breach; Target = o.At; }
+                else if (s.Radius > 0f && o.Owner != 0 && !o.Ally) { aim = Aim.Area; areaAt = s.At; areaRadius = s.Radius; }
                 else if (o.Kind == ObjectiveKind.DestroyBase && o.Owner != 0 && !o.Ally) aim = Aim.Base;
                 else aim = Aim.Place;
             }
@@ -252,7 +258,8 @@ namespace WAR2D.Ai
                         if (!ai.Beliefs.Knows(TargetId)) return true;
                         if (ai.Beliefs.TryGetBuilding(TargetId, out AiBuilding b)) { TargetOwner = b.OwnerId; Target = b.Anchor; }
                         return false;
-                    case Aim.Base: return !NextInBase(ai, GroupCentre(ai.View, false));
+                    case Aim.Base:
+                    case Aim.Area: return !NextInBase(ai, GroupCentre(ai.View, false));
                     case Aim.Breach: return !DestroyBaseMethod.Walled(ai, o, null);
                     default: return false;
                 }
@@ -262,6 +269,7 @@ namespace WAR2D.Ai
             {
                 targetSince = ai.Now;
                 army.Attacks++;
+                if (learns) army.MainAttackStarted(ai);
                 StartRecord(ai, Target);
                 float2 from = GroupCentre(ai.View, false);
                 army.Note(ai, $"attack ({aim}, objective {o.Id}) from {from.x:F0},{from.y:F0} with {Units.Count}, target {Target.x},{Target.y} building {TargetId != 0}");
@@ -295,14 +303,18 @@ namespace WAR2D.Ai
                 breachReached = double.NaN;
             }
 
-            /// <summary>The next building of the base's owner it believes in within <c>BaseRadius</c> of the base, nearest <paramref name="from"/>.</summary>
+            /// <summary>
+            /// The next building of the owner it believes in within the area (a Base aim: <c>BaseRadius</c> of the base; an Area
+            /// aim: the step's radius of its tile), nearest <paramref name="from"/>.
+            /// </summary>
             private bool NextInBase(AiContext ai, float2 from)
             {
-                float r2 = ai.Config.Play.BaseRadius * ai.Config.Play.BaseRadius, best = float.MaxValue;
+                float radius = aim == Aim.Area ? areaRadius : ai.Config.Play.BaseRadius;
+                float r2 = radius * radius, best = float.MaxValue;
                 bool found = false;
                 foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
                 {
-                    if (b.OwnerId != o.Owner || math.distancesq((float2)b.Anchor, (float2)o.At) > r2) continue;
+                    if (b.OwnerId != o.Owner || math.distancesq((float2)b.Anchor, (float2)areaAt) > r2) continue;
                     float d = math.distancesq((float2)b.Anchor, from);
                     if (d < best) { best = d; TargetId = b.Id; Target = b.Anchor; TargetOwner = b.OwnerId; found = true; }
                 }
@@ -327,9 +339,10 @@ namespace WAR2D.Ai
                         if (!ai.Beliefs.Knows(TargetId)) { army.Note(ai, $"target down at {Target.x},{Target.y}"); EndRecord(ai, state); return Outcome.Done; }
                         break;
                     case Aim.Base:
+                    case Aim.Area:
                         if (TargetId == 0 || !ai.Beliefs.Knows(TargetId))
                         {
-                            if (!NextInBase(ai, FrontCentre(view, state, play.ArmyRadius))) { army.Note(ai, $"base at {o.At.x},{o.At.y} gone"); EndRecord(ai, state); return Outcome.Done; }
+                            if (!NextInBase(ai, FrontCentre(view, state, play.ArmyRadius))) { army.Note(ai, $"{(aim == Aim.Area ? "area" : "base")} at {areaAt.x},{areaAt.y} gone"); EndRecord(ai, state); return Outcome.Done; }
                             army.Note(ai, $"next target {Target.x},{Target.y}");
                             targetSince = ai.Now;
                             if (Engaged) OrderGroup(ai, view, state, true);

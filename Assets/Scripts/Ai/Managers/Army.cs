@@ -119,6 +119,45 @@ namespace WAR2D.Ai
         /// <summary>Retreats because an attack lost <c>RetreatLossShare</c> of its worth at a bad trade (dev reads).</summary>
         public int BleedRetreats { get; private set; }
 
+        // ---- the idle clock (part 3 §6.1, restored by stall 2, G1) ----
+
+        /// <summary>
+        /// Seconds its army has waited for a push since its last main attack started: while a Destroy base's main force hasn't
+        /// formed (<see cref="DestroyBaseMethod.Waiting"/>), with at least <c>AttackArmySize</c> combat units, past its
+        /// <c>FirstAttackSeconds</c> and <c>AttackIntervalSeconds</c> after its last main attack; twice as fast while money
+        /// piles up and the army is twice that size. It lowers the advantage an attack wants (<see cref="IdleFactor"/>).
+        /// </summary>
+        public double Idle { get; private set; }
+
+        /// <summary>Seconds the idle clock ran in all (the bench's <c>idleArmySeconds</c>).</summary>
+        public double IdleArmySeconds { get; private set; }
+
+        private double idleTickedAt = double.NaN, lastMainAttack = double.NegativeInfinity;
+
+        /// <summary>What idling has taken off the advantage an attack wants: max(<c>IdleFloor</c>, 1 − idle / <c>IdlePatienceSeconds</c>).</summary>
+        public float IdleFactor(AiContext ai) =>
+            math.max(ai.Style.IdleFloor, 1f - (float)(Idle / math.max(1f, ai.Style.IdlePatienceSeconds)));
+
+        /// <summary>A main attack (a Destroy base's Main force) started: the idle clock starts again.</summary>
+        internal void MainAttackStarted(AiContext ai)
+        {
+            Idle = 0;
+            lastMainAttack = ai.Now;
+        }
+
+        private void TickIdle(AiContext ai, AiState state)
+        {
+            double dt = double.IsNaN(idleTickedAt) ? 0.0 : ai.Now - idleTickedAt;
+            idleTickedAt = ai.Now;
+            if (!(dt > 0.0)) return;
+            AiStyleConfig style = ai.Style;
+            int size = state.Combat.Count;
+            if (state.PlayingSeconds < style.FirstAttackSeconds || size < math.max(1, style.AttackArmySize)) return;
+            if (ai.Now - lastMainAttack < style.AttackIntervalSeconds || !DestroyBaseMethod.Waiting(ai)) return;
+            Idle += state.Banked && size >= 2 * style.AttackArmySize ? 2.0 * dt : dt;
+            IdleArmySeconds += dt;
+        }
+
         private static bool Busy(AiState state, int id) => state.Scouts.Contains(id) || state.Responding.Contains(id) || state.Tasked.Contains(id);
 
         public void Think(AiContext ai)
@@ -145,6 +184,7 @@ namespace WAR2D.Ai
 
             Defend(ai, view, state);
             if (!hasThreat) Gather(ai, view, state);
+            TickIdle(ai, state);
 
             ForceGroup returning = null;
             ForceCommander forces = ai.Brain?.Manager<ForceCommander>();

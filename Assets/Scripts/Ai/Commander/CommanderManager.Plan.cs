@@ -128,12 +128,24 @@ namespace WAR2D.Ai
             o.Checked = now;
             Plan plan = o.Plan;
             string broken = null;
+            // Stall 2 (G3): before its main force forms, a Destroy base's plan is resized to what the attack needs now (the
+            // enemy it believes in grew, or the idle clock lowered the advantage it wants), and a "stronger there" break then
+            // is no failed method: it waits for its army. A method fails for good only once its force formed and engaged.
+            bool preForm = o.Kind == ObjectiveKind.DestroyBase && Assumptions.FormStep(o) is Step form && !form.Done;
+            if (preForm && DestroyBaseMethod.Resize(ai, o))
+            {
+                dirty = true;
+                Repairs++;
+                Objective resized = o;
+                ai.Log.Add(now, AiLogKind.Repair, Name, o.Id, o.At, () => $"{resized}: resized to {Assumptions.FormStep(resized)?.Needs.Strength:0} before its force formed");
+            }
             IReadOnlyList<IAssumption> assumptions = plan.Method.Assumptions;
             if (assumptions != null)
                 for (int k = 0; k < assumptions.Count; k++)
                 {
                     IAssumption a = assumptions[k];
                     if (a.Holds(ai, o) || now < o.GraceUntil) continue;
+                    if (preForm && a == Assumptions.StrongerProjected) continue;
                     if (CanSlip(ai, AiMistake.Commit) && ai.Mistake(AiMistake.Commit, $"{o} keeps {plan.Method.Name} past {a.Name}"))
                     {
                         o.GraceUntil = now + ai.Dice.Seconds(AiMistake.Commit);

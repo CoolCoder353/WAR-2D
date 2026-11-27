@@ -873,12 +873,13 @@ public partial class MethodTests
         Assert.That(ai.Config.Commander.Methods.ContainsKey("Strike.Raid") && ai.Config.Commander.Methods.ContainsKey("Strike.Post"), Is.True);
 
         Plan raid = Method(ai, "Strike.Raid").Build(ai, o);
-        Assert.That(Shape(raid), Is.EqualTo("FormForce, Move, Attack, Move"));
+        bool area = ai.State.RegionAt((float2)far + 0.5f, 8f) >= 0; // stall 2 (G2): then the rest of its expansion
+        Assert.That(Shape(raid), Is.EqualTo(area ? "FormForce, Move, Attack, Attack, Move" : "FormForce, Move, Attack, Move"));
         AssertChained(raid);
         Assert.That(raid.Steps[0].ShareKey, Is.EqualTo(ShareKeys.Force(o.Id)));
         Assert.That(raid.Steps[0].Needs.Strength, Is.GreaterThan(0f));
         Assert.That(raid.Steps[2].Target, Is.EqualTo(id));
-        Assert.That(raid.Steps[3].At, Is.EqualTo((int2)math.floor(ai.State.Home)));
+        Assert.That(raid.Steps[raid.Steps.Count - 1].At, Is.EqualTo((int2)math.floor(ai.State.Home)));
 
         Plan post = Method(ai, "Strike.Post").Build(ai, o);
         Assert.That(Shape(post), Is.EqualTo("FormForce, Move, WaitUntil"));
@@ -1209,11 +1210,15 @@ public partial class MethodTests
         Plan p = m.Build(ai, o);
         Assert.That(Shape(p), Is.EqualTo("FormForce, Attack, WaitUntil, FormForce, Move, Attack, Attack, WaitUntil"));
         AssertChained(p);
-        Assert.That(p.Steps[0].ShareKey, Is.EqualTo(ShareKeys.ForceFor(miner)));
-        Assert.That(p.Steps[0].Needs.Strength, Is.GreaterThanOrEqualTo(1f));
-        Assert.That(p.Steps[1].ShareKey, Is.EqualTo(ShareKeys.Hit(miner)));
-        Assert.That(p.Steps[1].Target, Is.EqualTo(miner));
-        Assert.That(p.Steps[1].At, Is.EqualTo(away[0]));
+        // Stall 2 (G2): the expansion is struck as a whole (its region), with at least a threat's worth.
+        int region = ai.State.RegionAt((float2)away[0] + 0.5f, 8f);
+        Assume.That(region, Is.GreaterThanOrEqualTo(0), "the expansion's site is in a region");
+        Assert.That(p.Steps[0].ShareKey, Is.EqualTo(ShareKeys.ForceForExpansion(region)));
+        Assert.That(p.Steps[0].Needs.Strength, Is.GreaterThanOrEqualTo(ai.Config.Commander.Ambitions.Survive.ThreatMin * ai.Policy.AttackAdvantage - 0.01f));
+        Assert.That(p.Steps[1].ShareKey, Is.EqualTo(ShareKeys.HitExpansion(region)));
+        Assert.That(p.Steps[1].Target, Is.EqualTo(0), "the whole expansion");
+        Assert.That(p.Steps[1].Radius, Is.GreaterThan(0f));
+        Assert.That(p.Steps[1].At, Is.EqualTo(ai.View.Regions[region].Centre));
         Assert.That(p.Steps[3].ShareKey, Is.EqualTo(ShareKeys.Force(o.Id)), "then the main force");
         Assert.That(p.Steps[5].Target, Is.EqualTo(hq));
     }
@@ -1391,6 +1396,7 @@ public partial class MethodTests
         int2 far = world.Sites.OrderByDescending(s => math.distancesq((float2)s, (float2)home)).First();
         int hq = world.AddBuilding(world.Enemy, BuildingType.Base, far);
         int barracks = world.AddBuilding(world.Enemy, BuildingType.Barracks, far + new int2(5, 0));
+        int scout = world.AddUnit(world.Enemy, UnitType.Scout, (float2)far + new float2(-3f, -3f)); // stall 2 (G4): their army seen, small
         world.Resources = 5000f;
         world.State = GameState.Playing;
         world.SeeAll = true;
@@ -1400,7 +1406,9 @@ public partial class MethodTests
             Do = (ctx, cm) => cm.Propose(ObjectiveKind.DestroyBase, AmbitionKind.Eliminate, 1f, far, ctx.State.RegionAt((float2)far + 0.5f, 8f), owner: world.Enemy, target: hq),
         };
         AiContext ai = world.Brain.Context;
-        world.Run(8.0);
+        world.Run(1.0);
+        world.Units.RemoveAll(u => u.Id == scout); // seen, then gone: the sighting remembers it
+        world.Run(7.0);
         Objective o = c.All.Single(x => x.Kind == ObjectiveKind.DestroyBase);
         Assert.That(o.Running, Is.True);
         Assert.That(o.Plan?.Method.Name, Is.EqualTo("DestroyBase.Timing"));

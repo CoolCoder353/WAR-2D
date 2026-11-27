@@ -450,16 +450,27 @@ public partial class MethodTests
 
     // ---- Destroy base ----
 
-    /// <summary>A rig for the Destroy base methods: eight Tanks at home, their HQ at the farthest site, believed.</summary>
+    /// <summary>A rig for the Destroy base methods: eight Tanks at home, their HQ at the farthest site, believed, and a Scout of theirs seen there.</summary>
     private static (Rig r, int hq, int2 far) DestroyRig(Execs extra, int tanks, params IMethod[] methods)
     {
         Rig r = Rigged(Execs.Forces | extra, extra.HasFlag(Execs.Builder) ? 2 : 0, methods);
         Tanks(r, tanks);
         int2 far = r.World.Sites.OrderByDescending(s => math.distancesq((float2)s, r.Home)).First();
         int hq = r.World.AddBuilding(r.World.Enemy, BuildingType.Base, far);
-        r.World.Run(3.0);
+        SeeTheirArmySmall(r, far);
         Assert.That(r.Ai.Beliefs.Knows(hq), Is.True, "the enemy HQ is believed");
         return (r, hq, far);
+    }
+
+    /// <summary>
+    /// Stall 2 (G4): an army it has never seen counts as its own when an attack is sized, so a rig whose enemy has no army
+    /// shows it one Scout (seen, then gone: the sighting and the model remember it) to size its attacks small.
+    /// </summary>
+    private static void SeeTheirArmySmall(Rig r, int2 far)
+    {
+        int scout = r.World.AddUnit(r.World.Enemy, UnitType.Scout, (float2)far + new float2(-3f, -3f));
+        r.World.Run(3.0);
+        r.World.Units.RemoveAll(u => u.Id == scout);
     }
 
     private static void ProposeDestroyBase(Rig r, int2 far, int hq, bool joint = false, float strength = 0f)
@@ -669,7 +680,7 @@ public partial class MethodTests
         Tanks(r, 6);
         int2 far = r.World.Sites.OrderByDescending(s => math.distancesq((float2)s, r.Home)).First();
         int hq = r.World.AddBuilding(r.World.Enemy, BuildingType.Base, far);
-        r.World.Run(3.0);
+        SeeTheirArmySmall(r, far);
         Assert.That(r.Ai.Beliefs.Knows(hq), Is.True, "the enemy HQ is believed");
         // The raiders come in on the side away from their HQ, so the force that is leaving does not pass them.
         int2 spot = (int2)math.floor(r.Ai.State.Home) + new int2(far.x > r.HomeTile.x ? -6 : 6, 0);

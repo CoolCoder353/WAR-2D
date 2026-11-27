@@ -7,8 +7,8 @@ namespace WAR2D.Ai
 {
     /// <summary>
     /// v0.21.3 §4.3: what the Strike methods share. A Strike objective is about a target (<c>o.Target</c>, a building it
-    /// believes in, at <c>o.At</c>). A force of fast units (the Needs only count strength: the executor picks the units)
-    /// of the target's defence × <c>AttackAdvantage</c> is formed and sent.
+    /// believes in, at <c>o.At</c>). A force (fast units first; the Needs only count strength: the executor picks the units)
+    /// of the target's defence, at least a threat's worth, × <c>AttackAdvantage</c> is formed and sent.
     /// </summary>
     public abstract class StrikeMethod : MethodBase
     {
@@ -49,8 +49,16 @@ namespace WAR2D.Ai
             return defence.Value;
         }
 
-        /// <summary>The strength a strike wants: the defence × <c>AttackAdvantage</c>, at least 1.</summary>
-        protected static float Wanted(AiContext ai, Objective o) => math.max(1f, DefenceOf(ai, o) * math.max(1f, ai.Policy.AttackAdvantage));
+        /// <summary>The strength a strike wants: <see cref="Strength"/> of the target's believed defence.</summary>
+        protected static float Wanted(AiContext ai, Objective o) => Strength(ai, DefenceOf(ai, o));
+
+        /// <summary>
+        /// The strength a strike on a believed <paramref name="defence"/> wants: the defence, at least a threat's worth
+        /// (<c>Survive ThreatMin</c>: stall 2, G2, what it saw there is often nothing, and one Scout met the real defenders),
+        /// × <c>AttackAdvantage</c>.
+        /// </summary>
+        public static float Strength(AiContext ai, float defence) =>
+            math.max(defence, ai.Config.Commander.Ambitions.Survive.ThreatMin) * math.max(1f, ai.Policy.AttackAdvantage);
 
         /// <summary>The FormForce step of a strike (share key <c>Force(o.Id)</c>), at home.</summary>
         protected static Step Form(AiContext ai, Objective o, float strength) => new Step
@@ -67,8 +75,8 @@ namespace WAR2D.Ai
     }
 
     /// <summary>
-    /// Strike, Raid: <c>FormForce</c> (fast units, strength = the target's defence × <c>AttackAdvantage</c>) → <c>Move</c> to
-    /// the staging point → <c>Attack</c> the target → <c>Move</c> home.
+    /// Strike, Raid: <c>FormForce</c> (fast units first, strength <see cref="StrikeMethod.Strength"/>) → <c>Move</c> to the
+    /// staging point → <c>Attack</c> the target → <c>Attack</c> the rest of its expansion (its region, stall 2) → <c>Move</c> home.
     /// </summary>
     public sealed class StrikeRaid : StrikeMethod
     {
@@ -89,6 +97,17 @@ namespace WAR2D.Ai
                 Needs = new Needs { Seconds = math.distance((float2)stage, (float2)o.At) / ArmySpeed(ai) }, Text = $"raid {o.At.x},{o.At.y}",
             };
             int hit = Then(p, attack, move);
+            // Stall 2 (G2): then the rest of the target's expansion (every building of theirs in its region).
+            int region = ai.State.RegionAt((float2)o.At + 0.5f, 8f);
+            if (region >= 0 && region < ai.View.Regions.Length)
+            {
+                AiRegion r = ai.View.Regions[region];
+                hit = Then(p, new Step
+                {
+                    Kind = StepKind.Attack, At = (int2)r.Centre, Radius = r.Radius + 4f,
+                    Needs = new Needs { Seconds = (r.Radius + 4f) / ArmySpeed(ai) }, Text = $"clear the expansion at {r.Centre.x},{r.Centre.y}",
+                }, hit);
+            }
             Then(p, MoveTo(ai, home, "raid home"), hit);
             return p;
         }

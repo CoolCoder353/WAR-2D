@@ -13,7 +13,7 @@ namespace WAR2D.Ai
     /// <list type="bullet">
     /// <item><b>FormForce</b>: free units (in no force, not scouting or answering an alarm), nearest its spot first, up to
     /// <c>Needs.Strength</c> of fight-model value. A Raid or Post takes fast units (move speed at least <c>RaidMinSpeed</c>)
-    /// while it has any; every kind but Main and Response keeps a third of the free units home (part 3's rule); Main keeps
+    /// while they are enough for its strength (else any unit); every kind but Main and Response keeps a third of the free units home (part 3's rule); Main keeps
     /// <c>HomeGuardShare</c> home after a threat at its base (<c>HomeGuardSeconds</c>). Done once it has the strength, or
     /// once it has units and no free unit is left to take (it goes with what the pool had); it tops up meanwhile.</item>
     /// <item><b>Move</b>: the staging march to <c>At</c> (<see cref="March"/>: <c>StageShare</c>, <c>StageMinShare</c>,
@@ -284,8 +284,14 @@ namespace WAR2D.Ai
                 // Its value as the fight model counts it (Force.Value: cost × health share), so the sum is what Own would give.
                 candidates.Add((u.Id, math.distancesq(u.Position, at), math.distancesq(u.Position, gather), fast, StrengthEstimate.Of(ai.Game, u)));
             }
-            // A raid or a post takes its fast units while it has any.
-            if (fastWanted && fastCount > 0) candidates.RemoveAll(Slow);
+            // A raid or a post takes its fast units while they are enough for it (stall 2, G2: with fewer, one Scout went alone
+            // while Tanks stood by); else any unit.
+            if (fastWanted && fastCount > 0)
+            {
+                float fast = 0f;
+                foreach (var c in candidates) if (c.fast) fast += c.v;
+                if (have + fast >= wanted) candidates.RemoveAll(Slow);
+            }
             if (candidates.Count == 0) return true;
             int most = candidates.Count;
             if (main) KeepHomeGuard(ai);

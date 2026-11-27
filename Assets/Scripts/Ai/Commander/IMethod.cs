@@ -84,7 +84,9 @@ namespace WAR2D.Ai
         /// Our force will beat theirs (a plan that raises its army first: Destroy base). Until its force is formed (its
         /// <c>FormForce</c> under <c>ShareKeys.Force(o.Id)</c> not yet done: a force still forming would break the plan) it is <see cref="StrongerThere"/> with its own
         /// strength the larger of its army now and what the plan raises (<see cref="PlannedStrength"/>): it breaks when the
-        /// enemy believed there outgrows what the plan was sized for (the plan is rebuilt for the new size). Once the force is
+        /// enemy believed there outgrows what the plan was sized for (stall 2, G3: the commander resizes a Destroy base's plan
+        /// before each check while its force hasn't formed, so this break is rare, and a break then isn't a failed method). The
+        /// margin is the attack's need now (<see cref="DestroyBaseMethod.AttackFactor"/>). Once the force is
         /// formed its own strength is that force's (its units alive now: <see cref="ForceStrength"/>; its whole army now
         /// while the force can't be found), and it breaks when that over theirs falls under <c>RetreatAdvantage</c> (the
         /// retreat line): losses count, and the attack goes on above the line even under <c>AttackAdvantage</c>.
@@ -92,6 +94,28 @@ namespace WAR2D.Ai
         public static readonly IAssumption StrongerProjected = new Check("stronger there (projected)", (ai, o) => Stronger(ai, o, projected: true));
 
         private static bool Stronger(AiContext ai, Objective o, bool projected)
+        {
+            float enemy = BelievedThere(ai, o);
+            if (enemy <= ai.Config.Commander.Ambitions.Survive.ThreatMin) return true;
+            float own = StrengthEstimate.Own(ai.Game, ai.View, float2.zero, 0f);
+            if (!projected) return own >= enemy * math.max(1f, ai.Policy.AttackAdvantage);
+            Step form = FormStep(o);
+            if (form != null && form.Done)
+            {
+                float force = ForceStrength(ai, form.Handle);
+                if (!float.IsNaN(force)) own = force;
+                return own >= enemy * math.max(0f, ai.Policy.RetreatAdvantage);
+            }
+            // Stall 2 (G1): the advantage the attack wants now (part 3's need: the style's ratio, its caution, the idle clock).
+            own = math.max(own, PlannedStrength(ai, o));
+            return own >= enemy * DestroyBaseMethod.AttackFactor(ai);
+        }
+
+        /// <summary>
+        /// The enemy forces it believes in (seen within <c>EventMemorySeconds</c>) within the objective's region (its radius + 4
+        /// of the centre; else <c>DefendRadius</c> of <c>o.At</c>): what the "stronger there" checks weigh its force against.
+        /// </summary>
+        internal static float BelievedThere(AiContext ai, Objective o)
         {
             TeamView view = ai.View;
             bool region = o.Region >= 0 && o.Region < view.Regions.Length;
@@ -105,18 +129,7 @@ namespace WAR2D.Ai
                 BelievedForce f = forces[i];
                 if (view.IsEnemy(f.Owner) && ai.Now - f.LastSeen <= memory && math.distancesq(f.Centre, at) <= radius * radius) enemy += f.Strength;
             }
-            if (enemy <= ai.Config.Commander.Ambitions.Survive.ThreatMin) return true;
-            float own = StrengthEstimate.Own(ai.Game, view, float2.zero, 0f);
-            if (!projected) return own >= enemy * math.max(1f, ai.Policy.AttackAdvantage);
-            Step form = FormStep(o);
-            if (form != null && form.Done)
-            {
-                float force = ForceStrength(ai, form.Handle);
-                if (!float.IsNaN(force)) own = force;
-                return own >= enemy * math.max(0f, ai.Policy.RetreatAdvantage);
-            }
-            own = math.max(own, PlannedStrength(ai, o));
-            return own >= enemy * math.max(1f, ai.Policy.AttackAdvantage);
+            return enemy;
         }
 
         /// <summary>The plan's FormForce under <c>ShareKeys.Force(o.Id)</c> (its main force), or null.</summary>

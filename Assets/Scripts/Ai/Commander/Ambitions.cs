@@ -499,12 +499,13 @@ namespace WAR2D.Ai
             double now = ai.Now;
             int2 homeTile = (int2)math.floor(state.Home);
             Read(enemy, out BelievedBuilding hq, out bool hasHq, out int2 _, out bool _);
-            float theirs = Theirs(ai, enemy, e, out bool _);
 
+            // Stall 2 (G4): the first push waits for the style's FirstAttackSeconds of play (part 3's first attack time).
+            bool mayPush = state.PlayingSeconds >= ai.Style.FirstAttackSeconds;
             if (hasHq && value > 0f)
             {
                 int region = state.RegionAt((float2)hq.Anchor + 0.5f, 8f);
-                c.Propose(ObjectiveKind.DestroyBase, AmbitionKind.Eliminate, value, hq.Anchor, region, owner: enemy, target: hq.Id);
+                if (mayPush) c.Propose(ObjectiveKind.DestroyBase, AmbitionKind.Eliminate, value, hq.Anchor, region, owner: enemy, target: hq.Id);
                 Objective parent = null;
                 IReadOnlyList<Objective> all = c.All;
                 for (int i = 0; i < all.Count && parent == null; i++)
@@ -514,7 +515,8 @@ namespace WAR2D.Ai
                 }
                 // The Army that beats them, wanted ArmyLeadSeconds after the Destroy base started; its projected strength
                 // sizes the time: when its spare income can't raise it by then, it is wanted when it can.
-                float need = Clean(math.max(1f, theirs) * ai.Policy.AttackAdvantage);
+                // Sized as the Destroy base sizes its army (stall 2, G1 and G4): an unseen army as its own, the attack's need now.
+                float need = Clean(math.max(1f, Theirs(ai, enemy, e, out bool _, own) * DestroyBaseMethod.AttackFactor(ai)));
                 double by = parent != null ? parent.Started + e.ArmyLeadSeconds : now + e.ArmyLeadSeconds;
                 float spare = state.Income - state.Upkeep;
                 float projected = own + math.max(0f, spare) * (float)math.max(0.0, by - now);
@@ -546,7 +548,7 @@ namespace WAR2D.Ai
             if (hasHq && value > 0f) ProposeStrike(ai, c, enemy, hq, Clean(value * e.StrikeWorth));
         }
 
-        /// <summary>Strike on the enemy's least-defended expansion (a Miner away from its HQ) when its raiders beat that defence by the attack advantage.</summary>
+        /// <summary>Strike on the enemy's least-defended expansion (a Miner away from its HQ) when its raiders beat what a strike there wants (<see cref="StrikeMethod.Strength"/>: that defence, at least a threat's worth, by the attack advantage).</summary>
         private static void ProposeStrike(AiContext ai, CommanderManager c, int enemy, in BelievedBuilding hq, float value)
         {
             float raid = RaidStrength(ai);
@@ -567,7 +569,7 @@ namespace WAR2D.Ai
                 defence *= ai.Beliefs.TheirFactor(enemy, defence);
                 if (defence < least) { least = defence; target = b.Id; at = b.Anchor; }
             }
-            if (target == 0 || !(raid > least * ai.Policy.AttackAdvantage)) return;
+            if (target == 0 || !(raid > StrikeMethod.Strength(ai, least))) return;
             c.Propose(ObjectiveKind.Strike, AmbitionKind.Eliminate, value, at, ai.State.RegionAt((float2)at + 0.5f, 8f), owner: enemy, target: target, detail: "expansion");
         }
 
@@ -609,17 +611,26 @@ namespace WAR2D.Ai
         /// <summary>
         /// An enemy's believed strength at home: its army (the larger of its last sighting and its model's remembered
         /// makeup) plus <c>DefenceWeight</c> × its turrets it believes in, each as misjudged. <paramref name="known"/> is false
-        /// when it believes nothing of them at all.
+        /// when it believes nothing of them at all. An army it has never seen (no sighting, no unit in its model) counts as
+        /// <paramref name="unseenArmy"/> (stall 2, G4: sizing an attack passes its own army, an unseen enemy taken as its
+        /// equal, as the Eliminate value takes one it knows nothing of; the value itself passes 0).
         /// </summary>
-        internal static float Theirs(AiContext ai, int owner, AiEliminateConfig e, out bool known)
+        internal static float Theirs(AiContext ai, int owner, AiEliminateConfig e, out bool known, float unseenArmy = 0f)
         {
             known = false;
             float army = 0f;
-            if (ai.Beliefs.TryGetArmy(owner, out ArmySighting s)) { army = StrengthEstimate.Of(ai.Game, s); known = true; }
+            bool seen = false;
+            if (ai.Beliefs.TryGetArmy(owner, out ArmySighting s)) { army = StrengthEstimate.Of(ai.Game, s); known = seen = true; }
             float makeup = 0f;
-            foreach (KeyValuePair<UnitType, float> m in ai.Beliefs.MakeupOf(owner)) makeup += m.Value * StrengthEstimate.Value(ai.Game, m.Key);
+            foreach (KeyValuePair<UnitType, float> m in ai.Beliefs.MakeupOf(owner))
+            {
+                float worth = m.Value * StrengthEstimate.Value(ai.Game, m.Key);
+                makeup += worth;
+                if (worth > 0f) seen = true;
+            }
             if (ai.Board.Models.ContainsKey(owner)) known = true;
             army = math.max(army, makeup);
+            if (!seen) army = math.max(0f, unseenArmy);
             float defence = 0f;
             foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
             {
