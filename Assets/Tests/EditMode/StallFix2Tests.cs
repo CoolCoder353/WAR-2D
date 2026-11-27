@@ -67,12 +67,15 @@ public class StallFix2Tests
 
     /// <summary>
     /// The advantage an attack wants is <c>AttackAdvantage × AttackRatioScale × Caution × idle factor</c> (part 3's
-    /// <c>ArmyManager.Need</c>): a Rusher (ratio 0.8) wants 1.04 × their 500, not 1.3 ×, and a cautious one twice that.
+    /// <c>ArmyManager.Need</c>): a Rusher (ratio 0.8) wants 1.04, not 1.3, and a cautious one twice that. It is a fight-model
+    /// advantage (review I2: the square law, (own / theirs)² for like armies), so the worth it needs is their 500 × √ of it.
     /// </summary>
     [Test]
     public void AnAttacksNeedIsTheStylesRatioTimesItsCaution()
     {
         var (world, ai) = Brain(AiStyle.Rusher);
+        world.Units.RemoveAll(u => u.OwnerId == world.Ai && u.Type != UnitType.Builder);
+        Units(world, world.Ai, UnitType.Tank, 10, ai.State.Home + new float2(4f, 4f)); // like armies
         int2 at = FarSite(world, ai);
         int hq = world.AddBuilding(world.Enemy, BuildingType.Base, at);
         Units(world, world.Enemy, UnitType.Tank, 10, (float2)at + new float2(6f, 6f));
@@ -80,12 +83,13 @@ public class StallFix2Tests
         world.Run(3.0);
         Objective o = DestroyBase(ai, world.Enemy, at, hq);
         float theirs = 10 * StrengthEstimate.Value(ai.Game, UnitType.Tank);
-        float want = theirs * ai.Policy.AttackAdvantage * ai.Style.AttackRatioScale;
-        Assert.That(DestroyBaseMethod.Needed(ai, o), Is.EqualTo(want).Within(want * 0.02f), "AttackAdvantage × the style's AttackRatioScale (no parity floor)");
+        float factor = ai.Policy.AttackAdvantage * ai.Style.AttackRatioScale;
+        float want = theirs * math.sqrt(factor);
+        Assert.That(DestroyBaseMethod.Needed(ai, o), Is.EqualTo(want).Within(want * 0.02f), "AttackAdvantage × the style's AttackRatioScale (no parity floor), on the square law");
 
         ArmyManager army = world.Brain.Manager<ArmyManager>();
         typeof(ArmyManager).GetProperty(nameof(ArmyManager.Caution)).SetValue(army, 2f);
-        Assert.That(DestroyBaseMethod.Needed(ai, o), Is.EqualTo(2f * want).Within(want * 0.04f), "its caution (learned from its trades) scales it");
+        Assert.That(DestroyBaseMethod.Needed(ai, o), Is.EqualTo(theirs * math.sqrt(2f * factor)).Within(want * 0.04f), "its caution (learned from its trades) scales it");
     }
 
     /// <summary>

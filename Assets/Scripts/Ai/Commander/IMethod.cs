@@ -82,14 +82,12 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Our force will beat theirs (a plan that raises its army first: Destroy base). Until its force is formed (its
-        /// <c>FormForce</c> under <c>ShareKeys.Force(o.Id)</c> not yet done: a force still forming would break the plan) it is <see cref="StrongerThere"/> with its own
-        /// strength the larger of its army now and what the plan raises (<see cref="PlannedStrength"/>): it breaks when the
-        /// enemy believed there outgrows what the plan was sized for (stall 2, G3: the commander resizes a Destroy base's plan
-        /// before each check while its force hasn't formed, so this break is rare, and a break then isn't a failed method). The
-        /// margin is the attack's need now (<see cref="DestroyBaseMethod.AttackFactor"/>). Once the force is
-        /// formed its own strength is that force's (its units alive now: <see cref="ForceStrength"/>; its whole army now
-        /// while the force can't be found), and it breaks when that over theirs falls under <c>RetreatAdvantage</c> (the
-        /// retreat line): losses count, and the attack goes on above the line even under <c>AttackAdvantage</c>.
+        /// <c>FormForce</c> under <c>ShareKeys.Force(o.Id)</c> not yet done) it holds: the commander resizes a Destroy base's
+        /// plan to what the attack needs before each check then (stall 2, G3), and its army wait is the go/no-go (review M3:
+        /// the check before forming decided nothing). Once the force is formed its own strength is that force's (its units
+        /// alive now: <see cref="ForceStrength"/>; its whole army now while the force can't be found), and it breaks when
+        /// that over the enemy believed there falls under <c>RetreatAdvantage</c> (the retreat line): losses count, and the
+        /// attack goes on above the line even under <c>AttackAdvantage</c>.
         /// </summary>
         public static readonly IAssumption StrongerProjected = new Check("stronger there (projected)", (ai, o) => Stronger(ai, o, projected: true));
 
@@ -100,15 +98,10 @@ namespace WAR2D.Ai
             float own = StrengthEstimate.Own(ai.Game, ai.View, float2.zero, 0f);
             if (!projected) return own >= enemy * math.max(1f, ai.Policy.AttackAdvantage);
             Step form = FormStep(o);
-            if (form != null && form.Done)
-            {
-                float force = ForceStrength(ai, form.Handle);
-                if (!float.IsNaN(force)) own = force;
-                return own >= enemy * math.max(0f, ai.Policy.RetreatAdvantage);
-            }
-            // Stall 2 (G1): the advantage the attack wants now (part 3's need: the style's ratio, its caution, the idle clock).
-            own = math.max(own, PlannedStrength(ai, o));
-            return own >= enemy * DestroyBaseMethod.AttackFactor(ai);
+            if (form == null || !form.Done) return true;
+            float force = ForceStrength(ai, form.Handle);
+            if (!float.IsNaN(force)) own = force;
+            return own >= enemy * math.max(0f, ai.Policy.RetreatAdvantage);
         }
 
         /// <summary>
@@ -159,29 +152,6 @@ namespace WAR2D.Ai
                 return sum;
             }
             return float.NaN;
-        }
-
-        /// <summary>
-        /// The strength a plan is raising for its objective: its FormForce under <c>ShareKeys.Force(o.Id)</c>, or the running
-        /// Army objective whose parent it is, whichever is more (0: neither).
-        /// </summary>
-        public static float PlannedStrength(AiContext ai, Objective o)
-        {
-            float planned = 0f;
-            if (o.Plan != null)
-            {
-                long key = ShareKeys.Force(o.Id);
-                foreach (Step s in o.Plan.Steps)
-                    if (s.Kind == StepKind.FormForce && s.ShareKey == key) planned = math.max(planned, s.Needs.Strength);
-            }
-            IReadOnlyList<Objective> all = ai.Commander?.All;
-            if (all != null && o.Id != 0)
-                for (int i = 0; i < all.Count; i++)
-                {
-                    Objective c = all[i];
-                    if (c.Running && c.Kind == ObjectiveKind.Army && c.Parent == o.Id) planned = math.max(planned, c.Strength);
-                }
-            return planned;
         }
 
         /// <summary>

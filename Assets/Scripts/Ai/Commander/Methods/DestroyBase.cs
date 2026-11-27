@@ -43,19 +43,21 @@ namespace WAR2D.Ai
         // ---- the army ----
 
         /// <summary>
-        /// The strength the attack needs: the enemy's believed strength at home (Eliminate's reading, an army it has never seen
-        /// taken as its own army's equal: stall 2, G4), and at least the enemy forces believed at the target
-        /// (<see cref="WAR2D.Ai.Assumptions.BelievedThere"/>, what <c>StrongerProjected</c> weighs it against), × the advantage the attack
-        /// wants now (<see cref="AttackFactor"/>) × what its attack memory asks there (<see cref="AttackMemory.Need"/>:
-        /// <c>FailedRaise</c> per failure from the side it attacks from, the side <see cref="GatherPoint"/> picks), at least 1
-        /// (and at least <c>o.Strength</c> when the objective names one).
+        /// The strength (worth) its army needs for the attack: the worth at which part 3's fight model
+        /// (<see cref="WorthFor"/>: Lanchester's square law) gives its army the advantage the attack wants now
+        /// (<see cref="AttackFactor"/>) × what its attack memory asks there (<see cref="AttackMemory.Need"/>: <c>FailedRaise</c> per
+        /// failure from the side it attacks from, the side <see cref="GatherPoint"/> picks) over the enemy's believed strength
+        /// at home (Eliminate's reading, an army it has never seen taken as its own army's equal: stall 2, G4 and review I3),
+        /// and at least the enemy forces believed at the target (<see cref="WAR2D.Ai.Assumptions.BelievedThere"/>), at least 1
+        /// (and at least <c>o.Strength</c> when the objective names one). It is the go/no-go bar of the army wait and the
+        /// size its child Army is asked for; the force that goes is its whole free army (review I1).
         /// </summary>
         public static float Needed(AiContext ai, Objective o)
         {
             float own = StrengthEstimate.Own(ai.Game, ai.View, float2.zero, 0f);
             float theirs = Ambitions.Theirs(ai, o.Owner, ai.Config.Commander.Ambitions.Eliminate, out bool _, own);
             theirs = math.max(theirs, WAR2D.Ai.Assumptions.BelievedThere(ai, o));
-            float need = theirs * AttackFactor(ai);
+            float want = AttackFactor(ai);
             AttackMemory memory = MemoryOf(ai);
             if (memory != null)
             {
@@ -65,18 +67,40 @@ namespace WAR2D.Ai
                 {
                     int side = AttackMemory.Sector(from, to);
                     int other = memory.PreferredSector(region, side);
-                    need *= memory.Need(region, other >= 0 ? other : side, ai.Config.Commander);
+                    want *= memory.Need(region, other >= 0 ? other : side, ai.Config.Commander);
                 }
             }
-            need = math.max(need, o.Strength);
+            float need = math.max(WorthFor(ai, o.Owner, theirs, want), o.Strength);
             return math.isfinite(need) ? math.max(1f, need) : 1f;
+        }
+
+        /// <summary>
+        /// Review I2: the worth its army needs for part 3's fight-model advantage (<see cref="FightModel.Advantage"/>,
+        /// Lanchester's square law, as part 3's <c>TryStartAttack</c> compared its need to) to reach <paramref name="want"/>
+        /// over <paramref name="owner"/>'s army believed worth <paramref name="theirs"/>. The model weighs its army's mix against
+        /// theirs (its makeup as believed; its own army's when it has seen none of their fighting units), that army scaled to
+        /// <paramref name="theirs"/> (their defence and the forces believed at the target count as more of it); the advantage
+        /// grows as the square of a side's size, so the need is its own worth × √(want / advantage now): about
+        /// theirs × √want for like armies. With no army of its own, or nothing of theirs that fights, theirs × √want.
+        /// </summary>
+        public static float WorthFor(AiContext ai, int owner, float theirs, float want)
+        {
+            if (!(theirs > 0f) || !(want > 0f)) return 0f;
+            float root = math.sqrt(want);
+            Force ours = AiForces.Own(ai);
+            Force army = Ambitions.ArmySeen(ai, owner) ? AiForces.EnemyArmy(ai, owner) : ours;
+            if (ours.Empty || army.Empty || !(army.Value > 0f)) return theirs * root;
+            float advantage = FightModel.Advantage(ours, army, ai.Policy.RangeWeight);
+            if (!(advantage > 0f) || !math.isfinite(advantage)) return theirs * root;
+            return ours.Value * (theirs / army.Value) * math.sqrt(want / advantage);
         }
 
         /// <summary>
         /// The advantage an attack wants now (stall 2, G1: part 3's <c>ArmyManager.Need</c>): <c>AttackAdvantage</c> × the
         /// style's <c>AttackRatioScale</c> × its <c>Caution</c> (raised by bad trades, lowered by good ones) × its idle factor
         /// (<see cref="ArmyManager.IdleFactor"/>: down to <c>IdleFloor</c> of itself the longer its army waits for a push).
-        /// No floor at parity: a style and an idle army may attack an equal.
+        /// No floor at parity: a style and an idle army may attack an equal. A fight-model advantage (the square law), as part
+        /// 3 compared it (review I2; <see cref="WorthFor"/>).
         /// </summary>
         public static float AttackFactor(AiContext ai)
         {
@@ -85,34 +109,83 @@ namespace WAR2D.Ai
             return math.isfinite(f) && f > 0f ? f : math.max(0.1f, ai.Policy.AttackAdvantage);
         }
 
-        /// <summary>True while a Destroy base runs whose main force hasn't formed yet (its army is waiting for the push: the idle clock runs).</summary>
-        public static bool Waiting(AiContext ai)
+        /// <summary>
+        /// Its free army for an attack (part 3's <c>CountArmy</c>): its fighting units not scouting, not answering an alarm and
+        /// in no force or attack but this objective's own main force and its forces whose work is done (a Starve strike's:
+        /// <see cref="ForceCommander.DoneWith"/>; the main force takes them). Returns their worth; <paramref name="count"/> is
+        /// how many.
+        /// </summary>
+        public static float Free(AiContext ai, Objective o, out int count)
+        {
+            count = 0;
+            float worth = 0f;
+            AiState state = ai.State;
+            ForceCommander forces = ai.Brain?.Manager<ForceCommander>();
+            foreach (int i in state.Combat)
+            {
+                AiUnit u = ai.View.OwnUnits[i];
+                if (state.Scouts.Contains(u.Id) || state.Responding.Contains(u.Id)) continue;
+                ForceGroup f = forces?.Of(u.Id);
+                if (f != null ? f.Objective != o.Id || (f.Kind != ForceKind.Main && !ForceCommander.DoneWith(o, f)) : state.Tasked.Contains(u.Id)) continue;
+                count++;
+                worth += StrengthEstimate.Of(ai.Game, u);
+            }
+            return worth;
+        }
+
+        /// <summary>
+        /// True while a Destroy base runs whose plan has reached its army wait (the WaitUntil its main FormForce follows): its
+        /// army is waiting for the push, so the idle clock runs. Not while a Starve plan's expansion strikes run first (review
+        /// M1), nor once the wait has passed.
+        /// </summary>
+        public static bool Waiting(AiContext ai) => WaitingOne(ai) != null;
+
+        /// <summary>The first Destroy base that is <see cref="Waiting"/> at its army wait, or null.</summary>
+        public static Objective WaitingOne(AiContext ai)
         {
             IReadOnlyList<Objective> all = ai.Commander?.All;
-            if (all == null) return false;
+            if (all == null) return null;
             for (int i = 0; i < all.Count; i++)
             {
                 Objective o = all[i];
                 if (!o.Running || o.Kind != ObjectiveKind.DestroyBase || o.Plan == null) continue;
-                Step form = WAR2D.Ai.Assumptions.FormStep(o);
-                if (form != null && !form.Done && form.State != StepState.Running) return true;
+                Step wait = ArmyWaitOf(o);
+                if (wait != null && (wait.State == StepState.Due || wait.State == StepState.Running)) return o;
             }
-            return false;
+            return null;
         }
+
+        /// <summary>The army wait of a Destroy base's plan (the WaitUntil its main FormForce follows), or null.</summary>
+        public static Step ArmyWaitOf(Objective o)
+        {
+            Step form = WAR2D.Ai.Assumptions.FormStep(o);
+            if (form == null || form.After < 0 || form.After >= o.Plan.Steps.Count) return null;
+            Step wait = o.Plan.Steps[form.After];
+            return wait.Kind == StepKind.WaitUntil ? wait : null;
+        }
+
+        /// <summary>
+        /// Review M2: a technical tolerance, not a balance number: a size within this share of the plan's is no new size (the
+        /// idle clock and its own army move what the attack needs a little every think, and each resize refits the projection).
+        /// </summary>
+        public const float ResizeShare = 0.02f;
 
         /// <summary>
         /// Stall 2 (G3): before its main force forms, a plan follows what the attack needs now (<see cref="Needed"/>: the enemy
         /// it believes in grows, the idle clock lowers the advantage it wants): its FormForce and the steps after it that hold
-        /// the force's strength take the new strength, and its army wait and child Army follow. Returns true when it changed.
-        /// A plan whose force formed keeps its size (the retreat line judges it then).
+        /// the force's strength take the new strength, and its child Army follows. Once its army wait has passed
+        /// (<paramref name="passed"/>: it passes now) the force is its whole free army (<see cref="Free"/>), never less (review
+        /// I1: the idle clock and caution lower only the go/no-go bar, as in part 3). Returns true when the size changed by
+        /// more than <see cref="ResizeShare"/>. A plan whose force formed keeps its size (the retreat line judges it then).
         /// </summary>
-        public static bool Resize(AiContext ai, Objective o)
+        public static bool Resize(AiContext ai, Objective o, bool passed = false)
         {
             if (o.Kind != ObjectiveKind.DestroyBase || o.Plan == null) return false;
             Step form = WAR2D.Ai.Assumptions.FormStep(o);
             if (form == null || form.Done) return false;
-            float now = Needed(ai, o), was = form.Needs.Strength;
-            if (math.abs(now - was) <= 0.5f) return false;
+            float need = Needed(ai, o), now = need, was = form.Needs.Strength;
+            if (passed || (ArmyWaitOf(o)?.Done ?? false)) now = math.max(now, Free(ai, o, out _));
+            if (math.abs(now - was) <= ResizeShare * math.max(1f, was)) return false;
             int index = o.Plan.Steps.IndexOf(form);
             for (int i = index; i < o.Plan.Steps.Count; i++)
             {
@@ -120,7 +193,7 @@ namespace WAR2D.Ai
                 if (s.Needs.Strength == was) s.Needs.Strength = now;
             }
             form.Text = $"main force of {now:0}";
-            ProposeArmy(ai, o, now, ArmyBy(ai, o, now));
+            ProposeArmy(ai, o, need, ArmyBy(ai, o, need));
             return true;
         }
 
@@ -147,10 +220,17 @@ namespace WAR2D.Ai
         public static void ProposeArmy(AiContext ai, Objective o, float needed, double by) =>
             ai.Commander?.Propose(ObjectiveKind.Army, o.Ambition, o.Value, o.At, owner: o.Owner, strength: needed, by: by, parent: o.Id, detail: "for destroy base");
 
+        private static int FreeCount(AiContext ai, Objective o)
+        {
+            Free(ai, o, out int n);
+            return n;
+        }
+
         /// <summary>
         /// The army wait: done once its own army's strength is at least what the attack needs now (<see cref="Needed"/>,
-        /// recomputed at each check, so it follows what it learns of them); while not, it refreshes the child Army's proposal
-        /// at that size. It takes no time of its own: the FormForce after it is fitted where the projection has the strength
+        /// recomputed at each check, so it follows what it learns of them) and it has the style's <c>AttackArmySize</c> free
+        /// fighting units (<see cref="Free"/>; part 3's <c>TryStartAttack</c>, review I3); while not, it refreshes the child
+        /// Army's proposal at that size. As it passes, the FormForce is resized to the whole free army (review I1). It takes no time of its own: the FormForce after it is fitted where the projection has the strength
         /// (the child Army's production is fitted first).
         /// </summary>
         protected static Step ArmyWait(AiContext ai, Objective o, float needed) => new Step
@@ -159,9 +239,9 @@ namespace WAR2D.Ai
             Until = ctx =>
             {
                 float now = Needed(ctx, o);
-                if (StrengthEstimate.Own(ctx.Game, ctx.View, float2.zero, 0f) >= now)
+                if (StrengthEstimate.Own(ctx.Game, ctx.View, float2.zero, 0f) >= now && FreeCount(ctx, o) >= math.max(1, ctx.Style.AttackArmySize))
                 {
-                    Resize(ctx, o); // the force forms at what the attack needs now
+                    Resize(ctx, o, passed: true); // the force is its whole free army (review I1)
                     return true;
                 }
                 ProposeArmy(ctx, o, now, ArmyBy(ctx, o, now));

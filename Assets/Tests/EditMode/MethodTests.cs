@@ -1396,7 +1396,7 @@ public partial class MethodTests
         int2 far = world.Sites.OrderByDescending(s => math.distancesq((float2)s, (float2)home)).First();
         int hq = world.AddBuilding(world.Enemy, BuildingType.Base, far);
         int barracks = world.AddBuilding(world.Enemy, BuildingType.Barracks, far + new int2(5, 0));
-        int scout = world.AddUnit(world.Enemy, UnitType.Scout, (float2)far + new float2(-3f, -3f)); // stall 2 (G4): their army seen, small
+        int scout = world.AddUnit(world.Enemy, UnitType.Tank, (float2)far + new float2(-3f, -3f)); // stall 2 (G4): their army seen, small (review I3: a Tank, not a Scout)
         world.Resources = 5000f;
         world.State = GameState.Playing;
         world.SeeAll = true;

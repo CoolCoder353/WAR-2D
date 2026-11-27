@@ -450,7 +450,10 @@ public partial class MethodTests
 
     // ---- Destroy base ----
 
-    /// <summary>A rig for the Destroy base methods: eight Tanks at home, their HQ at the farthest site, believed, and a Scout of theirs seen there.</summary>
+    /// <summary>
+    /// A rig for the Destroy base methods: <paramref name="tanks"/> Tanks at home (a push waits for the style's AttackArmySize
+    /// free units, review I3: twelve for Balanced), their HQ at the farthest site, believed, and a Tank of theirs seen there.
+    /// </summary>
     private static (Rig r, int hq, int2 far) DestroyRig(Execs extra, int tanks, params IMethod[] methods)
     {
         Rig r = Rigged(Execs.Forces | extra, extra.HasFlag(Execs.Builder) ? 2 : 0, methods);
@@ -464,11 +467,12 @@ public partial class MethodTests
 
     /// <summary>
     /// Stall 2 (G4): an army it has never seen counts as its own when an attack is sized, so a rig whose enemy has no army
-    /// shows it one Scout (seen, then gone: the sighting and the model remember it) to size its attacks small.
+    /// shows it one Tank (seen, then gone: the sighting and the model remember it) to size its attacks small (review I3: a
+    /// Scout or Builders alone are no army seen).
     /// </summary>
     private static void SeeTheirArmySmall(Rig r, int2 far)
     {
-        int scout = r.World.AddUnit(r.World.Enemy, UnitType.Scout, (float2)far + new float2(-3f, -3f));
+        int scout = r.World.AddUnit(r.World.Enemy, UnitType.Tank, (float2)far + new float2(-3f, -3f));
         r.World.Run(3.0);
         r.World.Units.RemoveAll(u => u.Id == scout);
     }
@@ -486,7 +490,7 @@ public partial class MethodTests
     public void DestroyBaseTimingRunsToDoneAndTheirBaseIsGone()
     {
         // Form, gather, attack the HQ, then the rest of the base. Their buildings fall when a Tank of ours is beside them.
-        var (r, hq, far) = DestroyRig(Execs.None, 8, new DestroyBaseTiming());
+        var (r, hq, far) = DestroyRig(Execs.None, 12, new DestroyBaseTiming());
         r.World.AddBuilding(r.World.Enemy, BuildingType.Barracks, far + new int2(5, 0));
         ProposeDestroyBase(r, far, hq);
         Objective o = RunToDone(r, ObjectiveKind.DestroyBase, () => Raze(r.World, r.World.Enemy));
@@ -501,7 +505,7 @@ public partial class MethodTests
     [Test]
     public void DestroyBaseStarveRunsToDoneStrikingTheExpansionThenTheBase()
     {
-        var (r, hq, far) = DestroyRig(Execs.None, 8, new DestroyBaseStarve());
+        var (r, hq, far) = DestroyRig(Execs.None, 12, new DestroyBaseStarve());
         float baseR = r.Ai.Config.Play.BaseRadius;
         int2 away = r.World.Sites.Where(s => math.distance((float2)s, (float2)far) > baseR + 4f && math.distance((float2)s, r.Home) > baseR + 4f)
             .OrderBy(s => math.distance((float2)s, r.Home)).FirstOrDefault();
@@ -527,7 +531,7 @@ public partial class MethodTests
         TeamBoard.Clear();
         try
         {
-            var (r, hq, far) = DestroyRig(Execs.None, 8, new DestroyBaseJoint());
+            var (r, hq, far) = DestroyRig(Execs.None, 12, new DestroyBaseJoint());
             int mate = r.World.AddPlayer(9, 0);
             r.World.SharesWithAi.Add(mate);
             r.World.Run(1.0);
@@ -559,7 +563,12 @@ public partial class MethodTests
         // Siege waits for the Breach capability (Capability.Tech: a producer, then breaching units), gathers short of the wall
         // and attacks it. The sandbox has no digging: the ring of walls falls once a unit of ours is near it, and their HQ
         // once one is beside it.
-        var (r, _, _) = DestroyRig(Execs.Builder | Execs.Production, 8, new DestroyBaseSiege(), new CapabilityTech());
+        // One Tank and a push of one (AttackArmySize 1): the army wait passes once production has made the rest, and the whole
+        // free army goes (review I1). In this sandbox units walk through walls and the gathering point (BreachStage short of
+        // the wall) falls inside the ring: a force formed at once from twelve Tanks, or from two and a slow Digger, went in
+        // and found the way open without standing at the wall, which this test is about.
+        var (r, _, _) = DestroyRig(Execs.Builder | Execs.Production, 1, new DestroyBaseSiege(), new CapabilityTech());
+        r.Ai.Style.AttackArmySize = 1;
         r.World.Buildings.RemoveAll(b => b.OwnerId == r.World.Enemy); // the rig's HQ at the far site: the siege has its own
         r.World.Run(2.0);
         int2 home = r.HomeTile;
@@ -672,12 +681,13 @@ public partial class MethodTests
     [Test]
     public void DefendRecallRunsToDoneWithTheMainForceBroughtHome()
     {
-        // A Destroy base's Main force (all six Tanks) is on its way; raiders come into the base (eight Tanks, after the force
-        // was formed). Respond isn't in the library, and Recall applies only when a response can't be gathered (it can't: the
+        // A Destroy base's Main force (all twelve Tanks: a push waits for AttackArmySize free units and takes its whole free
+        // army, review I1 and I3) is on its way; raiders come into the base (twelve Tanks, after the force was formed: more
+        // than the force at home could answer, so the Recall applies). Respond isn't in the library, and Recall applies only when a response can't be gathered (it can't: the
         // Tanks are all in the force). The Recall takes the force over, attacks the raiders (they die when a Tank is beside
         // them) and holds until the base is clear; the Destroy base waited meanwhile with no failure.
         Rig r = Rigged(Execs.Forces, 0, new DestroyBaseTiming(), new DefendRecall());
-        Tanks(r, 6);
+        Tanks(r, 12);
         int2 far = r.World.Sites.OrderByDescending(s => math.distancesq((float2)s, r.Home)).First();
         int hq = r.World.AddBuilding(r.World.Enemy, BuildingType.Base, far);
         SeeTheirArmySmall(r, far);
@@ -685,7 +695,7 @@ public partial class MethodTests
         // The raiders come in on the side away from their HQ, so the force that is leaving does not pass them.
         int2 spot = (int2)math.floor(r.Ai.State.Home) + new int2(far.x > r.HomeTile.x ? -6 : 6, 0);
         int region = r.Ai.State.RegionAt((float2)spot + 0.5f);
-        float all = 5.5f * StrengthEstimate.Value(r.World.Game, UnitType.Tank); // more than five Tanks are worth: the force takes all six
+        float all = 11.5f * StrengthEstimate.Value(r.World.Game, UnitType.Tank); // more than eleven Tanks are worth: the force takes all twelve
         bool raided = false, taken = false;
         r.C.Ambitions = new FakeAmbitions
         {
@@ -704,7 +714,7 @@ public partial class MethodTests
             Step form = attack?.Plan?.Steps.FirstOrDefault(s => s.Kind == StepKind.FormForce);
             if (!raided && form != null && form.Done)
             {
-                for (int i = 0; i < 8; i++) r.World.AddUnit(r.World.Enemy, UnitType.Tank, (float2)spot + new float2(i % 4, i / 4));
+                for (int i = 0; i < 12; i++) r.World.AddUnit(r.World.Enemy, UnitType.Tank, (float2)spot + new float2(i % 4, i / 4));
                 raided = true;
             }
             Objective defend = r.C.Find(ObjectiveKind.Defend);

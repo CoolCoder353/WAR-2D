@@ -184,14 +184,39 @@ namespace WAR2D.Ai
             if (f.Units.Count == 0 && form.Done) { why = "no units left"; return true; }
             // A force carried over a method switch (KeepDone) becomes the new method's kind (a Raid's force for a Post).
             f.Kind = KindFor(owner, form);
-            bool later = false, used = false;
+            bool later = false;
             for (int i = index + 1; i < plan.Steps.Count; i++)
             {
                 Step s = plan.Steps[i];
                 if (s.Kind == StepKind.FormForce && (s.Done || s.State == StepState.Running)) later = true;
-                else if ((s.Kind == StepKind.Move || s.Kind == StepKind.Attack) && !s.Done && ForceIdOf(owner, s) == f.Id) used = true;
             }
-            if (later && !used) { why = "a later force of its plan took over"; return true; }
+            if (later && !Used(owner, f, index)) { why = "a later force of its plan took over"; return true; }
+            return false;
+        }
+
+        /// <summary>True when a Move or Attack of <paramref name="o"/>'s plan after its FormForce at <paramref name="index"/> that isn't done drives <paramref name="f"/>.</summary>
+        private static bool Used(Objective o, ForceGroup f, int index)
+        {
+            Plan plan = o.Plan;
+            for (int i = index + 1; i < plan.Steps.Count; i++)
+            {
+                Step s = plan.Steps[i];
+                if ((s.Kind == StepKind.Move || s.Kind == StepKind.Attack) && !s.Done && ForceIdOf(o, s) == f.Id) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Review I1: true when <paramref name="f"/> is a force of <paramref name="o"/>'s (a Starve method's expansion strike)
+        /// whose work is done (formed, no step left that drives it) and no Recall holds: its units are free for the
+        /// objective's main force (it is let go once that forms).
+        /// </summary>
+        internal static bool DoneWith(Objective o, ForceGroup f)
+        {
+            if (o?.Plan == null || f == null || f.Objective != o.Id || f.TakenBy != 0 || f.Kind == ForceKind.Main) return false;
+            Plan plan = o.Plan;
+            for (int i = 0; i < plan.Steps.Count; i++)
+                if (plan.Steps[i].Kind == StepKind.FormForce && plan.Steps[i].Handle == f.Id) return plan.Steps[i].Done && !Used(o, f, i);
             return false;
         }
 
@@ -218,7 +243,7 @@ namespace WAR2D.Ai
             f.Wanted = wanted;
             f.DrivenAt = ai.Now;
             int before = f.Units.Count;
-            bool spent = Fill(ai, f, (float2)s.At + 0.5f, wanted);
+            bool spent = Fill(ai, f, (float2)s.At + 0.5f, wanted, o);
             f.Strength = AiForces.Own(ai, f.Units).Value;
             foreach (int id in f.Units) ai.State.Tasked.Add(id);
             if (f.Units.Count != before) f.SquadDirty = true;
@@ -259,9 +284,10 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Adds free units to a force, nearest <paramref name="at"/> first, until it has <paramref name="wanted"/>; true when
-        /// the pool is spent (no free unit it may take is left).
+        /// the pool is spent (no free unit it may take is left). A main force also takes the units of its objective's forces
+        /// whose work is done (<see cref="DoneWith"/>: a Starve strike's, review I1: its whole free army goes).
         /// </summary>
-        private bool Fill(AiContext ai, ForceGroup f, float2 at, float wanted)
+        private bool Fill(AiContext ai, ForceGroup f, float2 at, float wanted, Objective o = null)
         {
             AiState state = ai.State;
             TeamView view = ai.View;
@@ -277,7 +303,9 @@ namespace WAR2D.Ai
             {
                 AiUnit u = view.OwnUnits[i];
                 if (!main && (u.Type == UnitType.Bomber || u.Type == UnitType.Digger)) continue;
-                if (state.Scouts.Contains(u.Id) || state.Responding.Contains(u.Id) || state.Tasked.Contains(u.Id) || Of(u.Id) != null) continue;
+                if (state.Scouts.Contains(u.Id) || state.Responding.Contains(u.Id)) continue;
+                ForceGroup other = Of(u.Id);
+                if (other != null ? !(main && other != f && DoneWith(o, other)) : state.Tasked.Contains(u.Id)) continue;
                 UnitConfig c = state.UnitOf(u.Type);
                 bool fast = c != null && c.MoveSpeed >= minSpeed;
                 if (fast) fastCount++;
@@ -307,6 +335,7 @@ namespace WAR2D.Ai
             foreach (var c in candidates)
             {
                 if (have >= wanted || added >= most) break;
+                Of(c.id)?.Units.Remove(c.id); // from its objective's done strike force
                 f.Units.Add(c.id);
                 added++;
                 have += c.v;

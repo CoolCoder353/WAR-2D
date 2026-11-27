@@ -321,8 +321,9 @@ public class CommanderTests
         world.AddBuilding(world.Enemy, BuildingType.Barracks, site + new int2(8, 0));
         world.AddBuilding(world.Enemy, BuildingType.Miner, site + new int2(6, 6));
         for (int i = 0; i < 16; i++) world.AddUnit(world.Ai, UnitType.Tank, ai.State.Home + new float2(8f + i % 4, i / 4));
-        // Stall 2 (G4): a Scout of theirs, seen then gone, shows their army small; the first push waits for FirstAttackSeconds.
-        int scout = world.AddUnit(world.Enemy, UnitType.Scout, (float2)site + new float2(-3f, -3f));
+        // Stall 2 (G4): a Tank of theirs, seen then gone, shows their army small (review I3: a Scout alone is no army seen); the
+        // first push waits for FirstAttackSeconds.
+        int scout = world.AddUnit(world.Enemy, UnitType.Tank, (float2)site + new float2(-3f, -3f));
         world.Run(1.0);
         world.Units.RemoveAll(u => u.Id == scout);
         ForceCommander forces = world.Brain.Manager<ForceCommander>();

@@ -525,8 +525,12 @@ namespace WAR2D.Ai
                 }
                 // The Army that beats them, wanted ArmyLeadSeconds after the Destroy base started; its projected strength
                 // sizes the time: when its spare income can't raise it by then, it is wanted when it can.
-                // Sized as the Destroy base sizes its army (stall 2, G1 and G4): an unseen army as its own, the attack's need now.
-                float need = Clean(math.max(1f, Theirs(ai, enemy, e, out bool _, own) * DestroyBaseMethod.AttackFactor(ai)));
+                // Sized as the Destroy base sizes its army (stall 2, G1 and G4; review I2: part 3's fight-model advantage), but
+                // against an army it hasn't seen (taken as its own) no more than it holds (review M5: it doesn't chase its own
+                // army's growth before the first sighting).
+                float need = DestroyBaseMethod.WorthFor(ai, enemy, Theirs(ai, enemy, e, out bool _, own), DestroyBaseMethod.AttackFactor(ai));
+                if (!ArmySeen(ai, enemy)) need = math.min(need, own);
+                need = Clean(math.max(1f, need));
                 double by = parent != null ? parent.Started + e.ArmyLeadSeconds : now + e.ArmyLeadSeconds;
                 float spare = state.Income - state.Upkeep;
                 float projected = own + math.max(0f, spare) * (float)math.max(0.0, by - now);
@@ -621,7 +625,8 @@ namespace WAR2D.Ai
         /// <summary>
         /// An enemy's believed strength at home: its army (the larger of its last sighting and its model's remembered
         /// makeup) plus <c>DefenceWeight</c> × its turrets it believes in, each as misjudged. <paramref name="known"/> is false
-        /// when it believes nothing of them at all. An army it has never seen (no sighting, no unit in its model) counts as
+        /// when it believes nothing of them at all. An army it has never seen (no fighting unit in its sighting or its model:
+        /// <see cref="ArmySeen"/>, review I3) counts as at least
         /// <paramref name="unseenArmy"/> (stall 2, G4: sizing an attack passes its own army, an unseen enemy taken as its
         /// equal, as the Eliminate value takes one it knows nothing of; the value itself passes 0).
         /// </summary>
@@ -629,18 +634,12 @@ namespace WAR2D.Ai
         {
             known = false;
             float army = 0f;
-            bool seen = false;
-            if (ai.Beliefs.TryGetArmy(owner, out ArmySighting s)) { army = StrengthEstimate.Of(ai.Game, s); known = seen = true; }
+            if (ai.Beliefs.TryGetArmy(owner, out ArmySighting s)) { army = StrengthEstimate.Of(ai.Game, s); known = true; }
             float makeup = 0f;
-            foreach (KeyValuePair<UnitType, float> m in ai.Beliefs.MakeupOf(owner))
-            {
-                float worth = m.Value * StrengthEstimate.Value(ai.Game, m.Key);
-                makeup += worth;
-                if (worth > 0f) seen = true;
-            }
+            foreach (KeyValuePair<UnitType, float> m in ai.Beliefs.MakeupOf(owner)) makeup += m.Value * StrengthEstimate.Value(ai.Game, m.Key);
             if (ai.Board.Models.ContainsKey(owner)) known = true;
             army = math.max(army, makeup);
-            if (!seen) army = math.max(0f, unseenArmy);
+            if (!ArmySeen(ai, owner)) army = math.max(army, unseenArmy);
             float defence = 0f;
             foreach (AiBuilding b in ai.Beliefs.EnemyBuildings)
             {
@@ -652,6 +651,23 @@ namespace WAR2D.Ai
             defence *= ai.Beliefs.TheirFactor(owner, defence);
             return Clean(army + e.DefenceWeight * defence);
         }
+
+        /// <summary>
+        /// Review I3: true when it has seen fighting units of <paramref name="owner"/>'s army (its last sighting, or a unit of
+        /// its model's makeup, of a type other than Builder and Scout). A sighting of only Builders or Scouts is no army seen:
+        /// an attack takes their army as its equal then.
+        /// </summary>
+        internal static bool ArmySeen(AiContext ai, int owner)
+        {
+            if (ai.Beliefs.TryGetArmy(owner, out ArmySighting s) && s.ByType != null)
+                for (int t = 0; t < s.ByType.Length; t++)
+                    if (s.ByType[t] > 0 && Fights((UnitType)t)) return true;
+            foreach (KeyValuePair<UnitType, float> m in ai.Beliefs.MakeupOf(owner))
+                if (Fights(m.Key) && math.round(m.Value) >= 1f) return true; // a unit, as AiForces.EnemyArmy rounds the makeup
+            return false;
+        }
+
+        private static bool Fights(UnitType t) => t != UnitType.None && t != UnitType.Builder && t != UnitType.Scout;
 
         /// <summary>True when <paramref name="owner"/> is a player out of the match.</summary>
         private static bool Out(TeamView view, int owner)

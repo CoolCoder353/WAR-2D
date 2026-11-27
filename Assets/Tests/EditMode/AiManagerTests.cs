@@ -237,8 +237,9 @@ public class AiManagerTests
         int2 at = enemyHq;
         int target = world.AddBuilding(world.Enemy, BuildingType.Base, at);
         for (int i = 0; i < tanks; i++) world.AddUnit(world.Ai, UnitType.Tank, (float2)hq.Anchor + new float2(-6 + i % 4, -6 - i / 4));
-        // Stall 2 (G4): an army never seen counts as its own when the attack is sized: a Scout of theirs, seen then gone, shows it small.
-        int scout = world.AddUnit(world.Enemy, UnitType.Scout, (float2)at + new float2(-3f, -3f));
+        // Stall 2 (G4): an army never seen counts as its own when the attack is sized: a Tank of theirs, seen then gone, shows it small
+        // (review I3: a Scout alone is no army seen).
+        int scout = world.AddUnit(world.Enemy, UnitType.Tank, (float2)at + new float2(-3f, -3f));
         world.Run(1.0);
         world.Units.RemoveAll(u => u.Id == scout);
         world.Brain.Manager<CommanderManager>().Ambitions = new Proposals

@@ -254,9 +254,12 @@ namespace WAR2D.Ai
             idleTickedAt = ai.Now;
             if (!(dt > 0.0)) return;
             AiStyleConfig style = ai.Style;
-            int size = state.Combat.Count;
-            if (state.PlayingSeconds < style.FirstAttackSeconds || size < math.max(1, style.AttackArmySize)) return;
-            if (ai.Now - lastMainAttack < style.AttackIntervalSeconds || !DestroyBaseMethod.Waiting(ai)) return;
+            if (state.PlayingSeconds < style.FirstAttackSeconds || ai.Now - lastMainAttack < style.AttackIntervalSeconds) return;
+            Objective waiting = DestroyBaseMethod.WaitingOne(ai);
+            if (waiting == null) return;
+            // Review M1: its free units (part 3's CountArmy, as the army wait counts them), not those in a force, an alarm or scouting.
+            DestroyBaseMethod.Free(ai, waiting, out int size);
+            if (size < math.max(1, style.AttackArmySize)) return;
             Idle += state.Banked && size >= 2 * style.AttackArmySize ? 2.0 * dt : dt;
             IdleArmySeconds += dt;
         }
