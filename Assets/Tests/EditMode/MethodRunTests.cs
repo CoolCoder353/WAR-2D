@@ -556,19 +556,13 @@ public partial class MethodTests
         finally { TeamBoard.Clear(); }
     }
 
-    [Test]
-    public void DestroyBaseSiegeRunsToDoneThroughTheirWalls()
+    /// <summary>
+    /// Their HQ in a ring of walls (Chebyshev radius 5) 25 tiles from home along x, on ground carved round home (as the shape
+    /// test does: the situation is built directly); the rig's own HQ of theirs at the far site is removed. <c>dir</c> is the
+    /// x direction from home to it.
+    /// </summary>
+    private static (int target, int2 at, int dir) WalledHq(Rig r)
     {
-        // Walls all round their HQ (ground carved round both bases, as the shape test does: the situation is built directly).
-        // Siege waits for the Breach capability (Capability.Tech: a producer, then breaching units), gathers short of the wall
-        // and attacks it. The sandbox has no digging: the ring of walls falls once a unit of ours is near it, and their HQ
-        // once one is beside it.
-        // One Tank and a push of one (AttackArmySize 1): the army wait passes once production has made the rest, and the whole
-        // free army goes (review I1). In this sandbox units walk through walls and the gathering point (BreachStage short of
-        // the wall) falls inside the ring: a force formed at once from twelve Tanks, or from two and a slow Digger, went in
-        // and found the way open without standing at the wall, which this test is about.
-        var (r, _, _) = DestroyRig(Execs.Builder | Execs.Production, 1, new DestroyBaseSiege(), new CapabilityTech());
-        r.Ai.Style.AttackArmySize = 1;
         r.World.Buildings.RemoveAll(b => b.OwnerId == r.World.Enemy); // the rig's HQ at the far site: the siege has its own
         r.World.Run(2.0);
         int2 home = r.HomeTile;
@@ -583,6 +577,49 @@ public partial class MethodTests
         int target = r.World.AddBuilding(r.World.Enemy, BuildingType.Base, at);
         r.World.Ring(at, 5, TileType.PlayerWall, r.World.Enemy);
         r.World.Run(3.0);
+        return (target, at, dir);
+    }
+
+    /// <summary>
+    /// Review R2-5: every wall tile of the ring that touches its side costs the same to break; the Siege plan breaches the one
+    /// facing home (on the way from home to their HQ), and gathers on its side of the ring, where its units can walk from home
+    /// without crossing a wall, not BreachStage short of an arbitrary tile (a far or side tile put that inside the ring).
+    /// </summary>
+    [Test]
+    public void ASiegeBreachesTheWallFacingHomeAndGathersOnItsSide()
+    {
+        var (r, _, _) = DestroyRig(Execs.None, 12, new DestroyBaseSiege());
+        var (target, at, dir) = WalledHq(r);
+        var o = new Objective
+        {
+            Id = 9201, Kind = ObjectiveKind.DestroyBase, Ambition = AmbitionKind.Eliminate, Owner = r.World.Enemy, Target = target, At = at,
+            Value = 1f, State = ObjectiveState.Running, Started = r.Ai.Now,
+        };
+        Assume.That(DestroyBaseMethod.Walled(r.Ai, o, null), Is.True, "walls all round their HQ");
+        Plan p = new DestroyBaseSiege().Build(r.Ai, o);
+        Step breach = p.Steps.Single(s => s.Kind == StepKind.Attack && s.Count > 0);
+        Step gather = p.Steps.Single(s => s.Kind == StepKind.Move);
+        Assert.That(breach.At.x, Is.EqualTo(at.x - 5 * dir), $"the wall tile facing home, not {breach.At} (their HQ at {at})");
+        Assert.That(math.abs(breach.At.y - at.y), Is.LessThanOrEqualTo(1), $"on the way from home to their HQ, not {breach.At}");
+        ReachMap reach = r.Ai.Reach;
+        int side = reach.ComponentAt(reach.NearestFloor(r.HomeTile, 8));
+        Assert.That(reach.ComponentAt(gather.At), Is.EqualTo(side), $"its gathering point {gather.At} is on its side of the ring");
+        Assert.That(math.cmax(math.abs(gather.At - at)), Is.GreaterThan(5), $"outside the ring: {gather.At}");
+        Assert.That(math.distance((float2)gather.At, (float2)breach.At), Is.LessThanOrEqualTo(r.Ai.Config.Reach.BreachStage + 2f), "BreachStage short of the wall");
+    }
+
+    [Test]
+    public void DestroyBaseSiegeRunsToDoneThroughTheirWalls()
+    {
+        // Walls all round their HQ (ground carved round both bases, as the shape test does: the situation is built directly).
+        // Siege waits for the Breach capability (Capability.Tech: a producer, then breaching units), gathers short of the wall
+        // and attacks it. The sandbox has no digging: the ring of walls falls once a unit of ours is near it, and their HQ
+        // once one is beside it.
+        // A push of the rig's twelve Tanks (Balanced's AttackArmySize) and the Diggers production adds. The breach is the wall
+        // tile facing home and the force gathers on its side of the ring (review R2-5), so it stands at the wall before it
+        // goes in, even in this sandbox where units walk through walls.
+        var (r, _, _) = DestroyRig(Execs.Builder | Execs.Production, 12, new DestroyBaseSiege(), new CapabilityTech());
+        var (target, at, _) = WalledHq(r);
         var probe = new Objective { Kind = ObjectiveKind.DestroyBase, Owner = r.World.Enemy, Target = target, At = at };
         Assert.That(DestroyBaseMethod.Walled(r.Ai, probe, null), Is.True, "walls all round their HQ");
         Assert.That(DestroyBaseMethod.BreachReady(r.Ai), Is.False, "no breaching units yet");

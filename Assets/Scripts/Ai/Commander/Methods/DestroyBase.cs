@@ -316,6 +316,45 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
+        /// Review R2-5: a siege's gathering point before the wall tile <paramref name="wall"/>: <paramref name="distance"/> short
+        /// of the floor tile on its side of it (the reach map's component of home, where its units walk from home without
+        /// crossing a wall: the tile the attack execution goes to to break it), towards home; never on the far side of the ring
+        /// (a point straight towards home from a wall tile on the side or far side of a ring is inside it). Along that line, the
+        /// farthest open ground of its side within <paramref name="distance"/>; that floor tile itself when there is none.
+        /// Without a reach map, or with no floor of its side beside the wall, <see cref="StageShort"/> from home.
+        /// </summary>
+        public static int2 BreachGather(AiContext ai, int2 wall, float distance)
+        {
+            float2 home = ai.State.Home;
+            ReachMap reach = ai.Reach;
+            if (reach == null || ai.View == null) return StageShort(ai, home, wall, distance);
+            int side = reach.ComponentAt(reach.NearestFloor((int2)math.floor(home), 8));
+            int2 face = wall;
+            bool found = false;
+            for (int k = 0; k < 4 && !found && side >= 0; k++)
+            {
+                int2 n = wall + (k == 0 ? new int2(1, 0) : k == 1 ? new int2(-1, 0) : k == 2 ? new int2(0, 1) : new int2(0, -1));
+                if (reach.ComponentAt(n) == side) { face = n; found = true; }
+            }
+            if (!found) return StageShort(ai, home, wall, distance);
+            float2 to = (float2)face + 0.5f;
+            float d = math.distance(home, to);
+            if (distance <= 0f || d <= distance * 1.5f) return face;
+            float2 back = (home - to) / d;
+            for (int step = (int)math.floor(distance); step >= 1; step--)
+            {
+                int2 c = (int2)math.floor(to + back * step);
+                for (int r = 0; r <= 2; r++)
+                    for (int i = 0, n = r == 0 ? 1 : 8 * r; i < n; i++)
+                    {
+                        int2 t = c + Placement.RingOffset(r, i);
+                        if (reach.ComponentAt(t) == side && ai.View.TileAt(t) == TileType.Ground && !ai.State.Placement.IsUsed(t)) return t;
+                    }
+            }
+            return face;
+        }
+
+        /// <summary>
         /// The gathering point of an attack on <c>o.At</c> from home: <c>StageDistance</c> short of it, on another side when its
         /// attack memory failed from this one (as the attack execution stages).
         /// </summary>
@@ -412,8 +451,9 @@ namespace WAR2D.Ai
     /// <summary>
     /// Destroy base, Siege: <c>WaitUntil</c> a Breach capability is done (building the plan proposes the Breach objective,
     /// parent <c>o.Id</c>, and the wait refreshes it while not done) → Timing's steps, the gathering point
-    /// <c>BreachStage</c> short of the first wall in the way and an <c>Attack</c> on the wall tiles (At the first, Count
-    /// their number, from the reach map) before the HQ. Applies only while walls block the way; there it is the only way
+    /// <c>BreachStage</c> short of the first wall in the way, on its side of it (<see cref="DestroyBaseMethod.BreachGather"/>),
+    /// and an <c>Attack</c> on the wall tiles (At the first, Count their number, from the reach map: the cheapest breach,
+    /// the one facing home among those that cost the same) before the HQ. Applies only while walls block the way; there it is the only way
     /// through (the others don't apply there until a breach is ready).
     /// </summary>
     public sealed class DestroyBaseSiege : DestroyBaseMethod, IBreaches
@@ -471,7 +511,7 @@ namespace WAR2D.Ai
                 Text = "a breach capability",
             };
             int after = Then(p, wait, -1);
-            int2 gather = StageShort(ai, ai.State.Home, wallAt, ai.Config.Reach.BreachStage);
+            int2 gather = tiles > 0 ? BreachGather(ai, wallAt, ai.Config.Reach.BreachStage) : StageShort(ai, ai.State.Home, wallAt, ai.Config.Reach.BreachStage);
             AppendTiming(ai, o, p, after, needed, gather, wallAt, tiles);
             return p;
         }
