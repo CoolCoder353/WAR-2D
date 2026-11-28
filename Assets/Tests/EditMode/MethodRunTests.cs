@@ -428,7 +428,7 @@ public partial class MethodTests
     {
         // FormForce (fast units), Move to the choke of the target's region, hold it PostSeconds; the Miner is not attacked.
         Rig r = Rigged(Execs.Forces, 0, new StrikePost());
-        for (int i = 0; i < 4; i++) r.World.AddUnit(r.World.Ai, UnitType.Scout, r.Home + new float2(6f + i, 6f));
+        for (int i = 0, n = StrikeScouts(r.Ai); i < n; i++) r.World.AddUnit(r.World.Ai, UnitType.Scout, r.Home + new float2(6f + i, 6f));
         int2 site = r.World.Sites.Skip(1).OrderBy(x => math.distance((float2)x, r.Home)).First();
         int miner = r.World.AddBuilding(r.World.Enemy, BuildingType.Miner, site);
         r.World.Run(2.0);

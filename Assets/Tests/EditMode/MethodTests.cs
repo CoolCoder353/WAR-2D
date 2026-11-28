@@ -895,6 +895,15 @@ public partial class MethodTests
         }
     }
 
+    /// <summary>
+    /// The Scouts a strike on an undefended sandbox Miner forms from: enough for the least strength a strike wants
+    /// (<see cref="StrikeMethod.Strength"/> of no defence: a threat's worth × <c>AttackAdvantage</c>), at least the four these
+    /// tests were written with. The rigs have no production, so a force the Scouts can't cover never forms; sized from the
+    /// config, the runs hold whatever the tuned numbers are.
+    /// </summary>
+    private static int StrikeScouts(AiContext ai) =>
+        math.max(4, (int)math.ceil(StrikeMethod.Strength(ai, 0f) / StrengthEstimate.Value(ai.Game, UnitType.Scout)));
+
     [Test]
     public void StrikeRaidOnASandboxMinerDestroysIt()
     {
@@ -911,7 +920,7 @@ public partial class MethodTests
         c.Methods = raidOnly;
         world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
         float2 home = (float2)world.Sites[0];
-        for (int i = 0; i < 4; i++) world.AddUnit(world.Ai, UnitType.Scout, home + new float2(6f + i, 6f));
+        for (int i = 0, n = StrikeScouts(world.Brain.Context); i < n; i++) world.AddUnit(world.Ai, UnitType.Scout, home + new float2(6f + i, 6f));
         int2 site = world.Sites.Skip(1).OrderBy(x => math.distance((float2)x, home)).First();
         int miner = world.AddBuilding(world.Enemy, BuildingType.Miner, site);
         world.Resources = 5000f;
