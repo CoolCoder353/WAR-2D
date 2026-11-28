@@ -577,7 +577,7 @@
       <DefendsChokepoints>1</DefendsChokepoints>
       <Scouts>3</Scouts>                             <!-- Scouts kept running its route -->
       <RescoutSeconds>60</RescoutSeconds>            <!-- seconds between re-scouting runs -->
-      <AttackAdvantage>1.6</AttackAdvantage>         <!-- fight-model advantage (Lanchester: strength ratio) to attack; the style scales it -->
+      <AttackAdvantage>1.3</AttackAdvantage>         <!-- fight-model advantage (Lanchester: strength ratio) to attack; the style scales it -->
       <RetreatAdvantage>0.4</RetreatAdvantage>       <!-- local advantage below which it retreats -->
       <CounterAttackAdvantage>4</CounterAttackAdvantage> <!-- defending with this advantage, the rest of the army counter-attacks -->
       <Mistakes>  <!-- v0.21.3 §3.2: a kind fires with chance 1 − e^(−Rate × Mistakes); MaxSpread: how far off at most; Seconds: how long at most -->
