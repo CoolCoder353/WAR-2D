@@ -553,6 +553,52 @@ public class StallFix2ReviewTests
         AssertHeld(o, form, lower, "after the need fell");
     }
 
+    /// <summary>
+    /// v0.21.3 batch report: a check just before the army wait passed sized the FormForce to a need a misjudged enemy put a
+    /// little above its army (27472 against 27170); the wait passed a think later, and its whole free army was within
+    /// <see cref="DestroyBaseMethod.ResizeShare"/> of that, so the FormForce kept asking for more than its army. The
+    /// projection has only the army it holds now, so the FormForce was fitted a bucket later at every think (on the child
+    /// Army's units still to come), never started, and the objective was dropped at its deadline: with its army at its cap
+    /// (batched production filled it), a Rusher of 425 units never attacked. Once the wait passed the FormForce is its whole
+    /// free army, never more.
+    /// </summary>
+    [Test]
+    public void APassedArmyWaitNeverLeavesTheFormForceAboveItsFreeArmy()
+    {
+        Rig r = Make(AiStyle.Balanced, 30);
+        SeenThenGone(r, UnitType.Tank, 10);
+        Objective o = DestroyBase(r);
+        o.Plan = new DestroyBaseTiming().Build(r.Ai, o);
+        float free = DestroyBaseMethod.Free(r.Ai, o, out _);
+        Assume.That(DestroyBaseMethod.Needed(r.Ai, o), Is.LessThan(free), "the wait passes: its army is above the need");
+        Step form = Assumptions.FormStep(o);
+        form.Needs.Strength = free * (1f + DestroyBaseMethod.ResizeShare / 2f); // the check before sized it just above the army
+        DestroyBaseMethod.Resize(r.Ai, o, passed: true);
+        Assert.That(form.Needs.Strength, Is.LessThanOrEqualTo(free * (1f + 1e-4f)), "the FormForce asks no more than its whole free army");
+        Assert.That(form.Needs.Strength, Is.EqualTo(free).Within(free * 1e-3f), "it is its whole free army");
+    }
+
+    /// <summary>
+    /// The same: a need that rises above its army after the army wait passed (the enemy believed bigger at a later check)
+    /// holds neither the FormForce nor the steps after it above the army it has, or none of them would ever start; the wait
+    /// was the go/no-go, and the formed force is judged by its retreat line from then.
+    /// </summary>
+    [Test]
+    public void ANeedThatRisesAfterTheArmyWaitPassedHoldsNoStepAboveTheFreeArmy()
+    {
+        Rig r = Make(AiStyle.Balanced, 10);
+        Objective o = DestroyBase(r);
+        o.Plan = new DestroyBaseTiming().Build(r.Ai, o);
+        DestroyBaseMethod.ArmyWaitOf(o).State = StepState.Done; // it passed
+        TheirsStanding(r, UnitType.Tank, 60); // then their army was seen much bigger
+        float free = DestroyBaseMethod.Free(r.Ai, o, out _);
+        Assume.That(DestroyBaseMethod.Needed(r.Ai, o), Is.GreaterThan(free * 1.5f), "the need is now well above its army");
+        DestroyBaseMethod.Resize(r.Ai, o);
+        Step form = Assumptions.FormStep(o);
+        Assert.That(form.Needs.Strength, Is.EqualTo(free).Within(free * 1e-3f), "the FormForce: its whole free army");
+        AssertHeld(o, form, free, "with the need above its army");
+    }
+
     private static void AssertHeld(Objective o, Step form, float need, string when)
     {
         int index = o.Plan.Steps.IndexOf(form);

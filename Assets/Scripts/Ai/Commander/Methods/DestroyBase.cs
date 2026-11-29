@@ -174,12 +174,20 @@ namespace WAR2D.Ai
         /// Stall 2 (G3): before its main force forms, a plan follows what the attack needs now (<see cref="Needed"/>: the enemy
         /// it believes in grows, the idle clock lowers the advantage it wants): its FormForce and the steps after it that hold
         /// the force's strength take the new strength, and its child Army follows. Once its army wait has passed
-        /// (<paramref name="passed"/>: it passes now) the FormForce is its whole free army (<see cref="Free"/>), never less
-        /// (review I1: the idle clock and caution lower only the go/no-go bar, as in part 3), while the steps after it keep
-        /// holding what the attack needs (review R2-1: their strength is read only by the projection, which must keep the
-        /// slack between the army and the need, or an under-filled Defend fitted first pushes the formed force's Move a bucket
-        /// later every think). Returns true when either size changed by more than <see cref="ResizeShare"/>. A plan whose
+        /// (<paramref name="passed"/>: it passes now) the FormForce is its whole free army (<see cref="Free"/>), not the
+        /// need (review I1: the idle clock and caution lower only the go/no-go bar, as in part 3), while the steps after it
+        /// keep holding what the attack needs, at most that army (review R2-1: their strength is read only by the
+        /// projection, which must keep the slack between the army and the need, or an under-filled Defend fitted first
+        /// pushes the formed force's Move a bucket later every think). Returns true when either size changed by more than <see cref="ResizeShare"/>. A plan whose
         /// force formed keeps its size (the retreat line judges it then).
+        /// <para>
+        /// Once the wait has passed no step holds more than the free army, whatever <see cref="ResizeShare"/> allows: the
+        /// projection has only the army it holds now, so a FormForce or a Move asking for more was fitted a bucket later at
+        /// every think (on units still to come) and never started, and the objective was dropped at its deadline. A need a
+        /// misjudged enemy put just above the army at the check before the wait passed stayed on the FormForce, within
+        /// <see cref="ResizeShare"/> of the free army; with its army at its cap, a Rusher of 425 units never attacked. Its
+        /// child Army is still asked for the whole need.
+        /// </para>
         /// </summary>
         public static bool Resize(AiContext ai, Objective o, bool passed = false)
         {
@@ -187,22 +195,28 @@ namespace WAR2D.Ai
             Step form = WAR2D.Ai.Assumptions.FormStep(o);
             if (form == null || form.Done) return false;
             int index = o.Plan.Steps.IndexOf(form);
-            float need = Needed(ai, o), now = need, was = form.Needs.Strength;
-            if (passed || (ArmyWaitOf(o)?.Done ?? false)) now = math.max(now, Free(ai, o, out _));
+            float need = Needed(ai, o), now = need, was = form.Needs.Strength, hold = need;
+            float free = passed || (ArmyWaitOf(o)?.Done ?? false) ? Free(ai, o, out _) : 0f;
+            bool capped = free > 0f; // the wait passed and it has a free army: it is the force, and no step holds more
+            if (capped)
+            {
+                now = free;
+                hold = math.min(need, free);
+            }
             // What the steps after it hold now (the first of them that holds a strength): the FormForce's own size until the
             // wait passed, the need after.
             float held = was;
             for (int i = index + 1; i < o.Plan.Steps.Count; i++)
                 if (o.Plan.Steps[i].Needs.Strength > 0f) { held = o.Plan.Steps[i].Needs.Strength; break; }
-            bool formMoved = math.abs(now - was) > ResizeShare * math.max(1f, was);
-            bool heldMoved = math.abs(need - held) > ResizeShare * math.max(1f, held);
+            bool formMoved = math.abs(now - was) > ResizeShare * math.max(1f, was) || (capped && was > free);
+            bool heldMoved = math.abs(hold - held) > ResizeShare * math.max(1f, held) || (capped && held > free);
             if (!formMoved && !heldMoved) return false;
             if (formMoved) form.Needs.Strength = now;
             if (heldMoved)
                 for (int i = index + 1; i < o.Plan.Steps.Count; i++)
                 {
                     Step s = o.Plan.Steps[i];
-                    if (s.Needs.Strength == held) s.Needs.Strength = need;
+                    if (s.Needs.Strength == held) s.Needs.Strength = hold;
                 }
             form.Text = $"main force of {form.Needs.Strength:0}";
             ProposeArmy(ai, o, need, ArmyBy(ai, o, need));
