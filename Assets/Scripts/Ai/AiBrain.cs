@@ -1,6 +1,7 @@
 using System;
 using Config;
 using WAR2D.AiView;
+using WAR2D.Dev.Logging;
 
 namespace WAR2D.Ai
 {
@@ -41,6 +42,7 @@ namespace WAR2D.Ai
             Context.Brain = this;
             managerNames = new string[this.managers.Length];
             managerTicks = new long[this.managers.Length];
+            managerFaults = new FaultLog[this.managers.Length];
             for (int i = 0; i < this.managers.Length; i++) managerNames[i] = this.managers[i].GetType().Name.Replace("Manager", "");
             Context.Log = new AiLog(config.Planner.LogSize);
             Budget.Dropped = (action, key, priority) =>
@@ -458,7 +460,16 @@ namespace WAR2D.Ai
                 Context.ArmyPool = manager is ArmyManager || manager is ScoutingManager || manager is AlarmManager || manager is ForceCommander;
                 Context.Manager = managerNames[i];
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                manager.Think(Context);
+                try
+                {
+                    manager.Think(Context);
+                }
+                catch (Exception e)
+                {
+                    // Final review I2: one manager's bug costs only its own think; the managers after it and the budget still run.
+                    ManagerThrows++;
+                    if (managerFaults[i].Due(view.Time, out int skipped)) LogFault($"AI {Owner} {managerNames[i]} think", managerFaults[i].Count, skipped, e);
+                }
                 managerTicks[i] += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
             }
             Context.ArmyPool = false;
@@ -470,6 +481,21 @@ namespace WAR2D.Ai
                 AiDebugView.Fill(this, snapshot);
                 snapshot.Time = view.Time;
             }
+        }
+
+        /// <summary>Exceptions its managers' thinks threw so far; each cost only that manager's think (final review I2; dev reads).</summary>
+        public int ManagerThrows { get; private set; }
+
+        private readonly FaultLog[] managerFaults;
+
+        /// <summary>
+        /// Logs an AI part's exception (<see cref="FaultLog"/> says when): the first with its stack trace, later ones by
+        /// type and message, with how many were not logged since the last line.
+        /// </summary>
+        internal static void LogFault(string what, int count, int skipped, Exception e)
+        {
+            if (count <= 1) WarLog.Error(LogCategory.Match, $"{what} threw: {e}");
+            else WarLog.Error(LogCategory.Match, $"{what} threw again ({count} times so far, {skipped} not logged since the last line): {e.GetType().Name}: {e.Message}");
         }
 
         /// <summary>v0.21 part 3 §14: the panel's sections beyond Goals (each part adds its own lines).</summary>
@@ -546,5 +572,37 @@ namespace WAR2D.Ai
 
         /// <inheritdoc/>
         public System.Collections.Generic.IReadOnlyDictionary<AiCancelReason, int> Cancels => Context.Cancels;
+    }
+
+    /// <summary>
+    /// Rate-limits the log lines of an AI part that throws (final review I2): the first throw is logged, later ones at most
+    /// once every <see cref="Seconds"/> of game time, so a throw that repeats every think doesn't flood the log.
+    /// </summary>
+    internal struct FaultLog
+    {
+        /// <summary>Seconds of game time between log lines after the first.</summary>
+        public const double Seconds = 30;
+
+        private double next;
+        private int quiet;
+
+        /// <summary>Throws so far.</summary>
+        public int Count;
+
+        /// <summary>Counts a throw at <paramref name="now"/>; true when it is to be logged, with the throws not logged since the last line.</summary>
+        public bool Due(double now, out int skipped)
+        {
+            Count++;
+            if (Count > 1 && now < next)
+            {
+                quiet++;
+                skipped = 0;
+                return false;
+            }
+            next = now + Seconds;
+            skipped = quiet;
+            quiet = 0;
+            return true;
+        }
     }
 }

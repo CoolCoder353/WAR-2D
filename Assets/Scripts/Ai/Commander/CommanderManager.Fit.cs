@@ -338,7 +338,17 @@ namespace WAR2D.Ai
                     {
                         // The commander owns waits: running until the condition holds (none: at once), then done.
                         if (double.IsNaN(s.Start)) s.Start = now;
-                        if (s.Until == null || s.Until(ai))
+                        bool holds;
+                        try
+                        {
+                            holds = s.Until == null || s.Until(ai);
+                        }
+                        catch (System.Exception ex)
+                        {
+                            Threw(ai, o, s, null, ex);
+                            continue;
+                        }
+                        if (holds)
                         {
                             s.State = StepState.Done;
                             s.Finish = now;
@@ -351,7 +361,16 @@ namespace WAR2D.Ai
                     }
                     IStepExecutor e = ExecutorFor(s.Kind);
                     if (e == null) continue;
-                    StepState r = e.Run(ai, o, s);
+                    StepState r;
+                    try
+                    {
+                        r = e.Run(ai, o, s);
+                    }
+                    catch (System.Exception ex)
+                    {
+                        Threw(ai, o, s, e, ex);
+                        continue;
+                    }
                     if (r == StepState.Failed) s.Fails++;
                     s.State = r;
                     if (r == StepState.Done && !double.IsNaN(s.Finish))
@@ -361,6 +380,36 @@ namespace WAR2D.Ai
                     }
                 }
             }
+        }
+
+        /// <summary>Exceptions steps threw so far (their condition or their executor); each failed its step (final review I2; dev reads).</summary>
+        public int StepThrows => stepFaults.Count;
+
+        private FaultLog stepFaults;
+
+        /// <summary>
+        /// Final review I2: a step whose condition or executor threw fails, through the usual path (the plan check redoes it
+        /// up to <see cref="StepFailLimit"/> times, then switches method), so one bug costs a step, not the seat's think. Its
+        /// executor lets go of whatever the step held (best effort: the throw left it unknown), so a redo starts clean. The
+        /// log line names the objective and the step, rate-limited across the commander's steps (<see cref="FaultLog"/>).
+        /// </summary>
+        private void Threw(AiContext ai, Objective o, Step s, IStepExecutor executor, System.Exception ex)
+        {
+            s.Fails++;
+            s.State = StepState.Failed;
+            System.Exception released = null;
+            if (executor != null)
+            {
+                try { executor.Release(ai, o, s); }
+                catch (System.Exception rex) { released = rex; }
+            }
+            string step = $"{s.Kind} {s.Text}";
+            if (stepFaults.Due(ai.Now, out int skipped))
+            {
+                AiBrain.LogFault($"AI {ai.Owner} {Name} step {step} of {o} ({o.Plan?.Method.Name})", stepFaults.Count, skipped, ex);
+                if (released != null) AiBrain.LogFault($"AI {ai.Owner} {Name} release of step {step} of {o}", stepFaults.Count, skipped, released);
+            }
+            ai.Log.Add(ai.Now, AiLogKind.Repair, Name, o.Id, o.At, $"{o}: {step} threw {ex.GetType().Name} (failed {s.Fails})");
         }
 
         /// <summary>The registered executor that carries out steps of this kind, or null.</summary>

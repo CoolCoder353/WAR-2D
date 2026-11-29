@@ -472,4 +472,114 @@ public class CommanderLoopTests
         Assert.That(BuilderNeed.Builders(ai, WithWork(2, 400f), 0f, 0), Is.GreaterThan(floor), "two Take region plans' work raises it");
         Assert.That(BuilderNeed.Builders(ai, WithWork(2, 1e7f), 0f, 500), Is.EqualTo(ceiling), "never past MaxBuilders");
     }
+
+    // ---------- final review I2: a throwing step fails, nothing else stops ----------
+
+    private sealed class ThrowingExecutor : IStepExecutor
+    {
+        public int Runs, Releases;
+        public bool Handles(StepKind kind) => kind == StepKind.Produce;
+        public StepState Run(AiContext ai, Objective o, Step s) { Runs++; throw new System.InvalidOperationException("a bug in an executor"); }
+        public void Release(AiContext ai, Objective o, Step s) => Releases++;
+    }
+
+    /// <summary>A method of independent steps, one per kind given (none follows another).</summary>
+    private sealed class KindsMethod : IMethod
+    {
+        public string Name { get; set; } = "K";
+        public float W = 1f;
+        public StepKind[] Kinds = { StepKind.Produce, StepKind.Scout };
+        public System.Func<AiContext, bool> Until;
+        public ObjectiveKind For => ObjectiveKind.Know;
+        public bool Applies(AiContext ai, Objective o) => true;
+        public float Weight(AiContext ai, Objective o) => W;
+        public IReadOnlyList<IAssumption> Assumptions => new IAssumption[0];
+        public Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            for (int i = 0; i < Kinds.Length; i++)
+                p.Add(new Step { Kind = Kinds[i], After = -1, Needs = new Needs { Seconds = 5f }, ShareKey = 200 + i, Until = Kinds[i] == StepKind.WaitUntil ? Until : null, Text = $"step {i}" });
+            return p;
+        }
+    }
+
+    /// <summary>A manager after the commander: counts its thinks and proposes an action each think.</summary>
+    private sealed class AfterManager : IAiManager
+    {
+        public int Thinks;
+        public void Think(AiContext ai)
+        {
+            Thinks++;
+            ai.Propose(AiPriority.Normal, AiAction.Surrender(), 7);
+        }
+    }
+
+    private static int CommanderErrorsAfter(long seq) =>
+        WAR2D.Dev.Logging.WarLog.Tail(1000, WAR2D.Dev.Logging.LogCategory.Match, WAR2D.Dev.Logging.LogLevel.Error, seq).Count(e => e.Message.Contains("Commander step"));
+
+    [Test]
+    public void AThrowingExecutorFailsItsStepAndTheRestStillRun()
+    {
+        var world = new AiSandbox(256, 5);
+        var c = new CommanderManager();
+        var after = new AfterManager();
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, after);
+        world.Brain.SetDials(1f, 0f);
+        var exec = new FakeExecutor { Result = StepState.Running };
+        var thrower = new ThrowingExecutor();
+        c.Register(thrower);
+        c.Register(exec);
+        var lib = new MethodLibrary();
+        lib.Add(new KindsMethod { Name = "K1", W = 2f });
+        lib.Add(new KindsMethod { Name = "K2", W = 1f });
+        c.Methods = lib;
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.Know, AmbitionKind.Eliminate, 1f, new int2(10, 10)) };
+        world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.State = GameState.Playing;
+        int taken = 0;
+        world.Brain.Execute = a => { taken++; return true; };
+        UnityEngine.TestTools.LogAssert.ignoreFailingMessages = true; // the throws are logged as errors
+        long seq = WAR2D.Dev.Logging.WarLog.LastSeq;
+
+        while (thrower.Runs == 0 && world.Time < 5.0) world.Run(0.05); // to the first think that dispatched the step
+        Objective o = c.Find(ObjectiveKind.Know);
+        Assert.That(o, Is.Not.Null);
+        Assert.That(o.Plan, Is.Not.Null);
+        Assert.That(o.Plan.Steps[0].State, Is.EqualTo(StepState.Failed), "the throwing step failed");
+        Assert.That(o.Plan.Steps[0].Fails, Is.EqualTo(1), "a failure that counts toward StepFailLimit");
+        Assert.That(o.Plan.Steps[1].State, Is.EqualTo(StepState.Running), "the step after it in the dispatch still ran");
+        Assert.That(exec.Runs, Is.GreaterThan(0));
+
+        world.Run(10.0);
+        Assert.That(c.Switches, Is.GreaterThanOrEqualTo(1), "after StepFailLimit failures the method was switched");
+        Assert.That(c.Ends.GetValueOrDefault(ObjectiveEnd.NoMethod), Is.GreaterThanOrEqualTo(1), "and with every method failed the objective dropped");
+        Assert.That(thrower.Releases, Is.EqualTo(thrower.Runs), "each throw let go of the step's work");
+        Assert.That(c.StepThrows, Is.EqualTo(thrower.Runs));
+        Assert.That(after.Thinks, Is.EqualTo(world.Brain.Thinks), "the manager after the commander thought every think");
+        Assert.That(taken, Is.GreaterThan(0), "the brain still spent its budget");
+        Assert.That(world.Brain.ManagerThrows, Is.EqualTo(0), "nothing escaped the commander's think");
+        int lines = CommanderErrorsAfter(seq);
+        Assert.That(lines, Is.GreaterThanOrEqualTo(1), "the throw was logged");
+        Assert.That(lines, Is.LessThan(c.StepThrows), "rate-limited: not one line a throw");
+    }
+
+    [Test]
+    public void AThrowingWaitConditionFailsItsStep()
+    {
+        var (world, c, exec, _, _) = Setup();
+        exec.Result = StepState.Running;
+        var lib = new MethodLibrary();
+        lib.Add(new KindsMethod { Kinds = new[] { StepKind.WaitUntil, StepKind.Scout }, Until = ai => throw new System.InvalidOperationException("a bug in a wait") });
+        c.Methods = lib;
+        UnityEngine.TestTools.LogAssert.ignoreFailingMessages = true;
+        while (c.StepThrows == 0 && world.Time < 5.0) world.Run(0.05);
+        Objective o = c.Find(ObjectiveKind.Know);
+        Assert.That(o, Is.Not.Null);
+        Assert.That(o.Plan.Steps[0].State, Is.EqualTo(StepState.Failed), "the wait failed");
+        Assert.That(o.Plan.Steps[0].Fails, Is.EqualTo(1));
+        Assert.That(o.Plan.Steps[1].State, Is.EqualTo(StepState.Running), "the next step still ran");
+        Assert.That(c.StepThrows, Is.GreaterThanOrEqualTo(1));
+        world.Run(10.0);
+        Assert.That(c.Ends.GetValueOrDefault(ObjectiveEnd.NoMethod), Is.GreaterThanOrEqualTo(1), "after StepFailLimit failures it is a broken plan");
+    }
 }

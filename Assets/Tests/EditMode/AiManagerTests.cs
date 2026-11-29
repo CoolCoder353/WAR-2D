@@ -391,4 +391,45 @@ public class AiManagerTests
         world.Run(10.0);
         Assert.That(economy.ForwardBasesStarted, Is.EqualTo(1), "counted once while it stands");
     }
+
+    // ---- final review I2: one manager's throw costs only its own think ----
+
+    private sealed class ThrowingManager : IAiManager
+    {
+        public int Thinks;
+        public void Think(AiContext ai) { Thinks++; throw new System.InvalidOperationException("a bug in a manager"); }
+    }
+
+    private sealed class ProposingManager : IAiManager
+    {
+        public int Thinks;
+        public void Think(AiContext ai)
+        {
+            Thinks++;
+            ai.Propose(AiPriority.Normal, AiAction.Surrender(), 7);
+        }
+    }
+
+    [Test]
+    public void AThrowingManagerDoesNotStopTheManagersAfterIt()
+    {
+        var world = new AiSandbox(256, 5);
+        var thrower = new ThrowingManager();
+        var after = new ProposingManager();
+        AiBrain brain = world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, thrower, after);
+        int taken = 0;
+        brain.Execute = a => { taken++; return true; };
+        world.State = GameState.Playing;
+        UnityEngine.TestTools.LogAssert.ignoreFailingMessages = true; // the throws are logged as errors
+        long seq = WAR2D.Dev.Logging.WarLog.LastSeq;
+        world.Run(5.0);
+        Assert.That(brain.Thinks, Is.GreaterThan(4));
+        Assert.That(thrower.Thinks, Is.EqualTo(brain.Thinks), "it threw every think");
+        Assert.That(brain.ManagerThrows, Is.EqualTo(brain.Thinks));
+        Assert.That(after.Thinks, Is.EqualTo(brain.Thinks), "the manager after it thought every think");
+        Assert.That(taken, Is.GreaterThan(0), "and the budget was spent");
+        int lines = WAR2D.Dev.Logging.WarLog.Tail(1000, WAR2D.Dev.Logging.LogCategory.Match, WAR2D.Dev.Logging.LogLevel.Error, seq)
+            .Count(e => e.Message.Contains("Throwing think"));
+        Assert.That(lines, Is.EqualTo(1), "logged once in 5 s, not at every think");
+    }
 }
