@@ -582,4 +582,50 @@ public class CommanderLoopTests
         world.Run(10.0);
         Assert.That(c.Ends.GetValueOrDefault(ObjectiveEnd.NoMethod), Is.GreaterThanOrEqualTo(1), "after StepFailLimit failures it is a broken plan");
     }
+
+    // ---------- final review M1: a running Place still adds its producer ----------
+
+    private sealed class PlaceExecutor : IStepExecutor
+    {
+        public bool Handles(StepKind kind) => kind == StepKind.Place || kind == StepKind.Produce;
+        public StepState Run(AiContext ai, Objective o, Step s) => StepState.Running;
+        public void Release(AiContext ai, Objective o, Step s) { }
+    }
+
+    private sealed class FirstBarracksMethod : IMethod
+    {
+        public string Name => "Barracks then Scouts";
+        public ObjectiveKind For => ObjectiveKind.Know;
+        public bool Applies(AiContext ai, Objective o) => true;
+        public float Weight(AiContext ai, Objective o) => 1f;
+        public IReadOnlyList<IAssumption> Assumptions => new IAssumption[0];
+        public Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            p.Add(new Step { Kind = StepKind.Place, Building = BuildingType.Barracks, After = -1, Needs = new Needs { Seconds = 30f }, ShareKey = 300, Text = "Barracks" });
+            p.Add(new Step { Kind = StepKind.Produce, Unit = UnitType.Scout, After = 0, Needs = new Needs { Producer = BuildingType.Barracks, Unit = UnitType.Scout, Units = 2, Seconds = 10f }, ShareKey = 301, Text = "Scouts" });
+            return p;
+        }
+    }
+
+    [Test]
+    public void ARunningPlaceOfTheFirstProducerKeepsItsPlanFitted()
+    {
+        var (world, c, _, _, _) = Setup();
+        c.Register(new PlaceExecutor());
+        var lib = new MethodLibrary(); lib.Add(new FirstBarracksMethod());
+        c.Methods = lib;
+        world.Run(1.0);
+        Objective o = c.Find(ObjectiveKind.Know);
+        Assert.That(o, Is.Not.Null);
+        Assert.That(o.Plan, Is.Not.Null);
+        Step place = o.Plan.Steps[0], produce = o.Plan.Steps[1];
+        Assert.That(place.State, Is.EqualTo(StepState.Running), "its first Barracks is under way");
+        Assert.That(world.Count(world.Ai, BuildingType.Barracks), Is.EqualTo(0), "no Barracks stands: the Produce step needs the one being built");
+        world.Run(2.0); // thinks with the Place running
+        Assert.That(produce.Reserved, Is.True, "the Produce step is reserved on the Barracks the running Place builds");
+        Assert.That(double.IsNaN(produce.Start), Is.False, "and has an estimate");
+        Assert.That(produce.Start, Is.GreaterThanOrEqualTo(place.Finish - 1e-6), "no earlier than the Barracks' finish");
+        Assert.That(c.Projection.Failures, Is.EqualTo(0), "the plan fits: no fit failure each think");
+    }
 }

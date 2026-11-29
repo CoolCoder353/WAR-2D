@@ -246,7 +246,7 @@ namespace WAR2D.Ai
         /// <summary>
         /// Reserves a plan's steps not yet done, in order: each at the earliest time after the step it follows. A running
         /// step's money is spent: it holds only its Builders, producer and strength for what is left of its estimate. A
-        /// planned Miner adds its income from its finish. A step that can't start inside the horizon is estimated only (after
+        /// Miner or producer it places, planned or under way, adds its income or production from its finish. A step that can't start inside the horizon is estimated only (after
         /// the step it follows) and doesn't count against the fit. Returns the last finish (estimates included), or NaN when
         /// a step that starts inside the horizon doesn't fit.
         /// </summary>
@@ -270,6 +270,11 @@ namespace WAR2D.Ai
                     rest.Seconds = (float)(end - now);
                     if (rest.Builders > 0 || rest.Strength != 0f || (rest.Producer != BuildingType.None && rest.Seconds > 0f))
                         projection.TryReserve(rest, now); // best effort: it is under way either way
+                    // Final review M1: a Place under way still adds what it builds from its finish (the first producer of a
+                    // type is a blueprint while the plan's Produce step waits for it: without it that step found no producer
+                    // and the whole plan was rolled back every think). A building that finished this think is in the
+                    // finished producers or income too until its step's dispatch marks it Done (one think counted twice).
+                    AddBuilt(ai, s, end);
                     finishes[i] = end;
                     last = math.max(last, end);
                     continue;
@@ -288,12 +293,19 @@ namespace WAR2D.Ai
                 if (double.IsNaN(start)) return double.NaN;
                 double finish = start + s.Needs.Seconds;
                 if (apply) { s.Start = start; s.Finish = finish; s.Reserved = true; }
-                if (s.Kind == StepKind.Place && s.Building == BuildingType.Miner) projection.AddIncome(finish, ai.Game.Resources.MiningRate);
-                else if (s.Kind == StepKind.Place && SpawnerRules.IsProducer(s.Building) && s.Building != BuildingType.Base) projection.AddProducer(finish, s.Building);
+                AddBuilt(ai, s, finish);
                 finishes[i] = finish;
                 last = math.max(last, finish);
             }
             return last;
+        }
+
+        /// <summary>A Place step's Miner adds its income, and its producer (not a Base) its production seconds, from <paramref name="finish"/> on.</summary>
+        private void AddBuilt(AiContext ai, Step s, double finish)
+        {
+            if (s.Kind != StepKind.Place) return;
+            if (s.Building == BuildingType.Miner) projection.AddIncome(finish, ai.Game.Resources.MiningRate);
+            else if (SpawnerRules.IsProducer(s.Building) && s.Building != BuildingType.Base) projection.AddProducer(finish, s.Building);
         }
 
         /// <summary>
