@@ -20,7 +20,7 @@ namespace Config
         public static AiDifficultyConfig Resolve(AiPolicyConfig p, AiDialsConfig dials, AiBrainConfig brain, AiCommanderConfig m = null)
         {
             AiSpeedConfig s = brain.Speed;
-            m ??= new AiCommanderConfig { GoalHorizonSeconds = 240, ForecastSeconds = 90, MaxBuilders = 24, ExpansionBuilders = 2 };
+            m ??= new AiCommanderConfig { ForecastSeconds = 90, MaxBuilders = 24 };
             return new AiDifficultyConfig
             {
                 // The difficulty: two dials, Speed and Mistakes.
@@ -33,9 +33,6 @@ namespace Config
 
                 // The policy, the same for every difficulty.
                 Builders = p.Builders,
-                BuildersPerExpansion = p.BuildersPerExpansion,
-                MaxExpansions = p.MaxExpansions,
-                ExpandAfterSeconds = p.ExpandAfterSeconds,
                 SaturatesMiners = true,
                 ExtraProducers = p.ExtraProducers,
                 IncomePerProducer = p.IncomePerProducer,
@@ -46,8 +43,6 @@ namespace Config
                 BuildingCounterWeight = 1f,
                 ArmyMemoryScale = 1f,
                 Scouts = Math.Max(1, p.Scouts),
-                RescoutSeconds = p.RescoutSeconds,
-                Scouting = AiScouting.RegularWithRadar,
 
                 SpecialUse = 1f,
                 Retreats = p.Retreats,
@@ -58,23 +53,19 @@ namespace Config
                 AttackAdvantage = p.AttackAdvantage,
                 RetreatAdvantage = p.RetreatAdvantage,
                 DefendsChokepoints = p.DefendsChokepoints,
-                EarlyTurrets = p.EarlyTurrets,
 
                 Peace = p.Peace,
                 GiftsSurplus = p.GiftsSurplus,
 
                 // v0.21 part 3 §3: planning depth and unit control.
-                GoalHorizonSeconds = m.GoalHorizonSeconds,
                 Forecasts = true,
                 ForecastSeconds = m.ForecastSeconds,
                 AttackMemory = true,
                 Allied = true,
                 MaxBuilders = Math.Max(p.Builders, m.MaxBuilders),
-                ExpansionBuilders = Math.Max(1, m.ExpansionBuilders),
                 MatchupTargeting = true,
                 PullsBack = true,
                 KeepsRange = true,
-                PartialRetreat = true,
             };
         }
 

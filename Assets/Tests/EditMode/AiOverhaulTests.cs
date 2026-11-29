@@ -30,10 +30,9 @@ public class AiOverhaulTests
         AiConfig ai = Game().Ai;
         AiPolicyConfig p = ai.Policy;
         AiDifficultyConfig hard = ai.GetDifficulty(AiDifficulty.Hard);
-        Assert.AreEqual((p.Builders, p.BuildersPerExpansion, p.MaxExpansions, p.Scouts, p.ExtraProducers), (hard.Builders, hard.BuildersPerExpansion, hard.MaxExpansions, hard.Scouts, hard.ExtraProducers));
-        Assert.AreEqual((p.ExpandAfterSeconds, p.RescoutSeconds, p.AttackAdvantage, p.RetreatAdvantage), (hard.ExpandAfterSeconds, hard.RescoutSeconds, hard.AttackAdvantage, hard.RetreatAdvantage));
+        Assert.AreEqual((p.Builders, p.Scouts, p.ExtraProducers), (hard.Builders, hard.Scouts, hard.ExtraProducers));
+        Assert.AreEqual((p.AttackAdvantage, p.RetreatAdvantage), (hard.AttackAdvantage, hard.RetreatAdvantage));
         Assert.AreEqual((1f, 1f, 1f, 0f), (hard.CounterWeight, hard.BuildingCounterWeight, hard.SpecialUse, hard.Mistakes));
-        Assert.That(hard.Scouting, Is.EqualTo(AiScouting.RegularWithRadar));
     }
 
     [Test]
@@ -47,8 +46,6 @@ public class AiOverhaulTests
             Assert.That(f(normal), Is.LessThanOrEqualTo(f(hard)), $"{name}: Normal ≤ Hard");
         }
         Better("Builders", d => d.Builders);
-        Better("BuildersPerExpansion", d => d.BuildersPerExpansion);
-        Better("MaxExpansions", d => d.MaxExpansions);
         Better("Scouts", d => d.Scouts);
         Better("CounterWeight", d => d.CounterWeight);
         Better("BuildingCounterWeight", d => d.BuildingCounterWeight);
@@ -56,10 +53,7 @@ public class AiOverhaulTests
         Better("ExtraProducers", d => d.ExtraProducers);
         Better("ArmyMemoryScale", d => d.ArmyMemoryScale);
         Better("ActionsPerMinute", d => d.ActionsPerMinute);
-        Better("Scouting", d => (float)d.Scouting);
         Better("SaturatesMiners", d => d.SaturatesMiners ? 1f : 0f);
-        Better("-ExpandAfterSeconds", d => -d.ExpandAfterSeconds);
-        Better("-RescoutSeconds", d => -d.RescoutSeconds);
         Better("-Mistakes", d => -d.Mistakes);
         Better("-ReactionSeconds", d => -d.ReactionSeconds);
         Better("-ThinkSeconds", d => -d.ThinkSeconds);

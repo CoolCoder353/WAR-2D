@@ -542,6 +542,7 @@ namespace Config
                 string c = $"Ai style {style}";
                 if (node.SelectSingleNode("BuildOrder") != null) errors.Add($"{c}: <BuildOrder> is gone (v0.21 part 2): the commander plans its building from its objectives, its first producer from <FirstProducer>.");
                 Removed(node, c, errors, "ForwardProducers", "Raids");
+                Unread(node, c, errors, "Expansions", "ExpandTiming", "HomeTurrets", "DefenceStart", "Jammers", "Mines", "Radar", "PostShare", "MaxWallLayers");
                 BuildingType first = Named(node, "FirstProducer", c, errors, BuildingType.Barracks);
                 if (!SpawnerRules.IsProducer(first) || first == BuildingType.Base) errors.Add($"{c}: <FirstProducer> {first} is not a producer (Barracks, HeavyFactory or SiegeWorkshop).");
                 AiStyleConfig styleConfig = new AiStyleConfig
@@ -551,25 +552,16 @@ namespace Config
                     Producers = Producers(node, c, errors),
                     Miners = Int(node, "Miners", c, errors, min: 0, max: 100),
                     MinersPerExpansion = Int(node, "MinersPerExpansion", c, errors, min: 0, max: 100),
-                    Expansions = Int(node, "Expansions", c, errors, min: 0, max: 16),
-                    ExpandTiming = Float(node, "ExpandTiming", c, errors, min: 0.1f, max: 10),
                     FirstAttackSeconds = Float(node, "FirstAttackSeconds", c, errors, min: 0, max: 7200),
                     AttackArmySize = Int(node, "AttackArmySize", c, errors, min: 1, max: 10000),
                     AttackRatioScale = Float(node, "AttackRatioScale", c, errors, min: 0.1f, max: 10),
                     AttackIntervalSeconds = Float(node, "AttackIntervalSeconds", c, errors, min: 5, max: 3600),
                     Turrets = Int(node, "Turrets", c, errors, min: 0, max: 64),
-                    HomeTurrets = Int(node, "HomeTurrets", c, errors, min: 0, max: 16),
-                    DefenceStart = Float(node, "DefenceStart", c, errors, min: 0, max: 4),
-                    Jammers = Int(node, "Jammers", c, errors, min: 0, max: 16),
-                    Mines = Int(node, "Mines", c, errors, min: 0, max: 64),
                     Walls = Flag(node, "Walls", c, errors),
-                    Radar = Flag(node, "Radar", c, errors),
                     HoldsChokes = Flag(node, "HoldsChokes", c, errors),
                     IdlePatienceSeconds = Float(node, "IdlePatienceSeconds", c, errors, min: 1, max: 7200),
                     IdleFloor = Float(node, "IdleFloor", c, errors, min: 0.1f, max: 1), // review M4: at 0 a long-idle push wants no army at all
-                    PostShare = Float(node, "PostShare", c, errors, min: 0, max: 1),
                     WallLanes = Int(node, "WallLanes", c, errors, min: 0, max: 16),
-                    MaxWallLayers = Int(node, "MaxWallLayers", c, errors, min: 1, max: 4),
                 };
                 StyleLeans(node, styleConfig, c, errors);
                 config.Styles[style] = styleConfig;
@@ -622,7 +614,7 @@ namespace Config
             {
                 const string c = "Ai reach";
                 config.Reach.TilesPerThink = Int(reach, "TilesPerThink", c, errors, min: 1024, max: 16777216);
-                config.Reach.BreachCostScale = Float(reach, "BreachCostScale", c, errors, min: 1, max: 1e6f);
+                Unread(reach, c, errors, "BreachCostScale");
                 config.Reach.BreachSeconds = Float(reach, "BreachSeconds", c, errors, min: 5, max: 3600);
                 config.Reach.BreachStage = Float(reach, "BreachStage", c, errors, min: 0, max: 64);
             }
@@ -634,11 +626,11 @@ namespace Config
                 AiWarpathConfig w = config.Warpath;
                 w.AxisHalfLifeSeconds = Float(warpath, "AxisHalfLifeSeconds", c, errors, min: 1, max: 3600);
                 Removed(warpath, c, errors, "MaxPosts", "PostSize", "MaxRaids", "BankedExpansions", "FortifyMines", "OverflowSeconds");
+                Unread(warpath, c, errors, "WallAhead");
                 w.PostRadius = Float(warpath, "PostRadius", c, errors, min: 1, max: 256);
                 w.PostSeconds = Float(warpath, "PostSeconds", c, errors, min: 1, max: 3600);
                 w.MaxForwardBases = Int(warpath, "MaxForwardBases", c, errors, min: 0, max: 16);
                 w.SafetyWeight = Float(warpath, "SafetyWeight", c, errors, min: 0, max: 100);
-                w.WallAhead = Float(warpath, "WallAhead", c, errors, min: 0, max: 32);
                 w.WallCheckSeconds = Float(warpath, "WallCheckSeconds", c, errors, min: 1, max: 3600);
                 w.WallGraceSeconds = Float(warpath, "WallGraceSeconds", c, errors, min: 0, max: 3600);
                 w.WallBuilderWaitSeconds = Float(warpath, "WallBuilderWaitSeconds", c, errors, min: 0, max: 3600);
@@ -669,6 +661,7 @@ namespace Config
                 m.DeadlineSlack = Float(commander, "DeadlineSlack", c, errors, min: 1, max: 20);
                 m.CommitSeconds = Float(commander, "CommitSeconds", c, errors, min: 0, max: 3600);
                 Removed(commander, c, errors, "MaxGoals", "MaxForces", "BuilderUse", "EscortRadius", "PincerShare");
+                Unread(commander, c, errors, "WallThreat", "StyleLean", "TechGain", "CutOffSeconds", "OtherLaneBonus");
                 m.GoalHorizonSeconds = Float(commander, "GoalHorizonSeconds", c, errors, min: 10, max: 3600);
                 m.ForecastSeconds = Float(commander, "ForecastSeconds", c, errors, min: 0, max: 3600);
                 m.MaxBuilders = Int(commander, "MaxBuilders", c, errors, min: 1, max: 200);
@@ -678,20 +671,15 @@ namespace Config
                 m.RepairShare = Float(commander, "RepairShare", c, errors, min: 0, max: 100);
                 m.WallReach = Float(commander, "WallReach", c, errors, min: 1, max: 128);
                 m.MaxWallSpan = Float(commander, "MaxWallSpan", c, errors, min: 2, max: 128);
-                m.WallThreat = Float(commander, "WallThreat", c, errors, min: 0, max: 1);
                 m.PincerSlack = Float(commander, "PincerSlack", c, errors, min: 0, max: 600);
-                m.StyleLean = Float(commander, "StyleLean", c, errors, min: 0, max: 10);
-                m.TechGain = Float(commander, "TechGain", c, errors, min: 1, max: 100);
                 m.CapabilityFirstUnits = Int(commander, "CapabilityFirstUnits", c, errors, min: 1, max: 100);
                 m.ProbeStrength = Float(commander, "ProbeStrength", c, errors, min: 1, max: 100000);
                 m.DefendClearSeconds = Float(commander, "DefendClearSeconds", c, errors, min: 0, max: 3600);
                 m.PullBackHealth = Float(commander, "PullBackHealth", c, errors, min: 0, max: 1);
                 m.KiteMargin = Float(commander, "KiteMargin", c, errors, min: 0, max: 32);
                 m.KiteSeconds = Float(commander, "KiteSeconds", c, errors, min: 0.25f, max: 60);
-                m.CutOffSeconds = Float(commander, "CutOffSeconds", c, errors, min: 0, max: 600);
                 m.ForecastConfidence = Float(commander, "ForecastConfidence", c, errors, min: 0, max: 1);
                 m.FailedRaise = Float(commander, "FailedRaise", c, errors, min: 1, max: 10);
-                m.OtherLaneBonus = Float(commander, "OtherLaneBonus", c, errors, min: 0, max: 1);
                 m.GiveUpAttempts = Int(commander, "GiveUpAttempts", c, errors, min: 1, max: 32);
                 m.JoinStrength = Float(commander, "JoinStrength", c, errors, min: 0, max: 100);
                 m.JoinSeconds = Float(commander, "JoinSeconds", c, errors, min: 0, max: 600);
@@ -743,6 +731,7 @@ namespace Config
                 const string c = "Ai play";
                 AiPlayConfig p = config.Play;
                 Removed(play, c, errors, "DefenceWeight");
+                Unread(play, c, errors, "CappedExpandResources", "LightTurretShare", "DefenceAfterSeconds", "RecallShare", "EarlyTurretSeconds");
                 p.OptionRadius = Float(play, "OptionRadius", c, errors, min: 1, max: 128);
                 p.OptionGemWeight = Float(play, "OptionGemWeight", c, errors, min: 0, max: 1000);
                 p.OptionOpenWeight = Float(play, "OptionOpenWeight", c, errors, min: 0, max: 1000);
@@ -768,7 +757,6 @@ namespace Config
                 p.UpkeepFloorSeconds = Float(play, "UpkeepFloorSeconds", c, errors, min: 0, max: 600);
                 p.UpkeepBankSeconds = Float(play, "UpkeepBankSeconds", c, errors, min: 0, max: 3600);
                 p.UpkeepHeadroom = Float(play, "UpkeepHeadroom", c, errors, min: 0, max: 10000);
-                p.CappedExpandResources = Float(play, "CappedExpandResources", c, errors, min: 0, max: 1e7f);
                 p.GatherDistance = Float(play, "GatherDistance", c, errors, min: 0, max: 256);
                 p.ArmyRadius = Float(play, "ArmyRadius", c, errors, min: 1, max: 256);
                 p.OrderSeconds = Float(play, "OrderSeconds", c, errors, min: 0, max: 600);
@@ -776,13 +764,11 @@ namespace Config
                 p.DefendRadius = Float(play, "DefendRadius", c, errors, min: 1, max: 4096);
                 p.CounterShift = Float(play, "CounterShift", c, errors, min: 0, max: 1);
                 p.BuildingCounterWeight = Float(play, "BuildingCounterWeight", c, errors, min: 0, max: 100);
-                p.LightTurretShare = Float(play, "LightTurretShare", c, errors, min: 0, max: 1);
                 p.BacklineDistance = Float(play, "BacklineDistance", c, errors, min: 0, max: 64);
                 p.SpotterLead = Float(play, "SpotterLead", c, errors, min: 0, max: 64);
                 p.BomberClump = Int(play, "BomberClump", c, errors, min: 1, max: 1000);
                 p.BomberChecks = Int(play, "BomberChecks", c, errors, min: 1, max: 10000);
                 p.ScoutAfterSeconds = Float(play, "ScoutAfterSeconds", c, errors, min: 0, max: 3600);
-                p.DefenceAfterSeconds = Float(play, "DefenceAfterSeconds", c, errors, min: 0, max: 7200);
                 p.DefenceDistance = Float(play, "DefenceDistance", c, errors, min: 0, max: 128);
                 p.MaxDefendedSpots = Int(play, "MaxDefendedSpots", c, errors, min: 0, max: 16);
                 p.WallGap = Int(play, "WallGap", c, errors, min: 0, max: 16);
@@ -793,9 +779,7 @@ namespace Config
                 p.StageSeconds = Float(play, "StageSeconds", c, errors, min: 0, max: 600);
                 p.MaxedAttackResources = Float(play, "MaxedAttackResources", c, errors, min: 0, max: 1e7f);
                 p.StuckBlueprintSeconds = Float(play, "StuckBlueprintSeconds", c, errors, min: 5, max: 3600);
-                p.RecallShare = Float(play, "RecallShare", c, errors, min: 0, max: 10);
                 p.MarchSeconds = Float(play, "MarchSeconds", c, errors, min: 0, max: 3600);
-                p.EarlyTurretSeconds = Float(play, "EarlyTurretSeconds", c, errors, min: 0, max: 3600);
                 p.ScoutsFullMapSize = Int(play, "ScoutsFullMapSize", c, errors, min: 1, max: 100000);
                 p.ScoutStopSeconds = Float(play, "ScoutStopSeconds", c, errors, min: 5, max: 3600);
                 p.MarchSlack = Float(play, "MarchSlack", c, errors, min: 1, max: 10);
@@ -829,9 +813,6 @@ namespace Config
         {
             const string c = "Ai policy";
             p.Builders = Int(node, "Builders", c, errors, min: 1, max: 50);
-            p.BuildersPerExpansion = Int(node, "BuildersPerExpansion", c, errors, min: 0, max: 20);
-            p.MaxExpansions = Int(node, "MaxExpansions", c, errors, min: 0, max: 16);
-            p.ExpandAfterSeconds = Float(node, "ExpandAfterSeconds", c, errors, min: 0, max: 7200);
             p.Peace = Named(node, "Peace", c, errors, AiPeace.Always);
             p.GiftsSurplus = Flag(node, "GiftsSurplus", c, errors);
             p.ExtraProducers = Int(node, "ExtraProducers", c, errors, min: 0, max: 64);
@@ -843,10 +824,8 @@ namespace Config
             p.EarlyTurrets = Int(node, "EarlyTurrets", c, errors, min: 0, max: 20);
             p.DefendsChokepoints = Flag(node, "DefendsChokepoints", c, errors);
             p.Scouts = Int(node, "Scouts", c, errors, min: 1, max: 8);
-            p.RescoutSeconds = Float(node, "RescoutSeconds", c, errors, min: 10, max: 3600);
             p.AttackAdvantage = Float(node, "AttackAdvantage", c, errors, min: 0.1f, max: 100);
             p.RetreatAdvantage = Float(node, "RetreatAdvantage", c, errors, min: 0, max: 10);
-            p.CounterAttackAdvantage = Float(node, "CounterAttackAdvantage", c, errors, min: 1, max: 1000);
             if (node.SelectSingleNode("EstimateNoise") != null) errors.Add($"{c}: <EstimateNoise> moved to <Mistakes><Misjudge><MaxSpread> (v0.21.3).");
             Mistakes(node, p, errors);
             p.SplashTargets = Float(node, "SplashTargets", c, errors, min: 0, max: 20);
@@ -858,18 +837,13 @@ namespace Config
             p.KeepsBacklineBack = Flag(node, "KeepsBacklineBack", c, errors);
             p.Spotters = Int(node, "Spotters", c, errors, min: 0, max: 16);
             p.DigsPastWalls = Flag(node, "DigsPastWalls", c, errors);
-            p.TargetDistanceScale = Float(node, "TargetDistanceScale", c, errors, min: 1, max: 100000);
             p.HqValue = Float(node, "HqValue", c, errors, min: 0, max: 1e7f);
-            p.FinishAdvantage = Float(node, "FinishAdvantage", c, errors, min: 1, max: 1000);
             p.MinerIncomeValue = Float(node, "MinerIncomeValue", c, errors, min: 0, max: 1e7f);
-            p.AvoidFactor = Float(node, "AvoidFactor", c, errors, min: 0, max: 1);
             p.AvoidSeconds = Float(node, "AvoidSeconds", c, errors, min: 0, max: 3600);
             p.HomeGuardShare = Float(node, "HomeGuardShare", c, errors, min: 0, max: 1);
             p.HomeGuardSeconds = Float(node, "HomeGuardSeconds", c, errors, min: 0, max: 3600);
             p.RaidSize = Int(node, "RaidSize", c, errors, min: 0, max: 64);
             p.RaidMinSpeed = Float(node, "RaidMinSpeed", c, errors, min: 0, max: 100);
-            p.RaidAdvantage = Float(node, "RaidAdvantage", c, errors, min: 0.1f, max: 100);
-            p.RaidSeconds = Float(node, "RaidSeconds", c, errors, min: 5, max: 3600);
             p.BadTrade = Float(node, "BadTrade", c, errors, min: 0, max: 100);
             p.GoodTrade = Float(node, "GoodTrade", c, errors, min: 0, max: 100);
             if (p.GoodTrade < p.BadTrade) errors.Add($"{c}: <GoodTrade> must be at least <BadTrade>.");
@@ -883,6 +857,8 @@ namespace Config
             p.RushSeconds = Float(node, "RushSeconds", c, errors, min: 0, max: 3600);
             p.FastExpandSeconds = Float(node, "FastExpandSeconds", c, errors, min: 0, max: 3600);
             Removed(node, c, errors, "PunishFactor", "ReactionBias", "TurtleRaidFactor", "RushOverSeconds", "StyleSwitchSeconds", "TurtleBreakoutSeconds");
+            Unread(node, c, errors, "BuildersPerExpansion", "MaxExpansions", "ExpandAfterSeconds", "RescoutSeconds", "CounterAttackAdvantage",
+                "TargetDistanceScale", "FinishAdvantage", "AvoidFactor", "RaidAdvantage", "RaidSeconds");
             p.SlipSeconds = Float(node, "SlipSeconds", c, errors, min: 0.1f, max: 3600);
             p.EconomyShare = Float(node, "EconomyShare", c, errors, min: 0.05f, max: 0.95f);
             p.Variation = Float(node, "Variation", c, errors, min: 0, max: 0.9f);
@@ -1059,6 +1035,17 @@ namespace Config
             foreach (string name in names)
                 if (node.SelectSingleNode(name) != null)
                     errors.Add($"{ctx}: <{name}> was removed in v0.21.3 (the commander plans this).");
+        }
+
+        /// <summary>
+        /// v0.21.3 final review I1: refuses numbers nothing played by any more (the commander has no method for them yet;
+        /// known-issues), so a stale config or champion fails loudly instead of tuning nothing. Delete them: they had no effect.
+        /// </summary>
+        private static void Unread(XmlNode node, string ctx, List<string> errors, params string[] names)
+        {
+            foreach (string name in names)
+                if (node.SelectSingleNode(name) != null)
+                    errors.Add($"{ctx}: <{name}> was removed in v0.21.3 (nothing read it): delete it.");
         }
 
         /// <summary>&lt;Policy&gt;&lt;Mistakes&gt; (v0.21.3 §3.2): one child per <see cref="AiMistake"/>, each with Rate and optional MaxSpread and Seconds.</summary>

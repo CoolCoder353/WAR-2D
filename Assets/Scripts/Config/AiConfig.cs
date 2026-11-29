@@ -33,17 +33,6 @@ public enum LobbyVisibility : byte
 
 namespace Config
 {
-    /// <summary>How an AI scouts (spec §6).</summary>
-    public enum AiScouting : byte
-    {
-        /// <summary>One scouting run at the start.</summary>
-        Once,
-        /// <summary>Re-scouts known bases and expansions every <see cref="AiDifficultyConfig.RescoutSeconds"/>.</summary>
-        Regular,
-        /// <summary>Regular, plus a Radar whatever the style.</summary>
-        RegularWithRadar,
-    }
-
     /// <summary>When an AI accepts peace from a non-teammate (spec §7).</summary>
     public enum AiPeace : byte
     {
@@ -132,12 +121,6 @@ namespace Config
         public int PlanSteps;
         /// <summary>Builders it keeps at its main base.</summary>
         public int Builders;
-        /// <summary>Extra Builders per expansion it holds.</summary>
-        public int BuildersPerExpansion;
-        /// <summary>Most expansions it takes (the style may want fewer).</summary>
-        public int MaxExpansions;
-        /// <summary>Earliest match second it expands; the style scales it (<see cref="AiStyleConfig.ExpandTiming"/>).</summary>
-        public float ExpandAfterSeconds;
         /// <summary>True when it plans its upkeep so it is never unpaid (every difficulty since the overhaul; a slip can skip a check).</summary>
         public bool KeepsUpkeepPaid;
         /// <summary>Balance it keeps back, in seconds of its current upkeep, before spending.</summary>
@@ -162,16 +145,10 @@ namespace Config
         public int Spotters;
         /// <summary>True when its Diggers tunnel through enemy walls near its attacking army.</summary>
         public bool DigsPastWalls;
-        /// <summary>How it scouts.</summary>
-        public AiScouting Scouting;
-        /// <summary>Seconds between re-scouting runs (Regular scouting).</summary>
-        public float RescoutSeconds;
         /// <summary>Share (0..1) of its style's Diggers, Bombers, bombs and Jammers it uses.</summary>
         public float SpecialUse;
         /// <summary>True when it puts defences at chokepoints between its base and known enemies (else beside its buildings).</summary>
         public bool DefendsChokepoints;
-        /// <summary>Gun turrets it puts up in front of its HQ early (from <c>EarlyTurretSeconds</c>), against an early rush.</summary>
-        public int EarlyTurrets;
         /// <summary>
         /// While money piles up but its upkeep has no room for another unit: income it needs per producer it already has
         /// before it adds another, up to its style's (0: no limit). With upkeep room it isn't read.
@@ -189,10 +166,10 @@ namespace Config
         public bool GiftsSurplus;
 
         // ---- v0.21 part 3 §3: planning depth and unit control (the commander's numbers) ----
-        public int MaxBuilders, ExpansionBuilders;
-        public float GoalHorizonSeconds, ForecastSeconds;
+        public int MaxBuilders;
+        public float ForecastSeconds;
         public bool Forecasts, AttackMemory, Allied;
-        public bool MatchupTargeting, PullsBack, KeepsRange, PartialRetreat;
+        public bool MatchupTargeting, PullsBack, KeepsRange;
     }
 
     /// <summary>v0.21.3 §3: a difficulty's two dials. Any finite number works for either.</summary>
@@ -257,12 +234,6 @@ namespace Config
         // ---- economy ----
         /// <summary>Builders at its main base.</summary>
         public int Builders;
-        /// <summary>Extra Builders per expansion.</summary>
-        public int BuildersPerExpansion;
-        /// <summary>Most expansions.</summary>
-        public int MaxExpansions;
-        /// <summary>Earliest match second it expands.</summary>
-        public float ExpandAfterSeconds;
         /// <summary>When it accepts peace (every difficulty).</summary>
         public AiPeace Peace;
         /// <summary>True when it gifts surplus to teammates (every difficulty).</summary>
@@ -281,22 +252,21 @@ namespace Config
         public float BankSeconds;
 
         // ---- defence and scouting ----
-        /// <summary>Gun turrets in front of its HQ early.</summary>
+        /// <summary>
+        /// Gun turrets in front of its HQ early. v0.21.3: no method puts them up any more (known-issues); only the enemy
+        /// model reads it, as the turret count above which an enemy looks like a Turtle.
+        /// </summary>
         public int EarlyTurrets;
         /// <summary>True when it defends the chokepoints out of its start region.</summary>
         public bool DefendsChokepoints;
         /// <summary>Scouts on its route at once.</summary>
         public int Scouts;
-        /// <summary>Seconds between re-scouting runs.</summary>
-        public float RescoutSeconds;
 
         // ---- fights (AI overhaul §3.1) ----
         /// <summary>Advantage it needs to attack (scaled by the style and its caution).</summary>
         public float AttackAdvantage;
         /// <summary>Local advantage below which it retreats.</summary>
         public float RetreatAdvantage;
-        /// <summary>Home's advantage over a threat above which the rest of the army counter-attacks.</summary>
-        public float CounterAttackAdvantage;
         /// <summary>v0.21.3 §3.2: the mistake kinds, one entry per <see cref="AiMistake"/> (replaces EstimateNoise, which is <see cref="AiMistake.Misjudge"/>).</summary>
         public Dictionary<AiMistake, AiMistakeConfig> Mistakes = new Dictionary<AiMistake, AiMistakeConfig>();
         /// <summary>Extra targets a splash hit is counted against.</summary>
@@ -319,17 +289,11 @@ namespace Config
         public bool DigsPastWalls;
 
         // ---- targets and squads (AI overhaul §3.4, §3.5) ----
-        /// <summary>Tiles of distance that halve a target's score.</summary>
-        public float TargetDistanceScale;
         /// <summary>An enemy HQ's value as a target.</summary>
         public float HqValue;
-        /// <summary>Its advantage over an enemy's remembered army from which that enemy's HQ is worth this many times more (a finishing blow).</summary>
-        public float FinishAdvantage;
         /// <summary>Value added to a Miner target for the income it denies.</summary>
         public float MinerIncomeValue;
-        /// <summary>Score factor of a target where an attack lost badly ...</summary>
-        public float AvoidFactor;
-        /// <summary>... for this long.</summary>
+        /// <summary>Seconds a region where attacks failed (or an objective was dropped) is avoided.</summary>
         public float AvoidSeconds;
         /// <summary>Share of its army's value an attack leaves at home after a threat at its base ...</summary>
         public float HomeGuardShare;
@@ -339,10 +303,6 @@ namespace Config
         public int RaidSize;
         /// <summary>Slowest move speed a raider may have.</summary>
         public float RaidMinSpeed;
-        /// <summary>Advantage a raid needs over its target's known defence.</summary>
-        public float RaidAdvantage;
-        /// <summary>Most seconds a raid lasts.</summary>
-        public float RaidSeconds;
 
         // ---- adaptation (AI overhaul §4) ----
         /// <summary>A trade (enemy value lost over its own) below this is a bad attack ...</summary>
@@ -390,10 +350,6 @@ namespace Config
         public int Miners;
         /// <summary>Miners at each expansion.</summary>
         public int MinersPerExpansion;
-        /// <summary>Expansions it wants (capped by the difficulty's <see cref="AiDifficultyConfig.MaxExpansions"/>).</summary>
-        public int Expansions;
-        /// <summary>Scales the difficulty's <see cref="AiDifficultyConfig.ExpandAfterSeconds"/>: below 1 expands early, above 1 late.</summary>
-        public float ExpandTiming;
         /// <summary>Earliest match second of its first attack.</summary>
         public float FirstAttackSeconds;
         /// <summary>Fewest combat units it attacks with.</summary>
@@ -404,18 +360,8 @@ namespace Config
         public float AttackIntervalSeconds;
         /// <summary>Gun turrets it keeps per defended spot.</summary>
         public int Turrets;
-        /// <summary>Gun turrets it rings its HQ with, spread round it (playtest 2026-10-30: Turtles left their HQ open from the sides).</summary>
-        public int HomeTurrets;
-        /// <summary>Scales <see cref="AiPlayConfig.DefenceAfterSeconds"/>: below 1 it starts its defences sooner.</summary>
-        public float DefenceStart;
-        /// <summary>Jammers it keeps per defended spot.</summary>
-        public int Jammers;
-        /// <summary>Mines it keeps per defended spot.</summary>
-        public int Mines;
         /// <summary>True when it walls its chokepoints.</summary>
         public bool Walls;
-        /// <summary>True when it builds a Radar.</summary>
-        public bool Radar;
         /// <summary>True when its army holds its chokepoint (Hold) while it isn't attacking (Turtle).</summary>
         public bool HoldsChokes;
         /// <summary>
@@ -425,12 +371,8 @@ namespace Config
         public float IdlePatienceSeconds;
         /// <summary>v0.21 §6.1: the share of the advantage it wants that idling never takes it below.</summary>
         public float IdleFloor;
-        /// <summary>v0.21 §6.2: the most of its fighting units it keeps at posts (holding ground away from its base).</summary>
-        public float PostShare;
         /// <summary>v0.21 §4.2: how many of its defended lanes (top threat axes first) it walls across.</summary>
         public int WallLanes;
-        /// <summary>v0.21 §4.2: wall lines per walled lane while money piles up (1: no extra layers).</summary>
-        public int MaxWallLayers;
 
         /// <summary>
         /// v0.21.3 §4.1: the ambitions by name, in the order of <c>WAR2D.Ai.AmbitionKind</c> (the index into
@@ -520,8 +462,6 @@ namespace Config
         public float UpkeepBankSeconds;
         /// <summary>Income left over its upkeep (per second) below which it builds Miners beyond its style's count.</summary>
         public float UpkeepHeadroom;
-        /// <summary>Balance above which an AI whose upkeep has caught up with its income expands before its time.</summary>
-        public float CappedExpandResources;
         /// <summary>Tiles from the HQ towards the enemy where the army gathers.</summary>
         public float GatherDistance;
         /// <summary>Tiles around an army's centre that count as its fight (strength on both sides).</summary>
@@ -536,8 +476,6 @@ namespace Config
         public float CounterShift;
         /// <summary>Weight of the building counters against the unit counters (Hard).</summary>
         public float BuildingCounterWeight;
-        /// <summary>Share of light units among the enemies seen above which it adds a turret per defended spot (Normal, Hard).</summary>
-        public float LightTurretShare;
         /// <summary>Tiles behind the front its Artillery and Snipers stay (Hard).</summary>
         public float BacklineDistance;
         /// <summary>v0.20: tiles ahead of the front its spotters go, so its gun line can fire to full range.</summary>
@@ -548,8 +486,6 @@ namespace Config
         public int BomberChecks;
         /// <summary>Match seconds before it scouts with any unit when it has no Scout.</summary>
         public float ScoutAfterSeconds;
-        /// <summary>Match seconds before it builds defences beyond its build order's.</summary>
-        public float DefenceAfterSeconds;
         /// <summary>Tiles past its start region's edge along a lane where a chokepoint defence goes.</summary>
         public float DefenceDistance;
         /// <summary>Most chokepoints it defends.</summary>
@@ -570,12 +506,8 @@ namespace Config
         public float MaxedAttackResources;
         /// <summary>A blueprint that makes no progress this long is cancelled (unreachable, or never staffed).</summary>
         public float StuckBlueprintSeconds;
-        /// <summary>A threat to its base worth at least this share of its attack group (and more than home holds) calls the attack back.</summary>
-        public float RecallShare;
         /// <summary>Most seconds an attack group marches to its staging point before the staging wait starts anyway.</summary>
         public float MarchSeconds;
-        /// <summary>Seconds of play after which a difficulty's <c>EarlyTurrets</c> go up.</summary>
-        public float EarlyTurretSeconds;
         /// <summary>Map size (tiles a side) at which a difficulty runs all its <c>Scouts</c>; smaller maps get proportionally fewer (at least one).</summary>
         public int ScoutsFullMapSize;
         /// <summary>A scout gives up a route stop it hasn't reached or seen in this long.</summary>
@@ -639,8 +571,6 @@ namespace Config
     {
         /// <summary>Tiles a relabel of the reach map labels per think (it is spread over thinks).</summary>
         public int TilesPerThink;
-        /// <summary>A walled target's worth is divided by (1 + its breach's wall health / this).</summary>
-        public float BreachCostScale;
         /// <summary>Seconds a breach may take once its group is at the wall before it gives the target up.</summary>
         public float BreachSeconds;
         /// <summary>Tiles short of the first breach wall its group stages.</summary>
@@ -662,8 +592,6 @@ namespace Config
         public int MaxForwardBases;
         /// <summary>An expansion's score is divided by 1 + this × the enemy pressure near it (§7.3).</summary>
         public float SafetyWeight;
-        /// <summary>Tiles ahead of a defended spot (out of its base) where its wall line crosses the lane (§4.2).</summary>
-        public float WallAhead;
         /// <summary>Seconds between its checks for destroyed wall tiles to put back (§4.2).</summary>
         public float WallCheckSeconds;
         /// <summary>Seconds a started wall line stays wanted after its lane stops asking for it (a turret lost, the threat dipped).</summary>
@@ -706,12 +634,11 @@ namespace Config
         /// <summary>v0.21.3 §5: Builder-seconds of repair held per own building over the horizon.</summary>
         public float RepairShare;
         // ---- walls (§13) ----
-        public float WallReach, MaxWallSpan, WallThreat;
+        public float WallReach, MaxWallSpan;
         // ---- forces (§7) ----
         /// <summary>Seconds apart two arrivals (a joint push and its ally) count as together; a forecast's window is three of these.</summary>
         public float PincerSlack;
         // ---- production (§8) ----
-        public float StyleLean, TechGain;
         /// <summary>v0.21.3 §4.3: units a Capability's Tech method makes first (Produce after its producer stands).</summary>
         public int CapabilityFirstUnits;
         /// <summary>v0.21.3 §4.3: the strength of a Know probe's force (about two Tanks).</summary>
@@ -719,11 +646,11 @@ namespace Config
         /// <summary>v0.21.3 §4.3: a Defend's attack is beaten once no enemy force it believes in is within the base for this long.</summary>
         public float DefendClearSeconds;
         // ---- unit control (§9) ----
-        public float PullBackHealth, KiteMargin, KiteSeconds, CutOffSeconds;
+        public float PullBackHealth, KiteMargin, KiteSeconds;
         // ---- forecasts (§10) ----
         public float ForecastConfidence;
         // ---- attack memory (§11) ----
-        public float FailedRaise, OtherLaneBonus;
+        public float FailedRaise;
         public int GiveUpAttempts;
         // ---- allies (§12) ----
         public float JoinStrength, JoinSeconds;

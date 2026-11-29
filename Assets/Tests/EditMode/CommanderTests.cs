@@ -53,7 +53,7 @@ public class CommanderTests
         foreach (AiDifficulty level in new[] { AiDifficulty.Easy, AiDifficulty.Normal, AiDifficulty.Hard })
         {
             AiDifficultyConfig d = c.Ai.GetDifficulty(level);
-            Assert.That(d.GoalHorizonSeconds, Is.EqualTo(c.Ai.Commander.GoalHorizonSeconds), $"{level}");
+            Assert.That(d.ForecastSeconds, Is.EqualTo(c.Ai.Commander.ForecastSeconds), $"{level}");
             Assert.That(d.Forecasts && d.AttackMemory && d.Allied && d.MatchupTargeting && d.PullsBack && d.KeepsRange, Is.True, $"{level}");
         }
         Assert.That(c.Ai.GetDifficulty(AiDifficulty.Hard).ActionsPerMinute, Is.EqualTo(300), "Hard's budget went up (owner, 2026-11-23)");
