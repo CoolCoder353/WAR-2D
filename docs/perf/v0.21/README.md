@@ -160,3 +160,64 @@ production actions, the march waits for its slowest unit): Hard-Normal 78% (14/1
 **Second round** (spec §17; budget 8 ms): with the building priority and expansion changes (`ai-bench-part3g`)
 `perf.part.ai` p95 2.88 ms (2.06–3.04); with all ten AI changes (`ai-bench-part3h`) 5.65 ms, pass. Most of Hard's
 think time is the Army manager (1.98 ms a think), then Allies (0.97) and Production (0.82). After the army tune (`ai-bench-part3i`) 4.19 ms (3.85–6.89), with the Army at 1.72 ms a think. After the wall and expansion fixes (`ai-bench-part3k`) 4.88 ms (3.92–5.21), with the Army at 1.63 ms a think; `perf.tick.main` p95 7.39 ms. The fps mean (1230, from 1628 in part3g) dropped too; it was run straight after the bench and hasn't been re-run alone.
+
+## v0.21.3, the goal commander (2026-11-28 and 29)
+
+[Spec](../../superpowers/specs/2026-11-25-v0.21.3-goal-commander-design.md) §14, Results, has the full tables and the
+exit criteria. Mirror benches in part 3's shape (90 matches), against `part3k` above.
+
+First 90 matches (`PerfResults/ai-bench-v0213-first`, `0c7c8087`: after stall fix 2, before stall fix 3):
+
+```
+AI bench: 90 matches, map 256/512/1024; exit criteria NOT met
+  Hard-Normal    83% (15/18, 95% 61%–94%) [256: 6/6, 512: 6/6, 1024: 3/6]  caps 3, draws 0, errors 0, median 6.3 min
+  Normal-Easy    78% (14/18, 95% 55%–91%) [256: 6/6, 512: 5/6, 1024: 3/6]  caps 4, draws 0, errors 0, median 5.6 min
+  Hard-Hard      18 games            caps 9, draws 0, errors 0, median 9.3 min
+  Normal-Normal  18 games            caps 6, draws 0, errors 0, median 12.4 min
+  Easy-Easy      18 games            caps 6, draws 0, errors 0, median 19.2 min
+  Unfinished: 28 caps
+```
+
+**The tune** (`PerfResults/ai-tune-v0213`, against the champion `v0213-0`, Hard-Hard at Speed 1 and Mistakes 0, 11
+knobs, confirmed on 16 seeds × 256, 512 and 1024): the best accepted, c071 (`Eliminate.Base` 1.5, `Survive.Base` 0.6,
+`AttackAdvantage` 1.6), won 15 and lost 2 of 48, with 31 unfinished; the base config (the champion's own values) won 11
+and lost 8, 29 unfinished. c070 (the two `Base` values alone) was rejected on think time. The guards' mirrors capped 63
+to 69% of 48 Hard mirrors.
+
+Final mirror (`PerfResults/ai-bench-v0213-exit-mirror-v2`, `eb30a637`: c071's two `Base` values, `AttackAdvantage` back
+at 1.3):
+
+```
+AI bench: 90 matches, map 256/512/1024; exit criteria NOT met
+  Hard-Normal    83% (15/18, 95% 61%–94%) [256: 6/6, 512: 6/6, 1024: 3/6]  caps 3, draws 0, errors 0, median 6.8 min
+  Normal-Easy   100% (18/18, 95% 82%–100%) [256: 6/6, 512: 6/6, 1024: 6/6]  caps 0, draws 0, errors 0, median 9.2 min
+  Hard-Hard      18 games            caps 12, draws 0, errors 0, median 6.1 min
+  Normal-Normal  18 games            caps 2, draws 0, errors 0, median 11.4 min
+  Easy-Easy      18 games            caps 0, draws 0, errors 0, median 21.3 min
+  Unfinished: 17 caps
+```
+
+| Mirror | `part3k` | First | Exit at 1.6 (`eab0e89b`) | Exit at 1.3 (`eb30a637`) |
+| --- | --- | --- | --- | --- |
+| Capped matches (256 / 512 / 1024) | 18 (2 / 4 / 12) | 28 (0 / 8 / 20) | 22 (3 / 8 / 11) | 17 (1 / 6 / 10) |
+| Hard beats Normal | 83% | 83% | 94% | 83% |
+| Normal beats Easy | 94% | 78% | 89% | 100% |
+| Expansions built of started (Hard, Normal, Easy) | 57%, 54%, 46% | 42%, 43%, 40% | 41%, 45%, 38% | 47%, 47%, 42% |
+| Walls finished of wanted (Hard, Normal, Easy) | 42%, 66%, – | 95%, 82%, 78% | 91%, 61%, 74% | 87%, 78%, 81% |
+| Dropped at a deadline | 8% | 11% | 15% | 14% |
+
+| Against `v0213-0` (90 matches, seeds from 2001) | New AI won | Champion won | Unfinished | Win rate of finished |
+| --- | --- | --- | --- | --- |
+| Exit at 1.6 (c071) | 11 | 16 | 63 | 41% (95% 25–59%) |
+| Exit at 1.3 | 12 | 17 | 61 | 41% (95% 26–59%) |
+
+Reading it: the mirror caps as often as part 3's, keeps the ladder and finishes more walls, but builds fewer of the
+expansions it starts; 10 of the 17 caps are on 1024 maps and 12 are Hard mirrors (5 on 512, 6 on 1024). c071's lead in the tune came from 17
+finished matches and did not hold on fresh seeds. At 1.6 a Balanced AI never attacked an army it believed equal (its
+lowest bar, 1.6 × the idle floor 0.75, is over 1), so the owner put `AttackAdvantage` back at 1.3. Not met from the
+spec's §12: 60% against the champion, at most 10 caps, 80% of expansions built, 90% of walls finished.
+
+**Perf gate, AI form** (`WAR_PERF_AI=Hard tools/perf-run.sh 3` at `eb30a637`): `perf.part.ai` p95 3.82 ms (3.29–5.32),
+pass against 8 (part3k's build 4.88); `perf.tick.main` p95 8.19 ms (7.45–8.43), pass against 28; `perf.part.settled`
+p95 5.73 ms; fps mean 1,085; up to 5,358 units. Hard's think time is now mostly the Commander (0.83 ms a think in the
+final mirror), then the view and reach (0.73) and Alarms (0.65).
