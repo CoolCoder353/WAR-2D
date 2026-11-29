@@ -197,6 +197,60 @@ public class StallFixTests
         Assert.That(world.Count(world.Ai, BuildingType.Barracks), Is.EqualTo(1), "no second Barracks beside the idle one");
     }
 
+    /// <summary>
+    /// The same flake, what c26f30f6 left: the idle-producer reflex filled a Barracks to <c>QueueAhead</c> one unit a click
+    /// (a queue step of 1), so every unit cost an action, and Easy's 30 actions a minute were too few for its army. It
+    /// queues a whole <c>QueueBatch</c> in one click (one ChangeQueues action), as stall 1's F1 meant and the other queues
+    /// do while banked.
+    /// </summary>
+    [Test]
+    public void TheIdleReflexQueuesAWholeBatchInOneClick()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Easy, AiStyle.Rusher, new ProductionManager());
+        world.Brain.SetDials(0f, 0f); // Easy's speed, no mistakes
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.AddBuilding(world.Ai, BuildingType.Barracks, world.Buildings.Single(b => b.Id == hq).Anchor + new int2(9, 0));
+        world.Resources = 30000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(world.Brain.Context.Policy.BankSeconds + 10.0);
+        int batch = world.Brain.Context.Config.Play.QueueBatch;
+        Assume.That(SpawnerRules.IsQueueStep(batch), Is.True, "the batch is a queue button's step");
+        List<AiAction> queues = world.Actions.Where(a => a.Kind == AiActionKind.ChangeQueues).ToList();
+        Assert.That(queues, Is.Not.Empty, "the idle Barracks is queued");
+        Assert.That(queues[0].Value, Is.EqualTo(batch), $"its first click queues a whole batch (steps {string.Join(", ", queues.Select(a => a.Value))})");
+        Assert.That(world.Brain.Manager<ProductionManager>().IdleUnits, Is.GreaterThanOrEqualTo(batch));
+    }
+
+    /// <summary>
+    /// The batch spends only the reflex's ledger (<see cref="AiState.ReflexBudget"/>: what is free above <c>BankHigh</c>,
+    /// each unit its price and its upkeep over <c>GoalHorizonSeconds</c>): money piling up a few units over <c>BankHigh</c>
+    /// buys those few, never a batch of ten.
+    /// </summary>
+    [Test]
+    public void TheIdleReflexsBatchStaysWithinItsBudget()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Easy, AiStyle.Rusher, new ProductionManager());
+        world.Brain.SetDials(0f, 0f);
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        world.AddBuilding(world.Ai, BuildingType.Barracks, world.Buildings.Single(b => b.Id == hq).Anchor + new int2(9, 0));
+        AiContext ai = world.Brain.Context;
+        float cheapest = float.PositiveInfinity;
+        foreach (UnitType t in SpawnerRules.Produces(BuildingType.Barracks))
+            cheapest = math.min(cheapest, ai.State.CostOf(t) + ai.State.UpkeepOf(t) * ai.Config.Commander.GoalHorizonSeconds);
+        Assume.That(cheapest, Is.GreaterThan(0f).And.LessThan(float.PositiveInfinity), "a Barracks unit costs something");
+        int batch = ai.Config.Play.QueueBatch;
+        world.Resources = ai.Policy.BankHigh + cheapest * (batch - 0.5f); // a few units over BankHigh, short of a batch of the cheapest
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(ai.Policy.BankSeconds + 10.0);
+        Assume.That(world.Brain.Manager<ProductionManager>().IdleUnits, Is.GreaterThan(0), "money piled up: the reflex ran");
+        Assert.That(world.Actions.Where(a => a.Kind == AiActionKind.ChangeQueues).Select(a => a.Value), Has.None.GreaterThanOrEqualTo(batch),
+            "no batch it can't pay for with what lies above BankHigh");
+    }
+
     // ---- F3: an Army short of its strength ----
 
     [Test]

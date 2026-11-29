@@ -274,9 +274,12 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// v0.21.3 §6.4 reflex (stall 1): while money piles up (<see cref="AiState.Banked"/>: over <c>BankHigh</c> for
-        /// <c>BankSeconds</c>), each army producer with room in its queue (<c>QueueAhead</c>) makes the type of the army mix
-        /// (<see cref="ArmyMakeup.Shares"/> against every enemy it knows, part 3's mix) furthest below its share of the army,
-        /// or carries on with the type it is making. It spends only the money no plan needs (the projection's lowest bank
+        /// <c>BankSeconds</c>), each army producer with room in its queue (<c>QueueBatch</c>, as every queue keeps while
+        /// banked) makes the type of the army mix (<see cref="ArmyMakeup.Shares"/> against every enemy it knows, part 3's mix)
+        /// furthest below its share of the army, or carries on with the type it is making. An empty producer it can pay for
+        /// gets a whole <c>QueueBatch</c> in one click (one ChangeQueues action, a queue button's step): at
+        /// <c>QueueAhead</c> each unit cost a click, and at Easy's 30 actions a minute its Barracks stood idle while the bank
+        /// grew (the v0.21.3 PlayMode flake). It spends only the money no plan needs (the projection's lowest bank
         /// over the horizon, and what is free less what is committed) above <c>BankHigh</c>, kept in hand, from the think's
         /// one ledger (<see cref="AiState.ReflexBudget"/>, after the producer reflex's charge), each unit charged its price and
         /// its upkeep over <c>GoalHorizonSeconds</c> (which lowers the plans' later buckets);
@@ -294,7 +297,7 @@ namespace WAR2D.Ai
             int army = 0;
             for (int t = 0; t < Types && t < state.UnitCount.Length; t++)
                 if ((UnitType)t != UnitType.Builder) army += state.UnitCount[t] + state.QueuedCount[t];
-            int ahead = ai.Config.Play.QueueAhead;
+            int ahead = ai.Config.Play.QueueBatch; // a whole batch a click, as the other queues while banked
             float horizon = ai.Config.Commander.GoalHorizonSeconds;
             CountOwed();
             foreach (int index in state.Producers)
