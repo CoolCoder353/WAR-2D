@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- All gameplay balance values. Parsed by Config.ConfigParser (invariant culture, strict). -->
 <GameConfig>
-  <!-- The release (2026-11-02): shown on the main menu as "v<Version> <Name>". Builds take their version (bundleVersion,
+  <!-- The release (2026-11-30): shown on the main menu as "v<Version> <Name>". Builds take their version (bundleVersion,
        which Steam joins compare) from <Version>; ReleaseVersionTests fails when the two disagree in the editor. -->
   <Release>
-    <Version>0.20.0</Version>
-    <Name>Onslaught</Name>
+    <Version>0.21.3</Version>
+    <Name>Warpath</Name>
   </Release>
 
   <Resources>
