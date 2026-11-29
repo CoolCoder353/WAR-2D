@@ -115,7 +115,7 @@ namespace WAR2D.Ai
             // v0.21.3 §6.4: Miners are wants the Builder manager's Miner reflex places, most urgent in a deficit.
             int homeMiners = state.CountNear(BuildingType.Miner, state.Home, baseRadius + 4f);
             if (homeMiners < ai.Style.Miners || ((capped || more || state.Deficit) && !baseFull))
-                state.Want(BuildingType.Miner, state.Hq.Anchor, baseRadius, baseKey, urgency: state.Deficit ? 3f : 0f);
+                state.Want(BuildingType.Miner, state.Hq.Anchor, baseRadius, baseKey, urgency: MinerUrgency(state, homeMiners >= ai.Style.Miners && !capped));
 
             // v0.21.3 §6.4: a region a commander plan took is mined once held (its first Miner is
             // the plan's step, so none is wanted before one stands).
@@ -125,9 +125,18 @@ namespace WAR2D.Ai
                 int key = AiKeys.Of(AiKeys.Place, (int)BuildingType.Miner, index);
                 int there = state.CountNear(BuildingType.Miner, region.Centre, region.Radius + 4f);
                 if (there < ai.Style.MinersPerExpansion || ((capped || more) && !state.IsSaturated(key)))
-                    state.Want(BuildingType.Miner, region.Centre, region.Radius + 4f, key, urgency: state.Deficit ? 3f : 0f);
+                    state.Want(BuildingType.Miner, region.Centre, region.Radius + 4f, key, urgency: MinerUrgency(state, there >= ai.Style.MinersPerExpansion && !capped));
             }
         }
+
+        /// <summary>
+        /// A Miner want's urgency: <see cref="Want.Deficit"/> in a deficit; <see cref="Want.Spare"/> for one that only
+        /// saturates (<paramref name="beyondNeed"/>: past the style's count there, upkeep covered) while money piles up, when
+        /// more income is worth less than the actions it costs (pm-flake-report.md: an Easy AI's every action went on Miners
+        /// while its Barracks stood idle on a bank of tens of thousands); else 0.
+        /// </summary>
+        internal static float MinerUrgency(AiState state, bool beyondNeed) =>
+            state.Deficit ? Want.Deficit : beyondNeed && state.Banked ? Want.Spare : 0f;
 
         /// <summary>
         /// The readouts' counts, from the commander's Take region objectives: started (one began running), dropped (one ended

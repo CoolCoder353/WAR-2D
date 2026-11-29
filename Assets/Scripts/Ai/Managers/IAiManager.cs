@@ -14,6 +14,10 @@ namespace WAR2D.Ai
         /// <summary>Placing a building, a wall or a blueprint's Builders: above production and army orders (Normal), below
         /// Builders and miners (High), so planned buildings get placed rather than dropped from the budget (owner, 2026-11-23).</summary>
         public const float Building = 70f;
+        /// <summary>A Miner wanted only to saturate while money piles up: just below an idle army producer's order (Normal), so
+        /// at a low action rate the producers already standing are fed first (pm-flake-report.md: at Easy's 30 actions a minute
+        /// such Miners, at High, took every action and its Barracks stood idle on a bank of tens of thousands).</summary>
+        public const float Spare = Normal - 1f;
         public const float Low = 25f;
     }
 

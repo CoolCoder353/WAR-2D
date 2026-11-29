@@ -1509,9 +1509,17 @@ namespace WAR2D.Ai
         }
 
         /// <summary>
+        /// A Miner want's placement priority: <see cref="AiPriority.Critical"/> − 1 in a deficit; <see cref="AiPriority.Spare"/>
+        /// for one that only saturates while money piles up (<see cref="Want.Spare"/>); else <see cref="AiPriority.High"/>.
+        /// </summary>
+        internal static float MinerPriority(in Want w) =>
+            w.Urgency >= Want.Deficit ? AiPriority.Critical - 1f : w.Urgency < 0f ? AiPriority.Spare : AiPriority.High;
+
+        /// <summary>
         /// v0.21.3 §6.4 (reflex, in place of the part 2 timeline): the Economy manager's Miner wants (its home and its held
         /// regions, with its saturation rules) are placed on free gems with part 3's placement logic, at
-        /// <see cref="AiPriority.High"/> (<see cref="AiPriority.Critical"/> − 1 in a deficit). Each want pays as an earner, searches
+        /// <see cref="MinerPriority"/> (High; Critical − 1 in a deficit; <see cref="AiPriority.Spare"/> for a Miner that only
+        /// saturates while money piles up). Each want pays as an earner, searches
         /// round its point within its own budget of <c>PlacementTriesPerThink</c> a think, and with no spot found gives the
         /// money back, sends a Builder to explore and retries after <c>SearchRetrySeconds</c> (with nothing left to explore,
         /// its area is full for <c>SaturatedSeconds</c>). Needs a Builder to build them.
@@ -1552,7 +1560,7 @@ namespace WAR2D.Ai
                     continue;
                 }
                 outcomes[7]++;
-                ai.Propose(w.Urgency >= 3f ? AiPriority.Critical - 1f : AiPriority.High, AiAction.PlaceBuilding(BuildingType.Miner, anchor, rotation), w.Key);
+                ai.Propose(MinerPriority(w), AiAction.PlaceBuilding(BuildingType.Miner, anchor, rotation), w.Key);
                 state.AddPending(BuildingType.Miner, anchor);
                 if (ai.Log.Enabled) LogMiner(ai, anchor, w.Key);
             }
@@ -1589,7 +1597,8 @@ namespace WAR2D.Ai
         /// next. It spends only the money the plans leave above <c>BankHigh</c>, from the think's one ledger
         /// (<see cref="AiState.ReflexBudget"/>), charged its price and its upkeep over <c>GoalHorizonSeconds</c> in every think
         /// it pays, so the idle producers after it see that charge (stall 1 review I2). It is placed like a Place step (a free
-        /// production plot of the home layout, else a search round home).
+        /// production plot of the home layout, else a search round home). No producer of a type is added while one of that
+        /// type stands idle (<see cref="IdleOfType"/>).
         /// </summary>
         private void KeepProducers(AiContext ai, AiState state)
         {
@@ -1668,6 +1677,23 @@ namespace WAR2D.Ai
             return roomOk;
         }
 
+        /// <summary>
+        /// True while a finished producer of the type stands idle (nothing queued). Money piling up beside it says its queue
+        /// isn't being kept, not that it needs another (pm-flake-report.md: at Easy's 30 actions a minute its first Barracks
+        /// stood idle while the reflex placed four more, each a placement and Builder orders taken from the queue clicks).
+        /// </summary>
+        private static bool IdleOfType(AiContext ai, AiState state, BuildingType type)
+        {
+            TeamView view = ai.View;
+            foreach (int i in state.Producers)
+            {
+                if (i < 0 || i >= view.Buildings.Count) continue;
+                AiBuilding b = view.Buildings[i];
+                if (b.Type == type && b.Queued <= 0) return true;
+            }
+            return false;
+        }
+
         /// <summary>The producer type the reflex adds next (see <see cref="KeepProducers"/>), or None.</summary>
         private BuildingType NextProducer(AiContext ai, AiState state)
         {
@@ -1683,7 +1709,7 @@ namespace WAR2D.Ai
             float lowest = 1f;
             foreach (BuildingType t in ArmyMakeup.ProducerTypes)
             {
-                if (!ai.Style.Producers.TryGetValue(t, out int wanted) || wanted <= 0) continue;
+                if (!ai.Style.Producers.TryGetValue(t, out int wanted) || wanted <= 0 || IdleOfType(ai, state, t)) continue;
                 float target = wanted + (styleProducers > 0 ? extra * wanted / (float)styleProducers : 0f);
                 float share = state.BuildingCount[(int)t] / target;
                 if (share < lowest) { lowest = share; next = t; }

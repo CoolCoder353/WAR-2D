@@ -15,8 +15,15 @@ namespace WAR2D.Ai
         /// <summary>Where it should go (the search starts here) and how far from there it may go.</summary>
         public int2 Near;
         public float Radius;
-        /// <summary>3 or more in a deficit (it is placed ahead of nearly everything).</summary>
+        /// <summary>
+        /// <see cref="Deficit"/> or more in a deficit (it is placed ahead of nearly everything); <see cref="Spare"/> (below 0)
+        /// for a Miner that only saturates while money piles up (placed below an idle producer's order); else 0.
+        /// </summary>
         public float Urgency;
+        /// <summary>The <see cref="Urgency"/> of a Miner wanted in a deficit.</summary>
+        public const float Deficit = 3f;
+        /// <summary>The <see cref="Urgency"/> of a Miner wanted only to saturate while money piles up.</summary>
+        public const float Spare = -1f;
         /// <summary>Names the want (stable across thinks: its placement search goes on under it), free tiles kept around it, and its lane (-1 any).</summary>
         public int Key, Gap, Lane;
     }

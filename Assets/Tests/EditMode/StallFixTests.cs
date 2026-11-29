@@ -121,6 +121,82 @@ public class StallFixTests
         Assert.That(i, Is.LessThanOrEqualTo(25), "within a queue's run-out of the reflex's units and the step's own build time");
     }
 
+    /// <summary>
+    /// v0.21.3 PlayMode flake (pm-flake-report.md): an Easy AI (30 actions a minute) with money piling up spent every
+    /// action on saturating Miners (placed at High, and their Builders' orders) and none on its idle Barracks: the army
+    /// production it proposed waited past <c>ProposalWaitSeconds</c> and was dropped, think after think, so it kept a bank
+    /// of tens of thousands and no army. While banked, a Miner beyond what the style keeps (no deficit, upkeep covered) is
+    /// proposed below an idle producer's order: the Barracks get their units, and the gems still fill with what is left.
+    /// </summary>
+    [Test]
+    public void AnEasyAiWithMoneyPilingUpQueuesItsArmyAheadOfMoreMiners()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Easy, AiStyle.Rusher, new EconomyManager(), new BuilderManager(), new ProductionManager());
+        world.Brain.SetDials(0f, 0f); // Easy's speed (30 actions a minute), no mistakes
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        int2 anchor = world.Buildings.Single(b => b.Id == hq).Anchor;
+        world.AddBuilding(world.Ai, BuildingType.Barracks, anchor + new int2(9, 0));
+        for (int i = 0; i < 8; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)anchor + new float2(-3f, i - 4f));
+        world.Resources = 30000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        AiPolicyConfig policy = world.Brain.Context.Policy;
+        world.Run(policy.BankSeconds + 60.0);
+        Assert.That(world.Brain.Context.State.Banked, Is.True, "money piles up");
+        int minersPlaced = world.Actions.Count(a => a.Kind == AiActionKind.PlaceBuilding && a.Value == (int)BuildingType.Miner);
+        Assert.That(minersPlaced, Is.GreaterThan(0), "it still saturates its gems");
+        Assert.That(Army(world), Is.GreaterThanOrEqualTo(3), $"its idle Barracks make an army ({minersPlaced} Miners placed, {world.Actions.Count} actions)");
+    }
+
+    /// <summary>
+    /// The same fix's rules: a Miner wanted only to saturate (past the style's count, upkeep covered) while money piles up
+    /// is Spare, placed just below an idle producer's order (Normal) and above a queue's top-up (Low); one the style needs,
+    /// or any before money piles up, stays at High; a deficit's comes first whatever it is for.
+    /// </summary>
+    [Test]
+    public void ASaturatingMinerWaitsForTheIdleProducersOnlyWhileMoneyPilesUp()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Easy, AiStyle.Rusher, new EconomyManager());
+        AiState state = world.Brain.Context.State;
+        float PriorityOf(bool beyondNeed) => BuilderManager.MinerPriority(new Want { Type = BuildingType.Miner, Urgency = EconomyManager.MinerUrgency(state, beyondNeed) });
+        state.Banked = false;
+        state.Deficit = false;
+        Assert.That(PriorityOf(true), Is.EqualTo(AiPriority.High), "money not piling up: more income is worth an action");
+        state.Banked = true;
+        Assert.That(PriorityOf(false), Is.EqualTo(AiPriority.High), "a Miner the style keeps");
+        Assert.That(PriorityOf(true), Is.EqualTo(AiPriority.Spare), "only to saturate, while banked");
+        Assert.That(AiPriority.Spare, Is.LessThan(AiPriority.Normal).And.GreaterThan(AiPriority.Low), "below an idle producer's order, above a top-up");
+        state.Deficit = true;
+        Assert.That(PriorityOf(true), Is.EqualTo(AiPriority.Critical - 1f), "a deficit's Miner first");
+    }
+
+    /// <summary>
+    /// The same flake: with money piling up the producer reflex placed Barracks after Barracks beside one that stood idle
+    /// (Easy's queue clicks were dropped for want of actions, and each new producer took a placement and Builder orders
+    /// more). No producer of a type is added while one of that type stands idle: here the Barracks never gets a queue (no
+    /// Production manager), so the reflex adds the Rusher's other types and never a second Barracks.
+    /// </summary>
+    [Test]
+    public void TheProducerReflexAddsNoProducerOfATypeWhileOneOfThatTypeStandsIdle()
+    {
+        var world = new AiSandbox(256, 5);
+        world.MakeBrain(AiDifficulty.Hard, AiStyle.Rusher, new BuilderManager());
+        world.Brain.SetDials(1f, 0f);
+        int hq = world.AddBuilding(world.Ai, BuildingType.Base, world.Sites[0]);
+        int2 at = world.Buildings.Single(b => b.Id == hq).Anchor;
+        world.AddBuilding(world.Ai, BuildingType.Barracks, at + new int2(9, 0));
+        for (int i = 0; i < 6; i++) world.AddUnit(world.Ai, UnitType.Builder, (float2)at + new float2(-4 + i, -4));
+        world.Resources = 50000f;
+        world.State = GameState.Playing;
+        world.RevealAll();
+        world.Run(world.Brain.Context.Policy.BankSeconds + 120.0);
+        Assert.That(world.Count(world.Ai, BuildingType.HeavyFactory) + world.Count(world.Ai, BuildingType.SiegeWorkshop), Is.GreaterThan(0),
+            "the test means something: money piling up adds producers");
+        Assert.That(world.Count(world.Ai, BuildingType.Barracks), Is.EqualTo(1), "no second Barracks beside the idle one");
+    }
+
     // ---- F3: an Army short of its strength ----
 
     [Test]
