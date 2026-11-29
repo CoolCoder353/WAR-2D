@@ -221,3 +221,25 @@ spec's §12: 60% against the champion, at most 10 caps, 80% of expansions built,
 pass against 8 (part3k's build 4.88); `perf.tick.main` p95 8.19 ms (7.45–8.43), pass against 28; `perf.part.settled`
 p95 5.73 ms; fps mean 1,085; up to 5,358 units. Hard's think time is now mostly the Commander (0.83 ms a think in the
 final mirror), then the view and reach (0.73) and Alarms (0.65).
+
+**After the fixes** (mirror only, same shape; the champion bench was not re-run). `-v3` is at `c26f30f6` (the final
+review's fixes, the dead config numbers removed, saturating Miners at Spare). `-v4` is at `19e9aaf9`, the branch's last
+code, which adds the idle reflex's batch a click and the claim give-up. `-v4-noclaim` is the same build with
+`ClaimLosses` 64 (through `AI_BENCH_CONFIG`), which turns the give-up off.
+
+| Mirror (90 matches) | `eb30a637` | `-v3` | `-v4-noclaim` | `-v4` |
+| --- | --- | --- | --- | --- |
+| Capped (256 / 512 / 1024) | 17 (1 / 6 / 10) | 18 (2 / 5 / 11) | 21 (1 / 6 / 14) | 29 (3 / 11 / 15) |
+| Hard beats Normal | 83% | 89% | 67% | 78% |
+| Normal beats Easy | 100% | 94% | 89% | 89% |
+| Expansions built of started (Hard, Normal, Easy) | 47%, 47%, 42% | 45%, 48%, 46% | 44%, 44%, 40% | 31%, 34%, 35% |
+| Claimed Builders lost, a seat | 27.8 | 30.6 | 31.1 | 14.0 |
+| Walls finished (Hard, Normal, Easy) | 87%, 78%, 81% | 91%, 77%, 84% | 91%, 86%, 81% | 94%, 84%, 77% |
+| Army at 10 min (Hard, Normal, Easy) | 977, 277, 19 | 916, 284, 58 | 1,663, 625, 154 | 1,329, 747, 140 |
+
+Batching roughly doubled the armies at minute 10. The give-up halved the claimed Builders lost but ends many more
+claims early (expansions started 1,961 → 2,779, about as many built and held at the end, so built of started falls to
+about a third). The caps went 18 → 21 → 29, but the two `19e9aaf9` runs, one number apart, also differ by 11 points in
+Hard against Normal: a difference of 8 caps in 90 is about one standard deviation, so neither change is shown to move
+the caps. The owner kept both (2026-11-30). `tools/check.sh` at `19e9aaf9`: EditMode 1885/1888 (3 skipped), PlayMode
+105/105.
