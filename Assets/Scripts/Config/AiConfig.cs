@@ -682,6 +682,12 @@ namespace Config
         /// </summary>
         public float ClaimMargin = 10f;
         /// <summary>
+        /// v0.21.3: claimed Builders of one objective that may die before its ClaimBuilders step fails (each redo then fails
+        /// at once, so the plan switches method and the objective ends NoMethod); the region is then avoided for
+        /// <c>AvoidSeconds</c>. The default is <c>ExpansionBuilders</c>: a claim that lost a whole team gives up.
+        /// </summary>
+        public int ClaimLosses = 2;
+        /// <summary>
         /// v0.21.3 §4.3: the name of every method the commander has (<c>MethodLibrary.Standard</c> registers exactly these;
         /// <c>MethodLibrary.Names</c> is this array). &lt;Methods&gt; must list each of them once and nothing else. Kept here so
         /// the parser, which can't see the AI assembly, checks the config against it.

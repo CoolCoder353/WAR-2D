@@ -920,6 +920,8 @@ namespace WAR2D.Ai
 
         /// <summary>Stall fix 3 (F6): ClaimBuilders steps that failed because their Builders didn't get there in time (dev reads).</summary>
         public int ClaimFailures { get; private set; }
+        /// <summary>v0.21.3: claims given up because <c>ClaimLosses</c> of their Builders died, once per objective (dev reads).</summary>
+        public int ClaimsGivenUp { get; private set; }
         private readonly Dictionary<int, double> noticedAt = new Dictionary<int, double>(); // Builder id -> when its idleness is noticed (Idle mistake)
         private readonly List<int> cancelIds = new List<int>(1), claimScratch = new List<int>(8);
         private int placeTries = -1;
@@ -1034,13 +1036,15 @@ namespace WAR2D.Ai
         /// try's start, the first think it holds them all (stall fix 3, F6: before, a claim that never got there held its
         /// objective, committed, until the cap; review minor 6);
         /// else running (the Builder need queues more). Claimed Builders take no work outside the area until the objective
-        /// ends; while it has any, the objective is committed (§6.1).
+        /// ends; while it has any, the objective is committed (§6.1). It also fails, at every run, once <c>ClaimLosses</c> of
+        /// the objective's claimed Builders died (<see cref="ClaimLost"/>).
         /// </summary>
         private StepState RunClaim(AiContext ai, Objective o, Step s)
         {
             TeamView view = ai.View;
             AiState state = ai.State;
             int claim = ClaimOf(o);
+            if (ClaimLost(ai, o, s, claim)) return StepState.Failed;
             float2 centre = (float2)s.At + 0.5f;
             float area = ClaimRadius(ai, o), area2 = area * area;
             state.ClaimAreas[claim] = (centre, area);
@@ -1107,6 +1111,36 @@ namespace WAR2D.Ai
             bool never = !state.HasHq || math.max(ai.Difficulty.Builders, ai.Difficulty.MaxBuilders) < want;
             if (have < want && state.Builders.Count + state.QueuedCount[(int)UnitType.Builder] < want && never) { claimSince.Remove(s.Handle); claimRan.Remove(s.Handle); return StepState.Failed; }
             return StepState.Running;
+        }
+
+        /// <summary>
+        /// v0.21.3 (owner's ruling): a claim that keeps losing its Builders gives up. Once <c>ClaimLosses</c> of the objective's
+        /// claimed Builders died (counted by the Economy manager in <see cref="AiState.ClaimDeaths"/>, over every try and
+        /// method of the objective, since its claim is the objective's), the step lets its survivors go (no longer committed)
+        /// and fails, then at every redo too: the plan check redoes it <c>StepFailLimit</c> times and switches method, the
+        /// next method's claim fails as well, and the objective ends NoMethod. However it ends, its region is then avoided
+        /// for <c>AvoidSeconds</c> (<see cref="Objective.ClaimLost"/>). The check runs in the step's dispatch, every think,
+        /// so a Skip slip (which skips a plan check) only delays the redo and the switch, while the failed step sends and
+        /// claims no Builder. Before, the step ran on and its Builder need had lost ones replaced, a claim a think, into a
+        /// region an enemy held.
+        /// </summary>
+        private bool ClaimLost(AiContext ai, Objective o, Step s, int claim)
+        {
+            AiState state = ai.State;
+            if (!o.ClaimLost)
+            {
+                state.ClaimDeaths.TryGetValue(claim, out int dead);
+                if (dead < math.max(1, ai.Config.Commander.ClaimLosses)) return false;
+                o.ClaimLost = true;
+                ClaimsGivenUp++;
+                ai.Log.Add(ai.Now, AiLogKind.Order, "Builder", o.Id, s.At, () => $"claim of {o}: {dead} claimed Builders died, step failed (gives up)");
+            }
+            Unclaim(state, claim);
+            claimSentAt.Remove(s.Handle);
+            claimSince.Remove(s.Handle);
+            claimRan.Remove(s.Handle);
+            o.Committed = false;
+            return true;
         }
 
         /// <summary>

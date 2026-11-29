@@ -41,12 +41,16 @@ public partial class StallFix3Tests
         return best;
     }
 
-    /// <summary>The commander and the real Builder executor, Take region Quick only, two Builders at home, proposing the farthest free region.</summary>
-    private static (AiSandbox world, CommanderManager c, int region) ClaimRig()
+    /// <summary>
+    /// The commander and the real Builder executor, Take region Quick only, two Builders at home, proposing the farthest free
+    /// region. With <paramref name="economy"/>, the Economy manager too (it counts claimed Builders that die and replaces lost ones).
+    /// </summary>
+    private static (AiSandbox world, CommanderManager c, int region) ClaimRig(bool economy = false)
     {
         var world = new AiSandbox(256, 5);
         var c = new CommanderManager();
-        world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, new BuilderManager());
+        if (economy) world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, new EconomyManager(), new BuilderManager());
+        else world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced, c, new BuilderManager());
         world.Brain.SetDials(1f, 0f);
         var quick = new MethodLibrary();
         quick.Add(new TakeRegionQuick());
@@ -160,5 +164,88 @@ public partial class StallFix3Tests
         Assert.That(RegionScore.Of(ai, r), Is.EqualTo(0f), "a region just dropped is avoided");
         world.Run(ai.Policy.AvoidSeconds + 2.0);
         Assert.That(RegionScore.Of(ai, r), Is.GreaterThan(0f), "and taken up again after AvoidSeconds");
+    }
+
+    /// <summary>
+    /// Kills one Builder claimed for the claim (the objective's id negated) that hasn't reached its area yet, and stands a
+    /// new one at home (the HQ replacing it); false when none is on its way.
+    /// </summary>
+    private static bool KillOneClaimed(AiSandbox world, AiContext ai, Objective o, AiRegion region)
+    {
+        int claim = -System.Math.Max(1, o.Id);
+        float area = region.Radius + ai.Config.Commander.ClaimMargin;
+        foreach (var c in ai.State.ClaimedBuilders)
+        {
+            if (c.Value != claim) continue;
+            int i = world.Units.FindIndex(u => u.Id == c.Key);
+            if (i < 0 || math.distance(world.Units[i].Position, (float2)region.Centre + 0.5f) <= area) continue;
+            world.Units.RemoveAt(i);
+            world.AddUnit(world.Ai, UnitType.Builder, (float2)world.Sites[0] + new float2(4f, 2f));
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// v0.21.3 (owner's ruling): a claim whose Builders keep dying on the walk gives up. Its claimed Builders are killed one
+    /// at a time on their way (the Economy manager counts each; a new one stands at home); once <c>ClaimLosses</c> died the
+    /// ClaimBuilders step fails, sends no more Builders, lets its claim go, and the objective ends NoMethod (its only
+    /// method's claim fails at every redo) with its region avoided for <c>AvoidSeconds</c>. Before, the claim ran on,
+    /// claiming each replacement.
+    /// </summary>
+    [Test]
+    public void AClaimThatLosesItsBuildersPastTheLimitFailsAndItsRegionIsAvoided()
+    {
+        var (world, c, region) = ClaimRig(economy: true);
+        AiContext ai = world.Brain.Context;
+        int limit = ai.Config.Commander.ClaimLosses;
+        Assume.That(limit, Is.GreaterThanOrEqualTo(1));
+        Assume.That(RegionScore.Of(ai, region), Is.GreaterThan(0f));
+        AiRegion r = world.Regions[region];
+        Objective o = c.All.First(x => x.Kind == ObjectiveKind.TakeRegion && x.Running);
+        int claim = -System.Math.Max(1, o.Id);
+        Step step = o.Plan.Steps.First(s => s.Kind == StepKind.ClaimBuilders);
+        int killed = 0;
+        double start = world.Time, lastKill = double.NegativeInfinity;
+        while (o.Running && world.Time - start < 120.0)
+        {
+            if (killed < limit + 3 && world.Time - lastKill >= 3.0 && KillOneClaimed(world, ai, o, r)) { killed++; lastKill = world.Time; }
+            world.Run(0.5);
+        }
+        ai.State.ClaimDeaths.TryGetValue(claim, out int dead);
+        Assert.That(dead, Is.EqualTo(limit), $"the claim stopped claiming Builders once {limit} died (killed {killed}; step {step.State}, fails {step.Fails}; objective {o.State} {o.End})");
+        Assert.That(o.Running, Is.False, $"the objective gave up (step {step.State}, fails {step.Fails}, given up {world.Brain.Manager<BuilderManager>().ClaimsGivenUp})");
+        Assert.That(o.End, Is.EqualTo(ObjectiveEnd.NoMethod), $"its only method's claim failed at every redo (ended {o.End} at {o.Ended - start:0} s; killed {killed}; dead {dead}; fails {step.Fails})");
+        Assert.That(world.Brain.Manager<BuilderManager>().ClaimsGivenUp, Is.EqualTo(1));
+        Assert.That(ai.State.ClaimedBuilders.ContainsValue(claim), Is.False, "its surviving Builders were let go");
+        Assert.That(ai.State.AvoidRegions.ContainsKey(region), Is.True, "the region is avoided");
+        world.Run(1.0);
+        Assert.That(RegionScore.Of(ai, region), Is.EqualTo(0f), "so it isn't taken up again at once");
+        Assert.That(c.All.Any(x => x.Kind == ObjectiveKind.TakeRegion && x.Running && x.Region == region), Is.False, "and no new objective walks back in");
+    }
+
+    /// <summary>
+    /// v0.21.3: a claim that loses fewer than <c>ClaimLosses</c> of its Builders keeps going: the one killed on its way is
+    /// replaced (a new one at home), that one is claimed, and the claim gets there.
+    /// </summary>
+    [Test]
+    public void AClaimThatLosesFewerBuildersKeepsGoing()
+    {
+        var (world, c, region) = ClaimRig(economy: true);
+        AiContext ai = world.Brain.Context;
+        Assume.That(ai.Config.Commander.ClaimLosses, Is.GreaterThanOrEqualTo(2), "one loss is under the limit");
+        AiRegion r = world.Regions[region];
+        Objective o = c.All.First(x => x.Kind == ObjectiveKind.TakeRegion && x.Running);
+        Step step = o.Plan.Steps.First(s => s.Kind == StepKind.ClaimBuilders);
+        world.Run(2.0);
+        Assert.That(KillOneClaimed(world, ai, o, r), Is.True, "a claimed Builder on its way is killed");
+        double start = world.Time;
+        while (o.Running && step.State != StepState.Done && world.Time - start < 300.0) world.Run(1.0);
+        ai.State.ClaimDeaths.TryGetValue(-System.Math.Max(1, o.Id), out int dead);
+        Assert.That(dead, Is.EqualTo(1));
+        Assert.That(step.State, Is.EqualTo(StepState.Done), $"the claim got there (fails {step.Fails}; objective {o.State} {o.End}; {world.Time - start:0} s)");
+        Assert.That(step.Fails, Is.EqualTo(0));
+        Assert.That(world.Brain.Manager<BuilderManager>().ClaimsGivenUp, Is.EqualTo(0), "one loss doesn't give up");
+        Assert.That(ai.State.AvoidRegions.ContainsKey(region), Is.False);
     }
 }

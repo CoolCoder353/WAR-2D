@@ -258,12 +258,12 @@ namespace WAR2D.Ai
                 ["deadlineDrops"] = Context.Commander != null ? Context.Commander.DeadlineNotes.ToArray() : new string[0],
                 // Stall fix 3 (F7): when it first believed an enemy HQ (seconds of play, -1 never); Know proposals the Done-block
                 // held; Recall take-overs of a force and their seconds; what broke its Take regions; claims that failed in time;
-                // claimed Builders that died.
+                // claimed Builders that died; claims given up for their lost Builders (v0.21.3).
                 ["hqBelievedAt"] = Context.Commander?.Ambitions != null ? System.Math.Round(Context.Commander.Ambitions.HqBelievedAt, 1) : -1.0,
                 ["knowBlocked"] = Context.Commander?.KnowBlocked ?? 0,
                 ["recallHolds"] = forces?.RecallHolds ?? 0, ["recallSeconds"] = forces != null ? System.Math.Round(forces.RecallSeconds, 1) : 0.0,
                 ["takeRegionBreaks"] = Context.Commander != null ? new System.Collections.Generic.Dictionary<string, int>(Context.Commander.TakeRegionBreaks) : new System.Collections.Generic.Dictionary<string, int>(),
-                ["claimFailures"] = builder?.ClaimFailures ?? 0, ["claimDeaths"] = s.ClaimDeathsTotal,
+                ["claimFailures"] = builder?.ClaimFailures ?? 0, ["claimDeaths"] = s.ClaimDeathsTotal, ["claimsGivenUp"] = builder?.ClaimsGivenUp ?? 0,
                 // v0.21.3 §10: repairs, method switches, step lateness (finish against estimate, s), projection fit failures, mistakes by kind, the dials.
                 ["objectiveRepairs"] = Context.Commander?.Repairs ?? 0, ["objectiveSwitches"] = Context.Commander?.Switches ?? 0,
                 ["latenessMean"] = LatenessMean(), ["latenessP90"] = LatenessP90(), ["latenessSteps"] = Context.Commander?.StepLateness.Count ?? 0,

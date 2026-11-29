@@ -694,6 +694,7 @@ namespace Config
                 m.ProducerWaitSeconds = Float(commander, "ProducerWaitSeconds", c, errors, min: 0, max: 3600);
                 m.OpeningScoutSeconds = Float(commander, "OpeningScoutSeconds", c, errors, min: 0, max: 3600);
                 m.ClaimMargin = Float(commander, "ClaimMargin", c, errors, min: 0, max: 128);
+                m.ClaimLosses = Int(commander, "ClaimLosses", c, errors, min: 1, max: 64);
                 MethodWeights(commander, m, errors);
                 AmbitionWeights(commander, m.Ambitions, errors);
                 // v0.21.3 §4.3: a style may lean only on a method <Methods> lists (which is every method, checked above).

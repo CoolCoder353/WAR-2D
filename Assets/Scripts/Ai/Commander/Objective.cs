@@ -62,6 +62,12 @@ namespace WAR2D.Ai
         /// fits its plan replaces the deadline and clears this; until then the deadline it had stands.
         /// </summary>
         internal bool Reestimate;
+        /// <summary>
+        /// v0.21.3: its ClaimBuilders step gave up because <c>ClaimLosses</c> of its claimed Builders died (the claim's
+        /// executor sets it). The step then fails at every run, and however the objective ends its region is avoided for
+        /// <c>AvoidSeconds</c>.
+        /// </summary>
+        internal bool ClaimLost;
         /// <summary>A Commit mistake: broken assumptions are tolerated until this time.</summary>
         public double GraceUntil = double.NegativeInfinity;
         /// <summary>The objective that asked for it (an Army for a Destroy base), 0 none.</summary>

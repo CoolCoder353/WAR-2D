@@ -407,6 +407,7 @@
       <ProducerWaitSeconds>30</ProducerWaitSeconds> <!-- a Produce step with no producer of its type standing, being built or planned this long fails -->
       <OpeningScoutSeconds>120</OpeningScoutSeconds> <!-- the Scouting reflex sweeps the start sites for this long from the start of Playing; later scouting is the commander's Scout steps -->
       <ClaimMargin>10</ClaimMargin>            <!-- tiles past a region's radius its claimed Builders work in and count as arrived -->
+      <ClaimLosses>2</ClaimLosses>             <!-- a ClaimBuilders step fails once this many of its objective's claimed Builders died (ExpansionBuilders: a whole team lost); the region is then avoided for AvoidSeconds -->
       <CapabilityFirstUnits>2</CapabilityFirstUnits> <!-- units of the capability's type its Tech method makes once the producer stands -->
       <ProbeStrength>120</ProbeStrength>       <!-- strength of a Know probe's force (about two Tanks) -->
       <DefendClearSeconds>15</DefendClearSeconds> <!-- a Defend's attack is beaten once no enemy force it believes in is within the base this long -->
