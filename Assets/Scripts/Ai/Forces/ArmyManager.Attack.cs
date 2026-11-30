@@ -483,7 +483,7 @@ namespace WAR2D.Ai
                 if (!ai.Attentive) return Outcome.Running;
                 // v0.21 part 3 §9: matchup targeting, pull-backs and range-keeping (from their Insight); focus fire where it doesn't target by matchup.
                 if (!UnitControl.Fight(ai, view, state, Units, front, AiKeys.Of(AiKeys.Focus, 500 + Force.Id)) && ai.Difficulty.FocusFire) FocusFire(ai, view, state, front);
-                if (ai.Difficulty.KeepsBacklineBack && !Sieging) KeepBackline(ai, view, state, centre);
+                if (ai.Difficulty.KeepsBacklineBack && !Sieging) KeepBackline(ai, view, state, GroupCentre(ai, view, true));
                 if (ai.Difficulty.DigsPastWalls) DigWalls(ai, view, state, Breach.Count > 0 ? (float2)Breach[0] + 0.5f : centre);
                 Detonate(ai, view, state);
                 return Outcome.Running;

@@ -243,6 +243,8 @@ namespace WAR2D.Ai
         public int BacklineGapCount;
         /// <summary>v0.21.4 §6: backline units it had (made or given) and lost.</summary>
         public int BacklineMade, BacklineLost;
+        /// <summary>v0.21.4: when each group's backline type was last ordered (Backline.Keep's rate limit).</summary>
+        public readonly Dictionary<long, double> BacklineOrderedAt = new Dictionary<long, double>();
         /// <summary>The backline units alive at the last <c>Backline.Track</c>.</summary>
         public readonly HashSet<int> BacklineSeen = new HashSet<int>();
         /// <summary>v0.21.3: human allies' armies it sees heading for a known enemy base, as unposted pushes (ally → post; <see cref="SeenPush"/>).</summary>

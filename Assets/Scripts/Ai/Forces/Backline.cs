@@ -18,7 +18,6 @@ namespace WAR2D.Ai
         private static readonly List<int> forward = new List<int>(32), back = new List<int>(32), lost = new List<int>(16);
         private static readonly List<UnitType> types = new List<UnitType>(4);
         private static readonly HashSet<int> alive = new HashSet<int>();
-        private static readonly Dictionary<long, double> lastAt = new Dictionary<long, double>();
 
         /// <summary>The share of its range a type stands off at (0: not backline).</summary>
         public static float ShareOf(AiContext ai, UnitType t) => ai.Config.Commander.Backline.Units.TryGetValue(t, out float s) ? s : 0f;
@@ -98,7 +97,7 @@ namespace WAR2D.Ai
                 float2 spot = Spot(front, towards, hasEnemy, enemy, standOff, cfg.TrailTiles);
                 if (hasEnemy) Sample(ai, group, t, c.Range);
                 long k = brain ^ ((long)key << 8) ^ (long)t;
-                if (lastAt.TryGetValue(k, out double at) && ai.Now - at < cfg.Seconds) continue;
+                if (state.BacklineOrderedAt.TryGetValue(k, out double at) && ai.Now - at < cfg.Seconds) continue;
                 forward.Clear();
                 back.Clear();
                 float2 from = hasEnemy ? enemy : towards;
@@ -113,9 +112,9 @@ namespace WAR2D.Ai
                 int2 tile = state.GroundNear(spot, 3);
                 if (forward.Count > 0) { ai.Propose(AiPriority.Normal + 3f, AiAction.OrderUnits(forward, OrderKind.AttackMove, tile), AiKeys.Of(AiKeys.Backline, key, 20 + 2 * (int)t)); orders++; }
                 if (back.Count > 0) { ai.Propose(AiPriority.Normal + 5f, AiAction.OrderUnits(back, OrderKind.Move, tile), AiKeys.Of(AiKeys.Backline, key, 21 + 2 * (int)t)); orders++; }
-                lastAt[k] = ai.Now;
+                state.BacklineOrderedAt[k] = ai.Now;
             }
-            if (lastAt.Count > 4096) lastAt.Clear();
+            if (state.BacklineOrderedAt.Count > 4096) state.BacklineOrderedAt.Clear();
             state.BacklineOrders += orders;
             return orders;
         }
@@ -129,7 +128,7 @@ namespace WAR2D.Ai
                 float best = float.MaxValue;
                 foreach (AiUnit e in ai.View.OtherUnits)
                     if (ai.View.IsEnemy(e.OwnerId)) best = math.min(best, math.distancesq(u.Position, e.Position));
-                if (best == float.MaxValue) return;
+                if (best == float.MaxValue) continue;
                 ai.State.BacklineGapSum += math.sqrt(best) / math.max(0.1f, range);
                 ai.State.BacklineGapCount++;
             }
