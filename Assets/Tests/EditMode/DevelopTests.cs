@@ -165,4 +165,18 @@ public partial class DevelopTests
         float2 enemyBehind = home - away * 60f;          // the region is farther from it than home is
         Assert.That(RegionDevelopment.FrontRegion(ai, ai.Commander, enemyBehind), Is.EqualTo(-1));
     }
+
+    [Test]
+    public void TheReadoutsCarryDevelopAndBacklineCounts()
+    {
+        var (world, ai) = Brain();
+        int r = NearestRegion(ai);
+        Own(world, BuildingType.Miner, ai.View.Regions[r].Centre);
+        Own(world, BuildingType.GunTurret, ai.View.Regions[r].Centre + new int2(4, 0));
+        world.Run(4.0);
+        var p = world.Brain.Part3();
+        foreach (string k in new[] { "developStarted", "developEnded", "expansionLevelMean", "expansionTurrets", "expansionProducers", "expansionMines", "expansionJammers", "expansionRadars", "backlineOrders", "backlineGap", "backlineMade", "backlineLost" })
+            Assert.That(p.ContainsKey(k), Is.True, k);
+        Assert.That(p["expansionTurrets"], Is.EqualTo(1));
+    }
 }

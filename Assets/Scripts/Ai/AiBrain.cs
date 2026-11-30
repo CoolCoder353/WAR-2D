@@ -217,7 +217,7 @@ namespace WAR2D.Ai
         }
 
         /// <summary>v0.21 part 3 §14: the commander's readouts for <c>aistate</c> and the bench.</summary>
-        private System.Collections.Generic.Dictionary<string, object> Part3()
+        internal System.Collections.Generic.Dictionary<string, object> Part3()
         {
             AiState s = Context.State;
             EconomyManager eco = Manager<EconomyManager>();
@@ -245,6 +245,7 @@ namespace WAR2D.Ai
                             + s.CountNear(BuildingType.SiegeWorkshop, Context.View.Regions[r].Centre, reach);
                     }
             }
+            var dev = DevelopReadout();
             var formed = new System.Collections.Generic.Dictionary<string, int>();
             if (forces != null) foreach (var kv in forces.Formed) formed[kv.Key.ToString()] = kv.Value;
             return new System.Collections.Generic.Dictionary<string, object>
@@ -272,6 +273,12 @@ namespace WAR2D.Ai
                 ["builders"] = s.Builders.Count, ["builderTarget"] = s.BuilderTarget > 0 ? s.BuilderTarget : Difficulty.Builders, ["minerTarget"] = s.MinerTarget, ["claimedBuilders"] = s.ClaimedBuilders.Count,
                 ["expansionsStarted"] = eco?.ExpansionsStarted ?? 0, ["expansionsBuilt"] = eco?.ExpansionsBuilt ?? 0, ["expansionsDropped"] = eco?.ExpansionsDropped ?? 0, ["expansionsLost"] = eco?.ExpansionsLost ?? 0, ["takeRegionsRunning"] = takesRunning, ["eliminated"] = !s.HasHq,
                 ["expansionsHeldNow"] = s.HeldExpansions.Count, ["expansionMiners"] = expansionMiners, ["forwardBasesNow"] = s.ForwardRegions.Count, ["forwardProducers"] = forwardProducers,
+                ["developStarted"] = Context.Commander != null ? new System.Collections.Generic.Dictionary<string, int>(Context.Commander.DevelopStarted) : new System.Collections.Generic.Dictionary<string, int>(),
+                ["developEnded"] = Context.Commander != null ? new System.Collections.Generic.Dictionary<string, int>(Context.Commander.DevelopEnded) : new System.Collections.Generic.Dictionary<string, int>(),
+                ["expansionLevelMean"] = System.Math.Round(dev.LevelMean, 2), ["expansionTurrets"] = dev.Turrets, ["expansionProducers"] = dev.Producers,
+                ["expansionMines"] = dev.Mines, ["expansionJammers"] = dev.Jammers, ["expansionRadars"] = dev.Radars,
+                ["backlineOrders"] = s.BacklineOrders, ["backlineGap"] = s.BacklineGapCount > 0 ? System.Math.Round(s.BacklineGapSum / s.BacklineGapCount, 2) : -1.0,
+                ["backlineMade"] = s.BacklineMade, ["backlineLost"] = s.BacklineLost,
                 ["startToPackage"] = eco != null && eco.ExpansionsBuilt > 0 ? System.Math.Round(eco.StartToPackageSum / eco.ExpansionsBuilt, 1) : -1.0,
                 ["wallsWanted"] = builder?.WallsWanted ?? 0, ["wallsFinished"] = builder?.WallsFinished ?? 0, ["wallTilesMissing"] = builder?.WallTilesMissing ?? 0, ["wallTilesUnbuilt"] = builder?.WallTilesUnbuilt ?? 0, ["wallTilesBlocked"] = builder?.WallTilesBlocked ?? 0, ["wallsOverdue"] = builder?.WallsOverdue ?? 0, ["wallsOverduePeak"] = builder?.WallsOverduePeak ?? 0,
                 ["wallsRemoved"] = builder?.WallsRemoved ?? 0, ["wallsRebuilt"] = builder?.RebuiltWalls ?? 0,
@@ -288,6 +295,29 @@ namespace WAR2D.Ai
                 ["repeatOrdersSkipped"] = Context.RepeatOrdersSkipped, ["forecastTrusted"] = forecast != null && forecast.Trusted(Context),
                 ["managerMs"] = ManagerMs(),
             };
+        }
+
+        /// <summary>v0.21.4 §6: its developable regions now: their mean level and their finished buildings of each kind.</summary>
+        private (double LevelMean, int Turrets, int Producers, int Mines, int Jammers, int Radars) DevelopReadout()
+        {
+            AiContext ai = Context;
+            double level = 0;
+            int n = 0, turrets = 0, producers = 0, mines = 0, jammers = 0, radars = 0;
+            if (ai.View?.Regions == null) return (0.0, 0, 0, 0, 0, 0);
+            for (int i = 0; i < ai.View.Regions.Length; i++)
+            {
+                if (!RegionDevelopment.Developable(ai, i, ai.Commander)) continue;
+                AiRegion r = ai.View.Regions[i];
+                float reach = RegionDevelopment.Reach(r);
+                level += RegionDevelopment.Level(ai, i);
+                n++;
+                turrets += ai.State.FinishedNear(BuildingType.GunTurret, r.Centre, reach);
+                producers += ai.State.FinishedNear(BuildingType.Barracks, r.Centre, r.Radius + 8f) + ai.State.FinishedNear(BuildingType.HeavyFactory, r.Centre, r.Radius + 8f) + ai.State.FinishedNear(BuildingType.SiegeWorkshop, r.Centre, r.Radius + 8f);
+                mines += ai.State.FinishedNear(BuildingType.Mine, r.Centre, reach);
+                jammers += ai.State.FinishedNear(BuildingType.Jammer, r.Centre, reach);
+                radars += ai.State.FinishedNear(BuildingType.Radar, r.Centre, reach);
+            }
+            return (n > 0 ? level / n : 0.0, turrets, producers, mines, jammers, radars);
         }
 
         /// <summary>v0.21.3 §10: each ambition's value now, by name.</summary>

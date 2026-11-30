@@ -321,12 +321,21 @@ namespace WAR2D.Ai
             return weakest;
         }
 
+        /// <summary>v0.21.4: Develop region objectives started, by upgrade.</summary>
+        public readonly Dictionary<string, int> DevelopStarted = new Dictionary<string, int>();
+
+        /// <summary>v0.21.4: Develop region objectives ended, by "upgrade end".</summary>
+        public readonly Dictionary<string, int> DevelopEnded = new Dictionary<string, int>();
+
+        private static void Bump(Dictionary<string, int> d, string k) => d[k] = d.TryGetValue(k, out int n) ? n + 1 : 1;
+
         private void Start(AiContext ai, Objective o)
         {
             o.Id = nextId++;
             o.State = ObjectiveState.Running;
             o.End = ObjectiveEnd.None;
             o.Started = ai.Now;
+            if (o.Kind == ObjectiveKind.DevelopRegion) Bump(DevelopStarted, o.Upgrade.ToString());
             o.CommittedAt = double.NaN;
             o.Deadline = double.PositiveInfinity;
             o.Reestimate = false;
@@ -353,6 +362,7 @@ namespace WAR2D.Ai
             o.State = why == ObjectiveEnd.Done ? ObjectiveState.Done : ObjectiveState.Dropped;
             o.End = why;
             o.Ended = ai.Now;
+            if (o.Kind == ObjectiveKind.DevelopRegion) Bump(DevelopEnded, $"{o.Upgrade} {why}");
             Ends.TryGetValue(why, out int n);
             Ends[why] = n + 1;
             if (!EndsByKind.TryGetValue(o.Kind, out Dictionary<ObjectiveEnd, int> byKind)) EndsByKind[o.Kind] = byKind = new Dictionary<ObjectiveEnd, int>();
