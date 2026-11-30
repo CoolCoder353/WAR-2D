@@ -312,6 +312,8 @@ namespace WAR2D.Ai
             for (int i = 0; i < view.Regions.Length; i++)
             {
                 if (state.BaseRegions.Contains(i) || state.PackagedExpansions.Contains(i) || (state.HeldExpansions.Contains(i) && !c.Running(ObjectiveKind.TakeRegion, i))) continue;
+                // v0.21.4 §3.5: a region a Develop region is growing is not taken as well (two claims, two Miners on it).
+                if (c.Running(ObjectiveKind.DevelopRegion, i)) continue;
                 bool taking = c.Running(ObjectiveKind.TakeRegion, i);
                 if (AllyClaims(ai, i, taking)) continue;
                 float score = RegionScore.Of(ai, i);

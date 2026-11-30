@@ -39,7 +39,8 @@ namespace WAR2D.Ai
         public static float Reach(AiRegion region) => region.Radius + 4f;
 
         /// <summary>
-        /// True for a region other than home with a finished building of its own in <see cref="Reach"/>, no enemy building
+        /// True for a region other than home that one of its plans took or developed (<see cref="AiState.PlanRegions"/> or
+        /// <see cref="AiState.HeldExpansions"/>) with a finished building of its own in <see cref="Reach"/>, no enemy building
         /// believed there, not avoided, and no Take region running on it.
         /// </summary>
         public static bool Developable(AiContext ai, int index, CommanderManager c)
@@ -48,6 +49,8 @@ namespace WAR2D.Ai
             if (index < 0 || index >= regions.Length) return false;
             AiState s = ai.State;
             if (index == s.RegionAt(s.Home)) return false;
+            // Final review I3: only a region a plan took or developed (not home's sprawl or a lane's Mines reaching a neighbour).
+            if (!s.PlanRegions.ContainsKey(index) && !s.HeldExpansions.Contains(index)) return false;
             if (s.AvoidRegions.TryGetValue(index, out double until) && ai.Now < until) return false;
             if (c != null && c.Running(ObjectiveKind.TakeRegion, index)) return false;
             AiRegion region = regions[index];
@@ -162,6 +165,15 @@ namespace WAR2D.Ai
             return best >= 0 && bestD <= limit ? best : -1;
         }
 
+        /// <summary>True while a Develop region of this upgrade runs at the region (final review M4: not any upgrade's).</summary>
+        private static bool Developing(CommanderManager c, int region, UpgradeKind kind)
+        {
+            IReadOnlyList<Objective> all = c.All;
+            for (int i = 0; i < all.Count; i++)
+                if (all[i].Running && all[i].Kind == ObjectiveKind.DevelopRegion && all[i].Region == region && all[i].Upgrade == kind) return true;
+            return false;
+        }
+
         /// <summary>A kind's need at a region.</summary>
         public static float Need(AiContext ai, UpgradeKind kind, int index) => kind switch
         {
@@ -214,7 +226,7 @@ namespace WAR2D.Ai
             for (int k = 0; k < scratch.Count; k++)
             {
                 (int r, float score) = scratch[k];
-                if (k >= d.Candidates && !c.Running(ObjectiveKind.DevelopRegion, r)) continue;
+                if (k >= d.Candidates && !Developing(c, r, kind)) continue;
                 float v = value * worth * score;
                 v = math.isfinite(v) ? math.max(0f, v) : 0f;
                 c.Propose(ObjectiveKind.DevelopRegion, ambition, v, view.Regions[r].Centre, r, detail: kind.ToString(), upgrade: kind);

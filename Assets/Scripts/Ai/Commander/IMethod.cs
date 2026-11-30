@@ -189,8 +189,8 @@ namespace WAR2D.Ai
             return false;
         }
 
-        /// <summary>v0.21.4: the region is still developable (<see cref="RegionDevelopment.Developable"/>, the objective's own Take region aside).</summary>
-        public static readonly IAssumption RegionHeld = new Check("region held", (ai, o) => RegionDevelopment.Developable(ai, o.Region, null));
+        /// <summary>v0.21.4: the region is still developable (<see cref="RegionDevelopment.Developable"/>: a Take region started on it breaks the plan, final review I2).</summary>
+        public static readonly IAssumption RegionHeld = new Check("region held", (ai, o) => RegionDevelopment.Developable(ai, o.Region, ai.Commander));
 
         /// <summary>
         /// Reachable: its units get from home to <c>o.At</c> over the ground it knows (the reach map): an open path, or one

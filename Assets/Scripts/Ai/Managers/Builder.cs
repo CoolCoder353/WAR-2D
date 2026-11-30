@@ -1048,8 +1048,9 @@ namespace WAR2D.Ai
             float2 centre = (float2)s.At + 0.5f;
             float area = ClaimRadius(ai, o), area2 = area * area;
             state.ClaimAreas[claim] = (centre, area);
-            // v0.21.3 §6.4: a region it takes is claimed like the Economy's expansions (its layout drawn, the readouts count it).
-            if (o.Kind == ObjectiveKind.TakeRegion && o.Region >= 0 && o.Region < view.Regions.Length && o.Region != state.RegionAt(state.Home))
+            // v0.21.3 §6.4: a region it takes is claimed like the Economy's expansions (its layout drawn, the readouts count it);
+            // v0.21.4 §3.5: so is one it develops (its Miners topped up, a forward base once a producer stands there).
+            if ((o.Kind == ObjectiveKind.TakeRegion || o.Kind == ObjectiveKind.DevelopRegion) && o.Region >= 0 && o.Region < view.Regions.Length && o.Region != state.RegionAt(state.Home))
             {
                 state.PlanRegions[o.Region] = o.Id;
                 if (!state.Claimed.Contains(o.Region)) state.Claimed.Add(o.Region);

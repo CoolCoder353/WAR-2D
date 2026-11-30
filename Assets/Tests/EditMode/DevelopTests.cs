@@ -47,14 +47,34 @@ public partial class DevelopTests
         return id;
     }
 
+    /// <summary>
+    /// Makes region <paramref name="r"/> one of its plan regions and held, as a Take region's claim and the Economy manager do
+    /// (final review I1, I3: only those are developable), and lets go of any Take region the sandbox's first ambition rounds
+    /// started there. Held at once: the commander thinks before the Economy manager, so a region only claimed would be
+    /// taken again in the next ambition round. The Economy manager keeps it held while a finished Miner of its own stands there.
+    /// </summary>
+    internal static void Hold(AiContext ai, int r)
+    {
+        foreach (Objective o in ai.Commander.All)
+            if (o.Running && o.Kind == ObjectiveKind.TakeRegion && o.Region == r) o.State = ObjectiveState.Dropped;
+        ai.State.PlanRegions[r] = 0;
+        if (!ai.State.Claimed.Contains(r)) ai.State.Claimed.Add(r);
+        if (!ai.State.HeldExpansions.Contains(r)) ai.State.HeldExpansions.Add(r);
+    }
+
     [Test]
     public void ARegionIsDevelopableOnceItHasAFinishedBuildingOfItsOwn()
     {
         var (world, ai) = Brain();
         int r = NearestRegion(ai);
+        Hold(ai, r);
         Assert.That(RegionDevelopment.Developable(ai, r, ai.Commander), Is.False, "nothing of its own there");
         Own(world, BuildingType.Miner, ai.View.Regions[r].Centre);
         Assert.That(RegionDevelopment.Developable(ai, r, ai.Commander), Is.True);
+        ai.State.PlanRegions.Remove(r);
+        ai.State.HeldExpansions.Remove(r);
+        Assert.That(RegionDevelopment.Developable(ai, r, ai.Commander), Is.False, "not one of its plan regions (final review I3)");
+        Hold(ai, r);
         Assert.That(RegionDevelopment.Developable(ai, ai.State.RegionAt(ai.State.Home), ai.Commander), Is.False, "never home");
         ai.State.AvoidRegions[r] = ai.Now + 100.0;
         Assert.That(RegionDevelopment.Developable(ai, r, ai.Commander), Is.False, "not while avoided");
@@ -127,10 +147,14 @@ public partial class DevelopTests
         var (world, ai) = Brain();
         int r = NearestRegion(ai);
         int2 c = ai.View.Regions[r].Centre;
+        Hold(ai, r);
         Own(world, BuildingType.Miner, c);
-        world.Run(4.0); // an ambition round and the Economy manager's held list
+        world.Run(4.0); // the Economy manager's held list
         Assert.That(ai.State.HeldExpansions.Contains(r), Is.True);
-        Assert.That(ai.Commander.All.Any(o => o.Kind == ObjectiveKind.TakeRegion && o.Region == r), Is.False, "a held region isn't taken again");
+        Assert.That(ai.Commander.All.Any(o => o.Running && o.Kind == ObjectiveKind.TakeRegion && o.Region == r), Is.False, "a held region isn't taken again");
+        // The proposals of an ambition round, read before the next round's choose clears them (final review I1).
+        ai.Commander.Ambitions.Think(ai, ai.Commander);
+        Assert.That(ai.Commander.Proposals.Any(o => o.Kind == ObjectiveKind.TakeRegion && o.Region == r), Is.False, "no Take region proposed on it");
         Assert.That(ai.Commander.Proposals.Any(o => o.Kind == ObjectiveKind.DevelopRegion && o.Region == r && o.Upgrade == UpgradeKind.Intel), Is.True, "no Radar sees it");
         Assert.That(ai.Commander.Proposals.Any(o => o.Kind == ObjectiveKind.DevelopRegion && o.Region == r && o.Upgrade == UpgradeKind.Restore), Is.True, "it has no turret");
     }
@@ -140,13 +164,15 @@ public partial class DevelopTests
     {
         var (world, ai) = Brain();
         int r = NearestRegion(ai);
+        Hold(ai, r);
         Own(world, BuildingType.Miner, ai.View.Regions[r].Centre);
-        world.Run(4.0);
+        world.Run(1.0);
+        ai.Commander.Ambitions.Think(ai, ai.Commander);
         Objective d = ai.Commander.Proposals.FirstOrDefault(o => o.Kind == ObjectiveKind.DevelopRegion && o.Region == r && o.Upgrade == UpgradeKind.Defences);
         Assert.That(d, Is.Not.Null);
         float before = d.Value;
         ai.Style.DevelopLean[0] = 2f;
-        world.Run(4.0);
+        ai.Commander.Ambitions.Think(ai, ai.Commander);
         Objective again = ai.Commander.Proposals.First(o => o.Kind == ObjectiveKind.DevelopRegion && o.Region == r && o.Upgrade == UpgradeKind.Defences);
         Assert.That(again.Value, Is.GreaterThan(before * 1.5f));
     }
@@ -157,6 +183,7 @@ public partial class DevelopTests
         var (world, ai) = Brain();
         int r = NearestRegion(ai);
         int2 c = ai.View.Regions[r].Centre;
+        Hold(ai, r);
         Own(world, BuildingType.Miner, c);
         float2 home = ai.State.Home;
         float2 away = math.normalizesafe((float2)c - home);
@@ -167,10 +194,34 @@ public partial class DevelopTests
     }
 
     [Test]
+    public void EliminateProposesAProducersDevelopRegionAtTheFrontRegionOnly()
+    {
+        // Final review T3: the proposal itself, with a believed enemy HQ beyond the region.
+        var (world, ai) = Brain();
+        int r = NearestRegion(ai);
+        int2 c = ai.View.Regions[r].Centre;
+        Hold(ai, r);
+        Own(world, BuildingType.Miner, c);
+        float2 away = math.normalizesafe((float2)c - ai.State.Home);
+        // Past the region's reach (an enemy building there would make it undevelopable), well within ForwardRatio.
+        int2 hq = (int2)math.floor((float2)c + away * (RegionDevelopment.Reach(ai.View.Regions[r]) + 14f));
+        world.AddBuilding(world.Enemy, BuildingType.Base, hq);
+        world.SeeAll = true;
+        world.Run(1.0); // the board believes the HQ
+        Assume.That(RegionDevelopment.FrontRegion(ai, ai.Commander, (float2)hq + 0.5f), Is.EqualTo(r));
+        ai.Commander.Ambitions.Think(ai, ai.Commander);
+        var producers = ai.Commander.Proposals.Where(o => o.Kind == ObjectiveKind.DevelopRegion && o.Upgrade == UpgradeKind.Producers).ToList();
+        Assert.That(producers.Count, Is.EqualTo(1), "one Producers proposal");
+        Assert.That(producers[0].Region, Is.EqualTo(r), "at the front region");
+        Assert.That(producers[0].Ambition, Is.EqualTo(AmbitionKind.Eliminate));
+    }
+
+    [Test]
     public void TheReadoutsCarryDevelopAndBacklineCounts()
     {
         var (world, ai) = Brain();
         int r = NearestRegion(ai);
+        Hold(ai, r);
         Own(world, BuildingType.Miner, ai.View.Regions[r].Centre);
         Own(world, BuildingType.GunTurret, ai.View.Regions[r].Centre + new int2(4, 0));
         world.Run(4.0);

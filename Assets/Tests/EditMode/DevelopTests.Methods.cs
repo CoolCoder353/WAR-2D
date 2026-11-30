@@ -115,7 +115,7 @@ public partial class DevelopTests
         Assert.That(jammer.Applies(ai, o), Is.False, "no producer there");
         Own(world, BuildingType.Barracks, c + new int2(5, 0));
         world.AddBuilding(world.Enemy, BuildingType.Base, c + new int2(30, 0));
-        world.BuildView();
+        world.SeeAll = true; // 30 tiles out: past what its buildings there see
         world.Run(1.0); // the board learns the enemy base
         Assert.That(jammer.Applies(ai, o), Is.True);
         Assert.That(Shape(jammer.Build(ai, o)), Is.EqualTo("ClaimBuilders, Place Jammer"));
