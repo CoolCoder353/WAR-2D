@@ -83,9 +83,11 @@ public class PlannerTests
         int id = FrozenBlueprint(world, BuildingType.GunTurret, home + new int2(28, 0));
         AiContext ai = world.Brain.Context;
         ((IAiBrainDebug)world.Brain).DebugEnabled = true;
-        // Every time it is sent, it walks for a second and a half and then its order ends where it stands (a route that
-        // stops short), far from the blueprint.
-        double until = world.Time + (ai.Config.Play.AssignSeconds + 4.0) * (ai.Config.Planner.UnreachableTries + 1);
+        // Every time it is sent, it walks a little and then its order ends where it stands (a route that stops short), far
+        // from the blueprint: each leg is short enough that UnreachableTries + 1 of them stay well short of its 24 tiles.
+        int tries = ai.Config.Planner.UnreachableTries;
+        double leg = math.clamp(math.floor(16.0 / ((tries + 1) * world.Game.Units[UnitType.Builder].MoveSpeed) / 0.25) * 0.25, 0.5, 1.5);
+        double until = world.Time + (ai.Config.Play.AssignSeconds + 4.0) * (tries + 1);
         double orderedAt = double.NaN;
         while (world.Time < until && !Cancelled(world, id))
         {
@@ -93,7 +95,7 @@ public class PlannerTests
             bool ordered = world.Units.First(u => u.Id == builder).HasOrder;
             if (!ordered) { orderedAt = double.NaN; continue; }
             if (double.IsNaN(orderedAt)) orderedAt = world.Time;
-            if (world.Time - orderedAt >= 1.5) { world.Stop(builder); orderedAt = double.NaN; }
+            if (world.Time - orderedAt >= leg) { world.Stop(builder); orderedAt = double.NaN; }
         }
         var log = new System.Collections.Generic.List<AiLogLine>();
         ((IAiBrainDebug)world.Brain).ReadLog(0, null, 50, log);
@@ -216,7 +218,8 @@ public class PlannerTests
         Assert.That(checkedOnes, Is.GreaterThan(3), "it built something to check");
     }
 
-    [Test]
+    /// <remarks>Ten sandbox minutes of a Hard brain, which thinks every tick at Speed 5: a few minutes of wall time.</remarks>
+    [Test, Timeout(900000)]
     public void TurretsStandWithinReachOfWhatTheyDefend()
     {
         AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Turtle);

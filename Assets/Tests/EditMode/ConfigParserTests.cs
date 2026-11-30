@@ -769,18 +769,21 @@ public class ConfigParserTests
         Assert.IsTrue(ConfigLoader.IsValid, string.Join("\n", ConfigLoader.Errors));
         Assert.That(c.Ai.Callsigns.Length, Is.GreaterThanOrEqualTo(ConfigParser.MinCallsigns));
         Assert.That(c.Ai.Callsigns, Does.Contain("Valkyrie")); // 2026-11-02 playtest: gamer tags (the owner's list of 2026-11-25)
-        // Spec §6's starting values.
-        Assert.AreEqual((1.0f, 30, 6.0f), Row(c.Ai.GetDifficulty(AiDifficulty.Easy)));
+        // The owner's dials (2026-11-30: Easy 1, Normal 2, Hard 5) through <Brain><Speed>: Easy plays at the old Hard's
+        // speed, Normal and Hard at the action and plan-step caps, Hard thinking every tick.
+        Assert.AreEqual((0.25f, 300, 0.5f), Row(c.Ai.GetDifficulty(AiDifficulty.Easy)));
         AiDifficultyConfig normalRow = c.Ai.GetDifficulty(AiDifficulty.Normal);
-        Assert.AreEqual((0.5f, 95), (normalRow.ThinkSeconds, normalRow.ActionsPerMinute));
-        Assert.AreEqual(1.732f, normalRow.ReactionSeconds, 1e-3f);
-        Assert.AreEqual((0.25f, 300, 0.5f), Row(c.Ai.GetDifficulty(AiDifficulty.Hard)));
+        Assert.AreEqual((0.0625f, 3000), (normalRow.ThinkSeconds, normalRow.ActionsPerMinute));
+        Assert.AreEqual(0.04167f, normalRow.ReactionSeconds, 1e-4f);
+        AiDifficultyConfig hardRow = c.Ai.GetDifficulty(AiDifficulty.Hard);
+        Assert.AreEqual((0.05f, 3000), (hardRow.ThinkSeconds, hardRow.ActionsPerMinute));
+        Assert.AreEqual(0f, hardRow.ReactionSeconds, 1e-4f);
         Assert.IsTrue(c.Ai.GetDifficulty(AiDifficulty.Easy).KeepsUpkeepPaid && c.Ai.GetDifficulty(AiDifficulty.Normal).KeepsUpkeepPaid && c.Ai.GetDifficulty(AiDifficulty.Hard).KeepsUpkeepPaid,
             "every difficulty plans its upkeep (AI overhaul §3.2)");
         Assert.AreEqual(0f, c.Ai.Dials[AiDifficulty.Hard].Mistakes, "Hard plays the policy with no mistakes");
         Assert.AreEqual((60f, 180f), (c.Ai.Diplomacy.PeaceSeconds, c.Ai.Diplomacy.GrudgeSeconds));
         Assert.AreEqual((10f, 60f, 0.1f), (c.Ai.Concede.MinMinutes, c.Ai.Concede.Seconds, c.Ai.Concede.Ratio));
-        Assert.AreEqual((5f, 10f, 14f), (c.Ai.Brain.BudgetBurstSeconds, c.Ai.Brain.ProposalWaitSeconds, c.Ai.Brain.ThreatRadius));
+        Assert.AreEqual((5f, 120f, 14f), (c.Ai.Brain.BudgetBurstSeconds, c.Ai.Brain.ProposalWaitSeconds, c.Ai.Brain.ThreatRadius));
         Assert.AreEqual((3000f, 0.25f, 0.5f), (c.Ai.Diplomacy.GiftSurplus, c.Ai.Diplomacy.GiftShare, c.Ai.Diplomacy.GiftPeaceFactor));
         foreach (AiStyle style in new[] { AiStyle.Rusher, AiStyle.Turtle, AiStyle.Expander, AiStyle.Balanced })
         {

@@ -84,7 +84,7 @@ public class DialTests
     [TestCase("-Infinity")]
     public void NonFiniteDialsAreConfigErrors(string bad)
     {
-        string xml = ConfigTestXml.WithReplaced("<Speed>1</Speed>", $"<Speed>{bad}</Speed>");
+        string xml = ConfigTestXml.WithHardSpeed($"<Speed>{bad}</Speed>");
         var errors = new System.Collections.Generic.List<string>();
         ConfigParser.Parse(xml, errors);
         Assert.That(errors, Has.Some.Contains("Speed"));
@@ -93,7 +93,7 @@ public class DialTests
     [Test]
     public void TheOldHandsBlockIsRefused()
     {
-        string xml = ConfigTestXml.WithReplaced("<Speed>1</Speed>", "<Hands><ThinkSeconds>0.25</ThinkSeconds></Hands><Speed>1</Speed>");
+        string xml = ConfigTestXml.WithHardSpeed("<Hands><ThinkSeconds>0.25</ThinkSeconds></Hands>$0");
         var errors = new System.Collections.Generic.List<string>();
         ConfigParser.Parse(xml, errors);
         Assert.That(errors, Has.Some.Contains("<Hands> is gone"));
@@ -102,13 +102,18 @@ public class DialTests
 
 internal static class ConfigTestXml
 {
-    /// <summary>The shipped GameConfig.xml text with the first <paramref name="from"/> after Hard's difficulty replaced.</summary>
-    public static string WithReplaced(string from, string to)
+    /// <summary>
+    /// The shipped GameConfig.xml text with Hard's <c>&lt;Speed&gt;</c> element replaced by <paramref name="to"/>
+    /// (<c>$0</c> in it is the original element), whatever Hard's speed is set to.
+    /// </summary>
+    public static string WithHardSpeed(string to)
     {
         string text = System.IO.File.ReadAllText("Assets/Resources/GameConfig.xml");
         int hard = text.IndexOf("<Difficulty name=\"Hard\">", StringComparison.Ordinal);
-        int at = text.IndexOf(from, hard, StringComparison.Ordinal);
-        Assert.Greater(at, 0, $"{from} not found after Hard");
-        return text.Substring(0, at) + to + text.Substring(at + from.Length);
+        Assert.Greater(hard, 0, "no Hard difficulty");
+        var speed = new System.Text.RegularExpressions.Regex("<Speed>[^<]*</Speed>");
+        System.Text.RegularExpressions.Match m = speed.Match(text, hard);
+        Assert.That(m.Success, Is.True, "no <Speed> after Hard");
+        return text.Substring(0, m.Index) + m.Result(to) + text.Substring(m.Index + m.Length);
     }
 }

@@ -92,6 +92,13 @@ public partial class MethodTests
         };
     }
 
+    /// <summary>
+    /// Sandbox time a Defend needs at most: its "attack beaten" wait keeps a force it no longer sees for the memory window
+    /// (<c>EventMemorySeconds</c>), then wants <c>DefendClearSeconds</c> clear, with the default run's slack on top.
+    /// </summary>
+    private static double DefendRunSeconds(Rig r) =>
+        math.max(300.0, r.Ai.Board.EventMemorySeconds + r.Ai.Config.Commander.DefendClearSeconds + 120.0);
+
     /// <summary>Runs the world a second at a time until an objective of the kind ended Done or <paramref name="seconds"/> of sandbox time passed; <paramref name="each"/> runs after every second.</summary>
     private static Objective RunToDone(Rig r, ObjectiveKind kind, System.Action each = null, double seconds = 300.0)
     {
@@ -272,7 +279,8 @@ public partial class MethodTests
         world.SetTile(tile, TileType.Ground);
         int before = world.Actions.Count;
         world.Resources = math.max(world.Resources, 3000f);
-        world.Run(world.Game.Ai.Warpath.WallCheckSeconds + 2.0);
+        // A line is placed again only once its last placement settled (ProposalWaitSeconds + AssignSeconds), then at a wall check.
+        world.Run(world.Game.Ai.Brain.ProposalWaitSeconds + world.Game.Ai.Play.AssignSeconds + world.Game.Ai.Warpath.WallCheckSeconds + 2.0);
         Assert.That(world.Actions.Skip(before).Any(a => a.Kind == AiActionKind.PlaceWall && a.Tile.Equals(tile) && a.To.Equals(tile)), Is.True,
             $"it puts the tile back {tile} (lines {builder.WallsWanted}, missing {builder.WallTilesMissing}, rebuilt {builder.RebuiltWalls}, waiting {world.Brain.Budget.Pending}, walls placed since {string.Join(" ", world.Actions.Skip(before).Where(a => a.Kind == AiActionKind.PlaceWall).Select(a => $"{a.Tile}-{a.To}"))})");
 
@@ -295,7 +303,7 @@ public partial class MethodTests
         // Seen again, it is put back.
         world.Blind.Remove(tile);
         before = world.Actions.Count;
-        world.Run(world.Game.Ai.Warpath.WallCheckSeconds + 2.0);
+        world.Run(world.Game.Ai.Brain.ProposalWaitSeconds + world.Game.Ai.Play.AssignSeconds + world.Game.Ai.Warpath.WallCheckSeconds + 2.0);
         Assert.That(world.Actions.Skip(before).Any(a => a.Kind == AiActionKind.PlaceWall && a.Tile.Equals(tile)), Is.True, "put back once seen");
     }
 
@@ -689,7 +697,7 @@ public partial class MethodTests
                 r.World.Units.RemoveAll(u => u.OwnerId == r.World.Enemy);
                 slain = true;
             }
-        });
+        }, DefendRunSeconds(r));
 
         AssertRanDone(o, ObjectiveKind.Defend, "Defend.Hold");
         Assert.That(slain, Is.True);
@@ -707,7 +715,7 @@ public partial class MethodTests
         int region = r.Ai.State.RegionAt((float2)spot + 0.5f);
         for (int i = 0; i < 3; i++) r.World.AddUnit(r.World.Enemy, UnitType.Tank, (float2)spot + new float2(i, 0));
         ProposeUntilDone(r, ObjectiveKind.Defend, (ai, cm) => cm.Propose(ObjectiveKind.Defend, AmbitionKind.Survive, 100f, spot, region));
-        Objective o = RunToDone(r, ObjectiveKind.Defend, () => Slay(r.World, r.World.Enemy));
+        Objective o = RunToDone(r, ObjectiveKind.Defend, () => Slay(r.World, r.World.Enemy), DefendRunSeconds(r));
 
         AssertRanDone(o, ObjectiveKind.Defend, "Defend.Respond");
         Assert.That(r.Forces.Formed.GetValueOrDefault(ForceKind.Response), Is.GreaterThanOrEqualTo(1), "a Response force was formed");
@@ -758,7 +766,7 @@ public partial class MethodTests
             ForceGroup f = form != null ? r.Forces.ById(form.Handle) : null;
             if (defend != null && f != null && f.TakenBy == defend.Id) taken = true;
             if (taken) Slay(r.World, r.World.Enemy); // only once the Recall has the force: the Main force leaving does not kill them
-        });
+        }, DefendRunSeconds(r));
 
         AssertRanDone(o, ObjectiveKind.Defend, "Defend.Recall");
         Assert.That(taken, Is.True, "the Recall held the Destroy base's force");

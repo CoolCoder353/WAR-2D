@@ -297,8 +297,7 @@ public partial class MethodTests
         line.Span = (int)ai.Config.Commander.MaxWallSpan;
         Assert.That(wall.Applies(ai, o), Is.True, "exactly MaxWallSpan wide");
         line.Span = (int)ai.Config.Commander.MaxWallSpan + 1;
-        Assert.That(ai.Config.Commander.MaxWallSpan, Is.EqualTo(16f));
-        Assert.That(wall.Applies(ai, o), Is.False, "a lane wider than 16: no wall");
+        Assert.That(wall.Applies(ai, o), Is.False, "a lane wider than MaxWallSpan: no wall");
         home.Walls[0] = null;
         Assert.That(wall.Applies(ai, o), Is.False, "no line: no wall");
     }

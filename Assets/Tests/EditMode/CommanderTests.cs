@@ -56,7 +56,7 @@ public class CommanderTests
             Assert.That(d.ForecastSeconds, Is.EqualTo(c.Ai.Commander.ForecastSeconds), $"{level}");
             Assert.That(d.Forecasts && d.AttackMemory && d.Allied && d.MatchupTargeting && d.PullsBack && d.KeepsRange, Is.True, $"{level}");
         }
-        Assert.That(c.Ai.GetDifficulty(AiDifficulty.Hard).ActionsPerMinute, Is.EqualTo(300), "Hard's budget went up (owner, 2026-11-23)");
+        Assert.That(c.Ai.GetDifficulty(AiDifficulty.Hard).ActionsPerMinute, Is.EqualTo(3000), "Hard's budget is at the cap (owner's dials, 2026-11-30)");
     }
 
     // ---------- §5, §6 Builders and expansions ----------
