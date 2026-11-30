@@ -628,4 +628,60 @@ public class CommanderLoopTests
         Assert.That(produce.Start, Is.GreaterThanOrEqualTo(place.Finish - 1e-6), "no earlier than the Barracks' finish");
         Assert.That(c.Projection.Failures, Is.EqualTo(0), "the plan fits: no fit failure each think");
     }
+
+    // ---------- v0.21.4: Develop region in the loop (final review C1, I4) ----------
+
+    /// <summary>The loop with both fake methods for Develop region and the ambitions proposing one Develop region every round.</summary>
+    private static (AiSandbox world, CommanderManager c, FakeExecutor exec, FakeMethod a, FakeMethod b) DevelopSetup()
+    {
+        var (world, c, exec, a, b) = Setup();
+        a.Kind = b.Kind = ObjectiveKind.DevelopRegion;
+        var lib = new MethodLibrary(); lib.Add(a); lib.Add(b);
+        c.Methods = lib;
+        c.Ambitions = new FakeAmbitions { Do = (ai, cm) => cm.Propose(ObjectiveKind.DevelopRegion, AmbitionKind.Survive, 1f, new int2(10, 10), 3, upgrade: UpgradeKind.Defences) };
+        return (world, c, exec, a, b);
+    }
+
+    /// <summary>
+    /// Final review C1: a Develop region that ends Done while still proposed starts again in a later round (its need is read
+    /// from the world each round); a Know proposed the same way stays held by the Done-block.
+    /// </summary>
+    [Test]
+    public void ADevelopRegionDoneWhileProposedStartsAgainButAKnowIsHeld()
+    {
+        var (world, c, _, _, _) = DevelopSetup();
+        world.Run(20.0);
+        Assert.That(c.Finished, Is.GreaterThanOrEqualTo(2), "it finished more than once");
+        Assert.That(c.Started, Is.GreaterThanOrEqualTo(2), "and was started again while proposed");
+        Assert.That(c.All.All(o => o.Kind == ObjectiveKind.DevelopRegion), Is.True);
+
+        var (know, k, _, _, _) = Setup();
+        know.Run(20.0);
+        Assert.That(k.Started, Is.EqualTo(1), "a Know done while proposed is held");
+    }
+
+    /// <summary>Final review I4: a Develop region whose claim gave up for its lost Builders avoids its region, as Take region does.</summary>
+    [Test]
+    public void ADevelopRegionWhoseClaimWasLostAvoidsItsRegion()
+    {
+        var (world, c, exec, a, b) = DevelopSetup();
+        exec.Result = StepState.Running;
+        world.Run(4.0);
+        Objective o = c.Find(ObjectiveKind.DevelopRegion);
+        Assert.That(o, Is.Not.Null);
+        o.ClaimLost = true;
+        a.Flag.Value = false; b.Flag.Value = false;
+        world.Run(8.0);
+        Assert.That(o.Running, Is.False, "dropped");
+        Assert.That(o.End, Is.EqualTo(ObjectiveEnd.NoMethod));
+        Assert.That(world.Brain.Context.State.AvoidRegions.ContainsKey(3), Is.True, "its region is avoided");
+
+        var (other, c2, exec2, a2, b2) = DevelopSetup();
+        exec2.Result = StepState.Running;
+        other.Run(4.0);
+        a2.Flag.Value = false; b2.Flag.Value = false;
+        other.Run(8.0);
+        Assert.That(c2.Dropped, Is.GreaterThanOrEqualTo(1));
+        Assert.That(other.Brain.Context.State.AvoidRegions.ContainsKey(3), Is.False, "a Develop region dropped for want of a method alone isn't");
+    }
 }

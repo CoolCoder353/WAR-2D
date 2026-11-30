@@ -177,7 +177,9 @@ namespace WAR2D.Ai
         /// Defend always, the rest while there is room, else by outscoring the weakest running objective that is past its
         /// commitment. A key that ended Done while proposed isn't started again until a round passes without it, unless it
         /// is an Army short of the strength it asks for (stall 1: losses undo an Army's goal) or a Know of the base of an
-        /// enemy whose HQ it doesn't know (stall fix 3, F1).
+        /// enemy whose HQ it doesn't know (stall fix 3, F1). A Develop region is never held so (v0.21.4 §3.2, final review C1):
+        /// its need and the region's level are read from the world each round, so it is proposed again only while there is
+        /// more to build.
         /// </summary>
         private void Choose(AiContext ai, AiCommanderConfig cfg)
         {
@@ -213,7 +215,7 @@ namespace WAR2D.Ai
                 else if (complete && (!o.Seen || !StaysWhileProposed(o.Kind)))
                 {
                     End(ai, o, ObjectiveEnd.Done);
-                    if (o.Seen && !SeeksHq(o)) doneKeys.Add(key);
+                    if (o.Seen && !SeeksHq(o) && o.Kind != ObjectiveKind.DevelopRegion) doneKeys.Add(key);
                 }
                 // v0.21.3 §4.2: a Defend no longer proposed (its alarm's quiet period passed) had its attack beaten.
                 else if (!o.Seen && o.Kind == ObjectiveKind.Defend) End(ai, o, ObjectiveEnd.Done);
@@ -383,7 +385,9 @@ namespace WAR2D.Ai
                 if (o.Kind != ObjectiveKind.Defend) resting[o.Key] = ai.Now + ai.Config.Commander.RestSeconds;
                 // Stall fix 3 (F6): a region dropped at its deadline or for want of a method scores 0 for AvoidSeconds; so does
                 // one whose claim gave up for its lost Builders (v0.21.3), whatever ended it.
-                if (o.Kind == ObjectiveKind.TakeRegion && o.Region >= 0 && (why == ObjectiveEnd.Deadline || why == ObjectiveEnd.NoMethod || o.ClaimLost))
+                // v0.21.4 §3.4: a Develop region whose claim gave up for its lost Builders avoids its region the same way.
+                if (o.Region >= 0 && ((o.Kind == ObjectiveKind.TakeRegion && (why == ObjectiveEnd.Deadline || why == ObjectiveEnd.NoMethod || o.ClaimLost))
+                    || (o.Kind == ObjectiveKind.DevelopRegion && o.ClaimLost)))
                     ai.State.AvoidRegions[o.Region] = ai.Now + ai.Policy.AvoidSeconds;
                 ai.Log.Add(ai.Now, AiLogKind.Drop, Name, o.Id, o.At, () => $"drop {o}: {why}");
             }
