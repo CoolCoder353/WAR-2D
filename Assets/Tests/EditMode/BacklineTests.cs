@@ -60,7 +60,8 @@ public class BacklineTests
         int near = world.AddUnit(world.Ai, UnitType.Sniper, front + new float2(4, 0));
         int tank = world.AddUnit(world.Ai, UnitType.Tank, front);
         world.AddUnit(world.Enemy, UnitType.Tank, front + new float2(8, 0));
-        world.BuildView();
+        world.UpdateView(); // the Sniper's and the Tank's sight: the enemy Tank is seen (BuildView alone keeps the old fog)
+        Assert.That(ai.View.OtherUnits.Count(u => u.OwnerId == world.Enemy), Is.GreaterThan(0), "the enemy Tank is in view");
         var group = new HashSet<int> { near, tank };
         world.Actions.Clear();
         int orders = Backline.Keep(ai, group, front, front + new float2(30, 0), 77);

@@ -101,9 +101,10 @@ namespace WAR2D.Ai
                 float standOff = ShareOf(ai, t) * c.Range;
                 bool hasEnemy = EnemyCentre(ai, front, standOff + armyR, out float2 enemy);
                 float2 spot = Spot(front, towards, hasEnemy, enemy, standOff, cfg.TrailTiles);
-                if (hasEnemy) Sample(ai, group, t, c.Range);
                 long k = brain ^ ((long)key << 8) ^ (long)t;
                 if (state.BacklineOrderedAt.TryGetValue(k, out double at) && ai.Now - at < cfg.Seconds) continue;
+                // The gap readout is sampled at the same rate as the orders (final review M6: units × enemies, not every think).
+                if (hasEnemy) Sample(ai, group, t, c.Range);
                 forward.Clear();
                 back.Clear();
                 float2 from = hasEnemy ? enemy : towards;
