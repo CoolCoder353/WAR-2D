@@ -138,4 +138,21 @@ public partial class DevelopTests
         Own(world, BuildingType.Miner, c);
         Assert.That(rebuild.Applies(ai, o), Is.False, "nothing missing");
     }
+
+    [Test]
+    public void RadarAppliesOnlyWithAFreeIntelPlot()
+    {
+        var (world, ai) = Brain();
+        int r = NearestRegion(ai);
+        Own(world, BuildingType.Miner, ai.View.Regions[r].Centre);
+        BaseLayout layout = ai.Layouts.OfOrDraft(ai, r);
+        var intel = layout.Plots.Where(p => p.Kind == PlotKind.Intel).ToList();
+        if (intel.Count == 0) Assert.Ignore("the draft layout has no Intel plot");
+        Objective o = Develop(ai, r, UpgradeKind.Intel);
+        IMethod radar = Method(ai, "Develop.Radar");
+        foreach (Plot p in intel) p.Dropped = true;
+        Assert.That(radar.Applies(ai, o), Is.False, "every Intel plot dropped");
+        intel[0].Dropped = false;
+        Assert.That(radar.Applies(ai, o), Is.True);
+    }
 }

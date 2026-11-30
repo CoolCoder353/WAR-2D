@@ -308,6 +308,22 @@ namespace WAR2D.Ai
         protected override UpgradeKind Upgrade => UpgradeKind.Intel;
 
         /// <inheritdoc/>
+        public override bool Applies(AiContext ai, Objective o)
+        {
+            if (!base.Applies(ai, o)) return false;
+            BaseLayout layout = Layout(ai, o);
+            if (layout == null) return true;
+            bool any = false;
+            foreach (Plot pl in layout.Plots)
+            {
+                if (pl.Kind != PlotKind.Intel) continue;
+                any = true;
+                if (!pl.Dropped && !ai.State.Placement.IsUsed(pl.Anchor)) return true;
+            }
+            return !any;
+        }
+
+        /// <inheritdoc/>
         public override Plan Build(AiContext ai, Objective o)
         {
             var p = new Plan(this);
