@@ -235,6 +235,16 @@ namespace WAR2D.Ai
         public float ForecastStrength;
         /// <summary>v0.21 part 3 §9: unit-control actions it proposed so far (dev reads).</summary>
         public int ControlActions;
+        /// <summary>v0.21.4 §6: backline orders given (Backline.Keep).</summary>
+        public int BacklineOrders;
+        /// <summary>v0.21.4 §6: the sum and count of backline units' distance to the nearest enemy they see over their range, sampled in fights.</summary>
+        public double BacklineGapSum;
+        /// <summary>See <see cref="BacklineGapSum"/>.</summary>
+        public int BacklineGapCount;
+        /// <summary>v0.21.4 §6: backline units it had (made or given) and lost.</summary>
+        public int BacklineMade, BacklineLost;
+        /// <summary>The backline units alive at the last <c>Backline.Track</c>.</summary>
+        public readonly HashSet<int> BacklineSeen = new HashSet<int>();
         /// <summary>v0.21.3: human allies' armies it sees heading for a known enemy base, as unposted pushes (ally → post; <see cref="SeenPush"/>).</summary>
         public readonly Dictionary<int, TeamPost> SeenPushes = new Dictionary<int, TeamPost>();
         /// <summary>The transient push of a human ally seen heading for an enemy base, or null (none, or not seen lately).</summary>

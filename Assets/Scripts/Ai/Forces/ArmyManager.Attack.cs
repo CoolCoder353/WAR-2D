@@ -259,7 +259,7 @@ namespace WAR2D.Ai
                         if (ai.Beliefs.TryGetBuilding(TargetId, out AiBuilding b)) { TargetOwner = b.OwnerId; Target = b.Anchor; }
                         return false;
                     case Aim.Base:
-                    case Aim.Area: return !NextInBase(ai, GroupCentre(ai.View, false));
+                    case Aim.Area: return !NextInBase(ai, GroupCentre(ai, ai.View, false));
                     case Aim.Breach: return !DestroyBaseMethod.Walled(ai, o, null);
                     default: return false;
                 }
@@ -271,7 +271,7 @@ namespace WAR2D.Ai
                 army.Attacks++;
                 if (learns) army.MainAttackStarted(ai);
                 StartRecord(ai, Target);
-                float2 from = GroupCentre(ai.View, false);
+                float2 from = GroupCentre(ai, ai.View, false);
                 army.Note(ai, $"attack ({aim}, objective {o.Id}) from {from.x:F0},{from.y:F0} with {Units.Count}, target {Target.x},{Target.y} building {TargetId != 0}");
                 BeginStage(ai);
             }
@@ -329,7 +329,7 @@ namespace WAR2D.Ai
                 AiState state = ai.State;
                 AiPlayConfig play = ai.Config.Play;
                 if (Units.Count == 0) { army.Note(ai, "attack over: force gone"); EndRecord(ai, state); return Outcome.Failed; }
-                float2 centre = GroupCentre(view, false);
+                float2 centre = GroupCentre(ai, view, false);
                 float r2 = play.ArmyRadius * play.ArmyRadius;
 
                 // Its aim met: the building down, the rest of the base gone, the way open, the place cleared.
@@ -394,7 +394,7 @@ namespace WAR2D.Ai
                         regroupedFor = Target;
                         // Only its vanguard is in the fight (the force strung out): the front falls back to the main body and
                         // the force stages there again, rather than the whole force going home.
-                        float2 body = GroupCentre(view, false);
+                        float2 body = GroupCentre(ai, view, false);
                         army.Note(ai, $"regroup at {body.x:F0},{body.y:F0}: front {Shown(localAdvantage)} of whole {Shown(allAdvantage)}");
                         stage = state.GroundNear(body, (int)play.StageDistance);
                         Engaged = false;
@@ -426,7 +426,7 @@ namespace WAR2D.Ai
                 if (!Engaged)
                 {
                     // v0.21 §4.1: the walls in the way fell (or another way opened) while it marched: it stages for the target instead.
-                    if (Breach.Count > 0 && !PlanBreach(ai, GroupCentre(view, false)))
+                    if (Breach.Count > 0 && !PlanBreach(ai, GroupCentre(ai, view, false)))
                     {
                         if (aim == Aim.Breach) { army.Note(ai, "breach open before it got there"); EndRecord(ai, state); return Outcome.Done; }
                         army.Note(ai, $"breach open before it got there: on to {Target.x},{Target.y}");
@@ -475,7 +475,7 @@ namespace WAR2D.Ai
                     foreach (int i in state.Combat)
                     {
                         AiUnit u = view.OwnUnits[i];
-                        if (Units.Contains(u.Id) && !u.HasOrder && !(ai.Difficulty.KeepsBacklineBack && IsBackline(u.Type)) && !spotters.Contains(u.Id)) ids.Add(u.Id);
+                        if (Units.Contains(u.Id) && !u.HasOrder && !WAR2D.Ai.Backline.Is(ai, u.Type) && !spotters.Contains(u.Id)) ids.Add(u.Id);
                     }
                     if (ids.Count > 0 && Due(ai, AiKeys.Army)) ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.AttackMove, Goal), ForceKey);
                 }
@@ -483,7 +483,7 @@ namespace WAR2D.Ai
                 if (!ai.Attentive) return Outcome.Running;
                 // v0.21 part 3 §9: matchup targeting, pull-backs and range-keeping (from their Insight); focus fire where it doesn't target by matchup.
                 if (!UnitControl.Fight(ai, view, state, Units, front, AiKeys.Of(AiKeys.Focus, 500 + Force.Id)) && ai.Difficulty.FocusFire) FocusFire(ai, view, state, front);
-                if (ai.Difficulty.KeepsBacklineBack && !Sieging) Backline(ai, view, state, centre);
+                if (ai.Difficulty.KeepsBacklineBack && !Sieging) KeepBackline(ai, view, state, centre);
                 if (ai.Difficulty.DigsPastWalls) DigWalls(ai, view, state, Breach.Count > 0 ? (float2)Breach[0] + 0.5f : centre);
                 Detonate(ai, view, state);
                 return Outcome.Running;
@@ -516,7 +516,7 @@ namespace WAR2D.Ai
                 AiState state = ai.State;
                 AiPlayConfig play = ai.Config.Play;
                 Sieging = false;
-                float2 from = GroupCentre(view, false);
+                float2 from = GroupCentre(ai, view, false);
                 bool walled = PlanBreach(ai, from);
                 float2 to = (float2)Goal + 0.5f;
                 float d = math.distance(from, to);
@@ -623,7 +623,7 @@ namespace WAR2D.Ai
                 float turretRange = 0f;
                 float best = float.MaxValue;
                 int2 nearest = Target;
-                float2 centre = GroupCentre(view, false);
+                float2 centre = GroupCentre(ai, view, false);
                 foreach (AiBuilding b in ai.Board.EnemyBuildings.Values)
                 {
                     if (b.Progress < 100 || !ai.Game.Buildings.TryGetValue(b.Type, out BuildingConfig c) || !c.IsAttacker) continue;
@@ -707,7 +707,7 @@ namespace WAR2D.Ai
                 float turrets = AiForces.KnownTurrets(ai, (float2)target + 0.5f, ai.Config.Play.ArmyRadius, TargetOwner, truth: true).Value;
                 recordTurrets = turrets > 0f && turrets >= AiForces.EnemyArmy(ai, TargetOwner, truth: true).Value;
                 recordRegion = ai.State.RegionAt((float2)target + 0.5f);
-                recordSector = AttackMemory.Sector(Units.Count > 0 ? GroupCentre(ai.View, false) : ai.State.Home, (float2)target + 0.5f);
+                recordSector = AttackMemory.Sector(Units.Count > 0 ? GroupCentre(ai, ai.View, false) : ai.State.Home, (float2)target + 0.5f);
                 if (learns && ai.Difficulty.AttackMemory && recordRegion >= 0 && army.Memory.Need(recordRegion, recordSector, ai.Config.Commander) > 1f) army.RepeatFailures++;
             }
 
@@ -761,32 +761,26 @@ namespace WAR2D.Ai
             /// <summary>Orders the whole force at the target (with <c>KeepsBacklineBack</c>: its Artillery and Snipers to a point behind the front).</summary>
             private void OrderGroup(AiContext ai, TeamView view, AiState state, bool force)
             {
-                PlanBreach(ai, GroupCentre(view, false));
-                List<int> ids = GroupIds(view, state, ai.Difficulty.KeepsBacklineBack);
+                PlanBreach(ai, GroupCentre(ai, view, false));
+                List<int> ids = GroupIds(ai, view, state, ai.Difficulty.KeepsBacklineBack);
                 if (ids.Count > 0) ai.Propose(AiPriority.High, AiAction.OrderUnits(ids, OrderKind.AttackMove, Goal), ForceKey);
                 orderedAt[AiKeys.Army] = ai.Now;
-                if (ai.Difficulty.KeepsBacklineBack) Backline(ai, view, state, GroupCentre(view, true), force);
+                if (ai.Difficulty.KeepsBacklineBack) KeepBackline(ai, view, state, GroupCentre(ai, view, true), force);
             }
 
-            /// <summary><c>KeepsBacklineBack</c>: Artillery and Snipers attack-move to a point <c>Commander.Backline.TrailTiles</c> behind the front, towards home.</summary>
-            private void Backline(AiContext ai, TeamView view, AiState state, float2 front, bool force = false)
+            /// <summary>v0.21.4 §4: the force's backline kept at its stand-off from the enemy (<see cref="WAR2D.Ai.Backline.Keep"/>); its Scouts spot ahead of the front.</summary>
+            private void KeepBackline(AiContext ai, TeamView view, AiState state, float2 front, bool force = false)
             {
-                if (!force && !Due(ai, AiKeys.Backline)) return;
-                List<int> back = army.back;
-                back.Clear();
+                bool any = false;
                 foreach (int i in state.Combat)
                 {
                     AiUnit u = view.OwnUnits[i];
-                    if (Units.Contains(u.Id) && IsBackline(u.Type)) back.Add(u.Id);
+                    if (Units.Contains(u.Id) && WAR2D.Ai.Backline.Is(ai, u.Type)) { any = true; break; }
                 }
-                if (back.Count == 0) { spotters.Clear(); return; }
-                float2 toTarget = math.normalizesafe((float2)Target - front);
-                float2 spot = front - toTarget * ai.Config.Commander.Backline.TrailTiles;
-                if (math.distancesq(front, state.Home) < 1f) spot = math.lerp(state.Home, Target, 0.5f);
-                int2 tile = math.clamp((int2)math.floor(spot), 0, new int2(view.Width - 1, view.Height - 1));
-                ai.Propose(AiPriority.Normal, AiAction.OrderUnits(back, OrderKind.AttackMove, tile), Key(AiKeys.Backline));
-                orderedAt[AiKeys.Backline] = ai.Now;
-                Spot(ai, view, state, front, toTarget);
+                if (!any) { spotters.Clear(); return; }
+                WAR2D.Ai.Backline.Keep(ai, Units, front, (float2)Target + 0.5f, Force.Id);
+                if (!force && !Due(ai, AiKeys.Backline)) return;
+                Spot(ai, view, state, front, math.normalizesafe((float2)Target - front));
             }
 
             /// <summary>
@@ -945,13 +939,13 @@ namespace WAR2D.Ai
                 return n > 0 ? sum / n : lead;
             }
 
-            private float2 GroupCentre(TeamView view, bool frontOnly)
+            private float2 GroupCentre(AiContext ai, TeamView view, bool frontOnly)
             {
                 float2 sum = 0;
                 int n = 0;
                 foreach (AiUnit u in view.OwnUnits)
                 {
-                    if (!Units.Contains(u.Id) || (frontOnly && IsBackline(u.Type))) continue;
+                    if (!Units.Contains(u.Id) || (frontOnly && WAR2D.Ai.Backline.Is(ai, u.Type))) continue;
                     sum += u.Position;
                     n++;
                 }
@@ -959,14 +953,14 @@ namespace WAR2D.Ai
             }
 
             /// <summary>The army's id scratch filled with the force (without its Artillery and Snipers when <paramref name="frontOnly"/>).</summary>
-            private List<int> GroupIds(TeamView view, AiState state, bool frontOnly)
+            private List<int> GroupIds(AiContext ai, TeamView view, AiState state, bool frontOnly)
             {
                 List<int> ids = army.ids;
                 ids.Clear();
                 foreach (int i in state.Combat)
                 {
                     AiUnit u = view.OwnUnits[i];
-                    if (Units.Contains(u.Id) && !(frontOnly && IsBackline(u.Type))) ids.Add(u.Id);
+                    if (Units.Contains(u.Id) && !(frontOnly && WAR2D.Ai.Backline.Is(ai, u.Type))) ids.Add(u.Id);
                 }
                 return ids;
             }
@@ -979,8 +973,6 @@ namespace WAR2D.Ai
                 return true;
             }
         }
-
-        private static bool IsBackline(UnitType t) => t == UnitType.Artillery || t == UnitType.Sniper;
 
         /// <summary>Focus fire: the most damaged enemy unit it sees near its force.</summary>
         private static bool FocusTarget(TeamView view, float2 centre, float radius, out float2 at)

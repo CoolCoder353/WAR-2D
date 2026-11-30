@@ -91,6 +91,7 @@ namespace WAR2D.Ai
 
         public void Think(AiContext ai)
         {
+            Backline.Track(ai);
             TeamView view = ai.View;
             AiState state = ai.State;
             if (view.State != GameState.Playing || !state.HasHq) { state.Tasked.Clear(); return; }
