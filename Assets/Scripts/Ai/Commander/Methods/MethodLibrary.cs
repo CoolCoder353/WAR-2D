@@ -38,7 +38,7 @@ namespace WAR2D.Ai
             }
         }
 
-        /// <summary>Every brain's library: the hand-written methods of §4.3, by the objective kind they are for (21).</summary>
+        /// <summary>Every brain's library: the hand-written methods of §4.3, by the objective kind they are for (28).</summary>
         public static MethodLibrary Standard()
         {
             var lib = new MethodLibrary();
@@ -66,6 +66,10 @@ namespace WAR2D.Ai
             lib.Add(new DevelopTurrets());
             lib.Add(new DevelopWall());
             lib.Add(new DevelopMines());
+            lib.Add(new DevelopProducer());
+            lib.Add(new DevelopJammer());
+            lib.Add(new DevelopRadar());
+            lib.Add(new DevelopRebuild());
             return lib;
         }
     }

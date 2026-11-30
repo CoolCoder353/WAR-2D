@@ -86,7 +86,7 @@ public partial class MethodTests
             .Single(m => m.Name == name);
 
     private static ObjectiveKind KindOf(string name) =>
-        name.StartsWith("TakeRegion") ? ObjectiveKind.TakeRegion : name.StartsWith("Army") ? ObjectiveKind.Army : name.StartsWith("Capability") ? ObjectiveKind.Capability
+        name.StartsWith("Develop") ? ObjectiveKind.DevelopRegion : name.StartsWith("TakeRegion") ? ObjectiveKind.TakeRegion : name.StartsWith("Army") ? ObjectiveKind.Army : name.StartsWith("Capability") ? ObjectiveKind.Capability
         : name.StartsWith("Know") ? ObjectiveKind.Know : name.StartsWith("Strike") ? ObjectiveKind.Strike : name.StartsWith("DestroyBase") ? ObjectiveKind.DestroyBase
         : name.StartsWith("Defend") ? ObjectiveKind.Defend : ObjectiveKind.HoldLane;
 
@@ -1064,7 +1064,7 @@ public partial class MethodTests
     {
         MethodLibrary lib = MethodLibrary.Standard();
         var registered = lib.All.Select(m => m.Name).ToList();
-        Assert.That(registered.Count, Is.EqualTo(21), "the 21 methods of §4.3");
+        Assert.That(registered.Count, Is.EqualTo(28), "the 21 methods of §4.3 and the seven Develop methods");
         Assert.That(registered, Is.Unique);
         Assert.That(registered, Is.EquivalentTo(MethodLibrary.Names), "MethodLibrary.Names is what Standard() registers");
         foreach (IMethod m in lib.All) Assert.That(m.For, Is.EqualTo(KindOf(m.Name)), $"{m.Name} is filed under its objective kind");

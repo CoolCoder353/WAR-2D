@@ -85,4 +85,57 @@ public partial class DevelopTests
         Assert.That(mines.Select(s => s.At).Distinct().Count(), Is.EqualTo(mines.Count), "each its own tile");
         Assert.That(m.Weight(ai, o), Is.EqualTo(2f).Within(1e-4f), "weight 1 × lean 1 × 2 for a choke holder");
     }
+
+    [Test]
+    public void TheFirstProducerThereIsTheStylesThenWhatTheMixLacks()
+    {
+        var (world, ai) = Brain();
+        int r = NearestRegion(ai);
+        int2 c = ai.View.Regions[r].Centre;
+        Own(world, BuildingType.Miner, c);
+        Assert.That(DevelopProducer.Producer(ai, r), Is.EqualTo(ai.Style.FirstProducer));
+        Own(world, BuildingType.Barracks, c + new int2(5, 0));
+        ai.State.CompleteCount[(int)BuildingType.Barracks] = 3;
+        ai.State.CompleteCount[(int)BuildingType.HeavyFactory] = 0;
+        ai.State.CompleteCount[(int)BuildingType.SiegeWorkshop] = 0;
+        Assert.That(DevelopProducer.Producer(ai, r), Is.Not.EqualTo(BuildingType.Barracks), "three Barracks already: another type");
+        Objective o = Develop(ai, r, UpgradeKind.Producers);
+        Assert.That(Shape(Method(ai, "Develop.Producer").Build(ai, o)), Does.StartWith("ClaimBuilders, Place "));
+    }
+
+    [Test]
+    public void AJammerNeedsAProducerThereAndAnEnemyBaseInReach()
+    {
+        var (world, ai) = Brain();
+        int r = NearestRegion(ai);
+        int2 c = ai.View.Regions[r].Centre;
+        Own(world, BuildingType.Miner, c);
+        Objective o = Develop(ai, r, UpgradeKind.Producers);
+        IMethod jammer = Method(ai, "Develop.Jammer");
+        Assert.That(jammer.Applies(ai, o), Is.False, "no producer there");
+        Own(world, BuildingType.Barracks, c + new int2(5, 0));
+        world.AddBuilding(world.Enemy, BuildingType.Base, c + new int2(30, 0));
+        world.BuildView();
+        world.Run(1.0); // the board learns the enemy base
+        Assert.That(jammer.Applies(ai, o), Is.True);
+        Assert.That(Shape(jammer.Build(ai, o)), Is.EqualTo("ClaimBuilders, Place Jammer"));
+        ai.Config.Commander.Develop.JammerReach = 5f;
+        Assert.That(jammer.Applies(ai, o), Is.False, "too far");
+    }
+
+    [Test]
+    public void RadarAndRebuildPlans()
+    {
+        var (world, ai) = Brain();
+        int r = NearestRegion(ai);
+        int2 c = ai.View.Regions[r].Centre;
+        Own(world, BuildingType.GunTurret, c + new int2(4, 0));
+        Assert.That(Shape(Method(ai, "Develop.Radar").Build(ai, Develop(ai, r, UpgradeKind.Intel))), Is.EqualTo("ClaimBuilders, Place Radar"));
+        Objective o = Develop(ai, r, UpgradeKind.Restore);
+        IMethod rebuild = Method(ai, "Develop.Rebuild");
+        Assert.That(rebuild.Applies(ai, o), Is.True, "its Miner is missing");
+        Assert.That(Shape(rebuild.Build(ai, o)), Is.EqualTo("ClaimBuilders, Place Miner"), "only what is missing (Balanced doesn't wall)");
+        Own(world, BuildingType.Miner, c);
+        Assert.That(rebuild.Applies(ai, o), Is.False, "nothing missing");
+    }
 }

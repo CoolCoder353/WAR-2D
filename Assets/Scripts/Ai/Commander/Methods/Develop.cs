@@ -142,7 +142,8 @@ namespace WAR2D.Ai
         public override Plan Build(AiContext ai, Objective o)
         {
             var p = new Plan(this);
-            Then(p, PlaceWall(ai, Line(ai, o), Builders(ai)), Claim(ai, o, p));
+            int after = Claim(ai, o, p);
+            Then(p, PlaceWall(ai, Line(ai, o), Builders(ai)), after);
             return p;
         }
 
@@ -211,6 +212,156 @@ namespace WAR2D.Ai
                 if (!ai.State.Placement.IsUsed(at) && !into.Contains(at)) into.Add(at);
             }
             return into.Count;
+        }
+    }
+
+    /// <summary>
+    /// Develop region, Producer: one producer on a free Production plot (else the region's centre). The style's
+    /// <c>FirstProducer</c> when it has none there; else the type whose units its army mix weighs most per finished
+    /// producer of that type it has in all its bases.
+    /// </summary>
+    public sealed class DevelopProducer : DevelopMethod
+    {
+        private static readonly BuildingType[] Types = { BuildingType.Barracks, BuildingType.HeavyFactory, BuildingType.SiegeWorkshop };
+
+        /// <inheritdoc/>
+        public override string Name => "Develop.Producer";
+
+        /// <inheritdoc/>
+        protected override UpgradeKind Upgrade => UpgradeKind.Producers;
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            int2 at = FreePlot(ai, Layout(ai, o), PlotKind.Production, ai.View.Regions[o.Region].Centre);
+            int after = Claim(ai, o, p);
+            Then(p, Place(ai, Producer(ai, o.Region), at, Builders(ai)), after);
+            return p;
+        }
+
+        /// <summary>The producer a region gets next (see the class summary).</summary>
+        public static BuildingType Producer(AiContext ai, int region)
+        {
+            BuildingType first = System.Array.IndexOf(Types, ai.Style.FirstProducer) >= 0 ? ai.Style.FirstProducer : BuildingType.Barracks;
+            if (RegionDevelopment.ProducersAt(ai, region) == 0) return first;
+            BuildingType best = first;
+            float bestScore = -1f;
+            foreach (BuildingType t in Types)
+            {
+                float mix = 0f;
+                foreach (UnitType u in SpawnerRules.Produces(t))
+                    if (ai.Style.ArmyMix.TryGetValue(u, out float w)) mix += math.max(0f, w);
+                float score = mix / (1f + ai.State.CompleteCount[(int)t]);
+                if (score > bestScore) { bestScore = score; best = t; }
+            }
+            return best;
+        }
+    }
+
+    /// <summary>
+    /// Develop region, Jammer: a Jammer on a free Intel plot (else the centre) once a producer of its own stands there, none
+    /// of its Jammers does, and it believes an enemy base within <c>JammerReach</c>. × (1 + producers there).
+    /// </summary>
+    public sealed class DevelopJammer : DevelopMethod
+    {
+        /// <inheritdoc/>
+        public override string Name => "Develop.Jammer";
+
+        /// <inheritdoc/>
+        protected override UpgradeKind Upgrade => UpgradeKind.Producers;
+
+        /// <inheritdoc/>
+        public override bool Applies(AiContext ai, Objective o)
+        {
+            if (!base.Applies(ai, o)) return false;
+            AiRegion region = ai.View.Regions[o.Region];
+            if (RegionDevelopment.ProducersAt(ai, o.Region) == 0) return false;
+            if (ai.State.CountNear(BuildingType.Jammer, region.Centre, RegionDevelopment.Reach(region)) > 0) return false;
+            float reach = ai.Config.Commander.Develop.JammerReach;
+            foreach (EnemyBase b in ai.Board.EnemyBases.Values)
+                if (ai.View.IsEnemy(b.OwnerId) && math.distance((float2)b.Anchor, (float2)region.Centre) <= reach) return true;
+            return false;
+        }
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            int2 at = FreePlot(ai, Layout(ai, o), PlotKind.Intel, ai.View.Regions[o.Region].Centre);
+            int after = Claim(ai, o, p);
+            Then(p, Place(ai, BuildingType.Jammer, at, Builders(ai)), after);
+            return p;
+        }
+
+        /// <inheritdoc/>
+        protected override float Situation(AiContext ai, Objective o) => 1f + RegionDevelopment.ProducersAt(ai, o.Region);
+    }
+
+    /// <summary>Develop region, Radar: a Radar on the free Intel plot towards the most threatened lane (else the centre).</summary>
+    public sealed class DevelopRadar : DevelopMethod
+    {
+        /// <inheritdoc/>
+        public override string Name => "Develop.Radar";
+
+        /// <inheritdoc/>
+        protected override UpgradeKind Upgrade => UpgradeKind.Intel;
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            AiRegion region = ai.View.Regions[o.Region];
+            BaseLayout layout = Layout(ai, o);
+            int2 at = region.Centre;
+            if (layout != null)
+            {
+                int lane = ThreatLane(ai, layout, region);
+                float2 dir = lane < layout.LaneDirs.Count ? layout.LaneDirs[lane] : float2.zero;
+                float best = float.MinValue;
+                foreach (Plot pl in layout.Plots)
+                {
+                    if (pl.Kind != PlotKind.Intel || pl.Dropped || ai.State.Placement.IsUsed(pl.Anchor)) continue;
+                    float dot = math.dot(math.normalizesafe((float2)(pl.Anchor - layout.Centre)), dir);
+                    if (dot > best) { best = dot; at = pl.Anchor; }
+                }
+            }
+            int after = Claim(ai, o, p);
+            Then(p, Place(ai, BuildingType.Radar, at, Builders(ai)), after);
+            return p;
+        }
+    }
+
+    /// <summary>
+    /// Develop region, Rebuild: what of its package the region lacks (<see cref="RegionDevelopment.Missing"/>), in the
+    /// package's order: the Miner (a search point at the centre), one turret (as Develop.Turrets places them), the top
+    /// lane's wall line.
+    /// </summary>
+    public sealed class DevelopRebuild : DevelopMethod
+    {
+        private readonly List<int2> scratch = new List<int2>(2);
+
+        /// <inheritdoc/>
+        public override string Name => "Develop.Rebuild";
+
+        /// <inheritdoc/>
+        protected override UpgradeKind Upgrade => UpgradeKind.Restore;
+
+        /// <inheritdoc/>
+        public override bool Applies(AiContext ai, Objective o) => base.Applies(ai, o) && RegionDevelopment.Missing(ai, o.Region) != RestoreParts.None;
+
+        /// <inheritdoc/>
+        public override Plan Build(AiContext ai, Objective o)
+        {
+            var p = new Plan(this);
+            AiRegion region = ai.View.Regions[o.Region];
+            RestoreParts m = RegionDevelopment.Missing(ai, o.Region);
+            int after = Claim(ai, o, p);
+            if ((m & RestoreParts.Miner) != 0) after = Then(p, Place(ai, BuildingType.Miner, region.Centre, Builders(ai)), after);
+            if ((m & RestoreParts.Turret) != 0 && TurretSpots(ai, Layout(ai, o), region, 1, scratch) > 0)
+                after = Then(p, Place(ai, BuildingType.GunTurret, scratch[0], Builders(ai)), after);
+            if ((m & RestoreParts.Wall) != 0) Then(p, PlaceWall(ai, RegionDevelopment.TopWall(ai, o.Region), Builders(ai)), after);
+            return p;
         }
     }
 }
