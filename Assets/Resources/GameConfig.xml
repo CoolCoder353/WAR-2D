@@ -10,7 +10,7 @@
   <!-- Shown on the main menu as "v<Version> <Name>". Builds take their bundleVersion (which Steam joins compare) from
        <Version>; ReleaseVersionTests fails when the two disagree in the editor. -->
   <Release>
-    <Version>0.21.3</Version>
+    <Version>0.21.4</Version>
     <Name>Warpath</Name>
   </Release>
 
