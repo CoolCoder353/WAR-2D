@@ -32,6 +32,23 @@ namespace WAR2D.Ai
         DestroyBase,
         /// <summary>Defend a place or a base.</summary>
         Defend,
+        /// <summary>v0.21.4: grow a held region (its <see cref="Objective.Upgrade"/> says how).</summary>
+        DevelopRegion,
+    }
+
+    /// <summary>v0.21.4 §3.2: what a Develop region objective adds to a held region.</summary>
+    public enum UpgradeKind : byte
+    {
+        /// <summary>Not a Develop region objective.</summary>
+        None,
+        /// <summary>Turrets, walls and Mines (Survive).</summary>
+        Defences,
+        /// <summary>Producers and a Jammer (Eliminate).</summary>
+        Producers,
+        /// <summary>A Radar (Prosper).</summary>
+        Intel,
+        /// <summary>Rebuild its lost Miner, turret or wall (Prosper).</summary>
+        Restore,
     }
 
     /// <summary>A Capability objective's aim.</summary>

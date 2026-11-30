@@ -340,4 +340,16 @@ public class CommanderTests
         }
         Assert.That(most, Is.GreaterThan(0), $"the commander formed a force for the base it knows (objectives: {string.Join("; ", ai.Commander.All.Select(o => $"{o.Kind} {o.State}"))}, known {ai.Board.EnemyBuildings.Count} enemy buildings)");
     }
+
+    [Test]
+    public void DevelopRegionKeysDifferByUpgradeAndNameIt()
+    {
+        long d = Objective.KeyOf(ObjectiveKind.DevelopRegion, 3, -1, 0, 0, CapabilityKind.None, false, UpgradeKind.Defences);
+        long p = Objective.KeyOf(ObjectiveKind.DevelopRegion, 3, -1, 0, 0, CapabilityKind.None, false, UpgradeKind.Producers);
+        long t = Objective.KeyOf(ObjectiveKind.TakeRegion, 3, -1, 0, 0, CapabilityKind.None, false);
+        Assert.That(d, Is.Not.EqualTo(p));
+        Assert.That(d, Is.Not.EqualTo(t));
+        var o = new Objective { Kind = ObjectiveKind.DevelopRegion, Region = 3, Upgrade = UpgradeKind.Intel };
+        Assert.That(o.ToString(), Is.EqualTo("DevelopRegion region 3 Intel"));
+    }
 }

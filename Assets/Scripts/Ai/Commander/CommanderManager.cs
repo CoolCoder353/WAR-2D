@@ -86,9 +86,9 @@ namespace WAR2D.Ai
         public Objective Propose(ObjectiveKind kind, AmbitionKind ambition, float value, int2 at, int region = -1, int lane = -1,
                                  int owner = 0, int target = 0, CapabilityKind capability = CapabilityKind.None, bool ally = false,
                                  float strength = 0f, double by = double.PositiveInfinity, int parent = 0, string detail = "", bool joint = false,
-                                 BuildingType producer = BuildingType.None)
+                                 BuildingType producer = BuildingType.None, UpgradeKind upgrade = UpgradeKind.None)
         {
-            long key = Objective.KeyOf(kind, region, lane, owner, target, capability, ally);
+            long key = Objective.KeyOf(kind, region, lane, owner, target, capability, ally, upgrade);
             if (proposed.TryGetValue(key, out Objective o))
             {
                 o.Joint |= joint;
@@ -102,6 +102,7 @@ namespace WAR2D.Ai
             {
                 Kind = kind, Ambition = ambition, Value = value, At = at, Region = region, Lane = lane, Owner = owner, Target = target,
                 Capability = capability, Ally = ally, Strength = strength, By = by, Parent = parent, Detail = detail ?? "", Joint = joint, Producer = producer,
+                Upgrade = upgrade,
                 Proposed = context?.Now ?? 0, State = ObjectiveState.Proposed,
             };
             proposed[key] = o;

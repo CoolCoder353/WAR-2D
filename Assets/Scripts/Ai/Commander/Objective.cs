@@ -26,6 +26,8 @@ namespace WAR2D.Ai
         public bool Ally;
         /// <summary>The aim of a Capability objective.</summary>
         public CapabilityKind Capability;
+        /// <summary>Develop region: what it adds to the held region (None for other kinds).</summary>
+        public UpgradeKind Upgrade;
         /// <summary>Army: the strength wanted.</summary>
         public float Strength;
         /// <summary>Army: the time it is wanted by.</summary>
@@ -99,16 +101,18 @@ namespace WAR2D.Ai
         /// <param name="target">The target id.</param>
         /// <param name="cap">The capability aim.</param>
         /// <param name="ally">True when the owner is an ally.</param>
-        public static long KeyOf(ObjectiveKind kind, int region, int lane, int owner, int target, CapabilityKind cap, bool ally) =>
-            ((long)kind << 56) ^ ((long)(region + 1) << 44) ^ ((long)(lane + 1) << 36) ^ ((long)(byte)cap << 32) ^ (uint)(owner * 7919 + target * 31 + (ally ? 1 : 0));
+        /// <param name="upgrade">v0.21.4: the upgrade of a Develop region objective (None for other kinds).</param>
+        public static long KeyOf(ObjectiveKind kind, int region, int lane, int owner, int target, CapabilityKind cap, bool ally, UpgradeKind upgrade = UpgradeKind.None) =>
+            ((long)kind << 56) ^ ((long)upgrade << 60) ^ ((long)(region + 1) << 44) ^ ((long)(lane + 1) << 36) ^ ((long)(byte)cap << 32) ^ (uint)(owner * 7919 + target * 31 + (ally ? 1 : 0));
 
         /// <summary>The key of this objective.</summary>
-        internal long Key => KeyOf(Kind, Region, Lane, Owner, Target, Capability, Ally);
+        internal long Key => KeyOf(Kind, Region, Lane, Owner, Target, Capability, Ally, Upgrade);
 
         /// <summary>A short description for the log.</summary>
         public override string ToString() => Kind switch
         {
             ObjectiveKind.Capability => $"Capability {Capability}",
+            ObjectiveKind.DevelopRegion => $"DevelopRegion region {Region} {Upgrade}",
             ObjectiveKind.Army => $"Army {Strength:0} by {By:0}s",
             _ => Region >= 0 ? $"{Kind} region {Region}" : Lane >= 0 ? $"{Kind} lane {Lane}" : $"{Kind} {At.x},{At.y}",
         };
