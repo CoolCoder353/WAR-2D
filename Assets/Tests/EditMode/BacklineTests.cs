@@ -104,4 +104,23 @@ public class BacklineTests
         float tankTime = 60f / ai.Game.Units[UnitType.Tank].MoveSpeed * ai.Config.Play.MarchSlack;
         Assert.That(march.Limit, Is.EqualTo(math.max(10f, tankTime)).Within(1f), "timed by the front (the Tank), not the Artillery");
     }
+
+    [Test]
+    public void AGroupOfOnlyBacklineUnitsHasNoBacklineAndMarchesAsTheFront()
+    {
+        var (world, ai) = Brain();
+        float2 home = ai.State.Home;
+        int a = world.AddUnit(world.Ai, UnitType.Artillery, home + new float2(6, 0));
+        int b = world.AddUnit(world.Ai, UnitType.Artillery, home + new float2(7, 0));
+        world.BuildView();
+        var units = new HashSet<int> { a, b };
+        var skip = new HashSet<int>();
+        Backline.Collect(ai, units, skip);
+        Assert.That(skip, Is.Empty);
+        var march = new March();
+        int2 to = (int2)math.floor(home) + new int2(60, 0);
+        march.Begin(ai, units, home, to, OrderKind.AttackMove, 10f, AiPriority.High, 5, skip);
+        float artTime = 60f / ai.Game.Units[UnitType.Artillery].MoveSpeed * ai.Config.Play.MarchSlack;
+        Assert.That(march.Limit, Is.EqualTo(math.max(10f, artTime)).Within(1f), "timed by the Artillery");
+    }
 }

@@ -62,12 +62,18 @@ namespace WAR2D.Ai
             return n > 0 ? sum / n : fallback;
         }
 
-        /// <summary>Fills <paramref name="into"/> with the group's backline units (empty when the policy doesn't keep them back).</summary>
+        /// <summary>Fills <paramref name="into"/> with the group's backline units (empty when the policy doesn't keep them back, and
+        /// when the group has no front unit: a group of only long-range units has no backline, they are its front).</summary>
         public static void Collect(AiContext ai, ICollection<int> group, HashSet<int> into)
         {
             into.Clear();
+            bool front = false;
             foreach (AiUnit u in ai.View.OwnUnits)
-                if (group.Contains(u.Id) && Is(ai, u.Type)) into.Add(u.Id);
+            {
+                if (!group.Contains(u.Id)) continue;
+                if (Is(ai, u.Type)) into.Add(u.Id); else front = true;
+            }
+            if (!front) into.Clear();
         }
 
         /// <summary>Keeps a group's backline at its spots (see the class summary); returns the orders proposed.</summary>

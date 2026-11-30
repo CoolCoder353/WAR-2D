@@ -472,10 +472,11 @@ namespace WAR2D.Ai
                     if (!ai.Difficulty.KeepsBacklineBack || ai.Difficulty.Spotters <= 0) spotters.Clear();
                     List<int> ids = army.ids;
                     ids.Clear();
+                    bool hasFront = HasFront(ai, view);
                     foreach (int i in state.Combat)
                     {
                         AiUnit u = view.OwnUnits[i];
-                        if (Units.Contains(u.Id) && !u.HasOrder && !WAR2D.Ai.Backline.Is(ai, u.Type) && !spotters.Contains(u.Id)) ids.Add(u.Id);
+                        if (Units.Contains(u.Id) && !u.HasOrder && !(hasFront && WAR2D.Ai.Backline.Is(ai, u.Type)) && !spotters.Contains(u.Id)) ids.Add(u.Id);
                     }
                     if (ids.Count > 0 && Due(ai, AiKeys.Army)) ai.Propose(AiPriority.Normal, AiAction.OrderUnits(ids, OrderKind.AttackMove, Goal), ForceKey);
                 }
@@ -772,6 +773,7 @@ namespace WAR2D.Ai
             private void KeepBackline(AiContext ai, TeamView view, AiState state, float2 front, bool force = false)
             {
                 bool any = false;
+                if (!HasFront(ai, view)) { spotters.Clear(); return; }
                 foreach (int i in state.Combat)
                 {
                     AiUnit u = view.OwnUnits[i];
@@ -939,10 +941,19 @@ namespace WAR2D.Ai
                 return n > 0 ? sum / n : lead;
             }
 
+            /// <summary>True when the force has a unit that isn't backline (a force of only long-range units has no backline: they are its front).</summary>
+            private bool HasFront(AiContext ai, TeamView view)
+            {
+                foreach (AiUnit u in view.OwnUnits)
+                    if (Units.Contains(u.Id) && !WAR2D.Ai.Backline.Is(ai, u.Type)) return true;
+                return false;
+            }
+
             private float2 GroupCentre(AiContext ai, TeamView view, bool frontOnly)
             {
                 float2 sum = 0;
                 int n = 0;
+                frontOnly = frontOnly && HasFront(ai, view);
                 foreach (AiUnit u in view.OwnUnits)
                 {
                     if (!Units.Contains(u.Id) || (frontOnly && WAR2D.Ai.Backline.Is(ai, u.Type))) continue;
@@ -957,6 +968,7 @@ namespace WAR2D.Ai
             {
                 List<int> ids = army.ids;
                 ids.Clear();
+                frontOnly = frontOnly && HasFront(ai, view);
                 foreach (int i in state.Combat)
                 {
                     AiUnit u = view.OwnUnits[i];

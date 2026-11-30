@@ -554,8 +554,7 @@ namespace WAR2D.Ai
                 return;
             }
             UnitControl.Fight(ai, view, ai.State, f.Units, site, AiKeys.Of(AiKeys.Focus, 500 + f.Id));
-            float2 outward = site + math.normalizesafe(site - ai.State.Home) * ai.Config.Play.ArmyRadius;
-            Backline.Keep(ai, f.Units, Backline.FrontCentre(ai, f.Units, site), outward, f.Id);
+            KeepBackline(ai, f, site);
             if (ai.Now - f.OrderedAt < ai.Config.Play.OrderSeconds) return;
             int2 goal = f.Station;
             float best = float.MaxValue, r2 = radius * radius;
@@ -575,11 +574,20 @@ namespace WAR2D.Ai
             bool attack = best < float.MaxValue;
             ids.Clear();
             foreach (AiUnit u in view.OwnUnits)
-                if (f.Units.Contains(u.Id) && !Backline.Is(ai, u.Type) && (attack || (!u.HasOrder && math.distancesq(u.Position, site) > r2 * 0.25f))) ids.Add(u.Id);
+                if (f.Units.Contains(u.Id) && !backline.Contains(u.Id) && (attack || (!u.HasOrder && math.distancesq(u.Position, site) > r2 * 0.25f))) ids.Add(u.Id);
             if (ids.Count == 0) return;
             ai.Propose(AiPriority.Normal - 2f, AiAction.OrderUnits(ids, OrderKind.AttackMove, goal), OrderKey(f));
             f.OrderedAt = ai.Now;
             f.Text = attack ? $"denying {goal.x},{goal.y}" : $"holding {f.Station.x},{f.Station.y}";
+        }
+
+        /// <summary>Collects the force's backline into the scratch set and keeps it at its stand-off behind <paramref name="site"/>, facing away from home.</summary>
+        private void KeepBackline(AiContext ai, ForceGroup f, float2 site)
+        {
+            Backline.Collect(ai, f.Units, backline);
+            if (backline.Count == 0) return;
+            float2 outward = site + math.normalizesafe(site - ai.State.Home) * ai.Config.Play.ArmyRadius;
+            Backline.Keep(ai, f.Units, Backline.FrontCentre(ai, f.Units, site), outward, f.Id);
         }
 
         /// <summary>A guard stays at its post: units without an order farther than an army radius come back; its fights get unit control.</summary>
@@ -587,13 +595,12 @@ namespace WAR2D.Ai
         {
             float2 post = (float2)f.Station + 0.5f;
             UnitControl.Fight(ai, view, state, f.Units, post, AiKeys.Of(AiKeys.Focus, 500 + f.Id));
-            float2 outward = post + math.normalizesafe(post - ai.State.Home) * ai.Config.Play.ArmyRadius;
-            Backline.Keep(ai, f.Units, Backline.FrontCentre(ai, f.Units, post), outward, f.Id);
+            KeepBackline(ai, f, post);
             if (ai.Now - f.OrderedAt < ai.Config.Play.OrderSeconds) return;
             float r2 = ai.Config.Play.ArmyRadius * ai.Config.Play.ArmyRadius;
             ids.Clear();
             foreach (AiUnit u in view.OwnUnits)
-                if (f.Units.Contains(u.Id) && !Backline.Is(ai, u.Type) && !u.HasOrder && math.distancesq(u.Position, post) > r2) ids.Add(u.Id);
+                if (f.Units.Contains(u.Id) && !backline.Contains(u.Id) && !u.HasOrder && math.distancesq(u.Position, post) > r2) ids.Add(u.Id);
             if (ids.Count == 0) return;
             ai.Propose(AiPriority.Normal - 2f, AiAction.OrderUnits(ids, OrderKind.AttackMove, f.Station), OrderKey(f));
             f.OrderedAt = ai.Now;
