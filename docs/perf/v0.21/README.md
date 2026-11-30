@@ -243,3 +243,24 @@ about a third). The caps went 18 → 21 → 29, but the two `19e9aaf9` runs, one
 Hard against Normal: a difference of 8 caps in 90 is about one standard deviation, so neither change is shown to move
 the caps. The owner kept both (2026-11-30). `tools/check.sh` at `19e9aaf9`: EditMode 1885/1888 (3 skipped), PlayMode
 105/105.
+
+## v0.21.4, Develop region and the backline (2026-12-01)
+
+[Spec](../../superpowers/specs/2026-11-30-v0.21.4-develop-and-backline-design.md) §11, Results, has the full table and
+the exit criteria. Not compared with `-v4`: `b5f2f6b6` changed the difficulty dials and AI timings after it. The
+baseline is the Steam build (`b5f2f6b6`'s code) with the config before v0.21.4 (`66cf840a`'s, through
+`AI_BENCH_CONFIG`).
+
+| Mirror (90 matches) | Baseline (`PerfResults/ai-bench-v0214-base`) | v0.21.4 (`62540e63`, `-mirror`) |
+| --- | --- | --- |
+| Capped (256 / 512 / 1024) | 50 (4 / 21 / 25) | 63 (13 / 22 / 28) |
+| Hard beats Normal | 11% | 22% |
+| Normal beats Easy | 17% | 39% |
+| Expansions built of started (Hard, Normal, Easy) | 30%, 27%, 33% | 30%, 25%, 31% |
+| Held expansions with a turret (Hard, Normal, Easy) | 59%, 68%, 67% | 92%, 89%, 92% |
+| Dropped at a deadline | 12% | 10% |
+
+v0.21.4's new lines, Hard: expansion level 38.5 a seat; turrets, producers, Mines, Jammers, Radars 17.1, 7.2, 6.2, 0.0,
+5.4; backline gap 2.62 of range, lost of made 73%. Reading it: expansions now grow and income at 10 minutes is up a
+fifth to a third, but 13 more matches cap, 9 of them on 256 maps; Jammers are almost never placed; the backline gap
+readout is far from 0.8 and also counts Artillery walking up, so it doesn't yet show whether units stand back.
