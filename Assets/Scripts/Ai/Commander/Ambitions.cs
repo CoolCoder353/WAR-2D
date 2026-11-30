@@ -15,8 +15,8 @@ namespace WAR2D.Ai
     /// max(1, their believed army + DefenceWeight × their believed defence): <c>Base × 2r / (1 + r)</c> (1 at parity, under 2,
     /// 0 with no army), plus <c>AllyPushBonus</c> when an ally pushes them. It picks the best (a Choice mistake: one of the
     /// top three) and proposes Destroy base on their HQ, an Army to beat them, a Breach capability when walls are in the
-    /// way, Know when their base is unknown or its record old, and Strike on their least-defended expansion when its
-    /// raiders beat that by the attack advantage, each at its worth (<c>ArmyWorth</c>, <c>BreachWorth</c>, ...). Knowing
+    /// way, Know when their base is unknown or its record old, Strike on their least-defended expansion when its
+    /// raiders beat that by the attack advantage, and (v0.21.4) Develop region Producers at the held region nearest them, each at its worth (<c>ArmyWorth</c>, <c>BreachWorth</c>, ...). Knowing
     /// them and the opening's first Army (its first producer's units) are wanted before it has an army: they count the
     /// ambition at least at parity.</item>
     /// <item><b>Survive</b>: <c>Base + ThreatWeight × the top lane threat + ForecastWeight × the trusted forecast's strength /
@@ -24,12 +24,12 @@ namespace WAR2D.Ai
     /// believes in, seen within <c>EventMemorySeconds</c>, weighed by nearness on the scale of <c>DefendRadius</c>, over
     /// its own strength, once they exceed <c>ThreatMin</c>. It proposes Hold lane on each lane over <c>HoldThreat</c>
     /// lacking its turrets or its wall line, Defend (worth <c>DefendValue</c>; one per base) for each base attacked (until
-    /// <c>AlarmQuietSeconds</c> after the last sighting) or forecast, and an Army of the threat × <c>DefendMargin</c> when
-    /// its own is short of that.</item>
+    /// <c>AlarmQuietSeconds</c> after the last sighting) or forecast, an Army of the threat × <c>DefendMargin</c> when
+    /// its own is short of that, and (v0.21.4) Develop region Defences on held regions (<see cref="RegionDevelopment"/>).</item>
     /// <item><b>Prosper</b>: <c>Base × the share its income is short of IncomeWant + BankWeight × bank / (bank + BankRef)</c>
     /// (the bank term saturates: half its weight at BankRef, under BankWeight however large the bank, so Prosper stays under
     /// Base + BankWeight). It proposes Take region on the best <c>ExpandCandidates</c> regions by <see cref="RegionScore"/>
-    /// no ally claims.</item>
+    /// no ally claims (not on a held region it isn't taking), and (v0.21.4) Develop region Intel and Restore on held regions.</item>
     /// <item><b>Support</b>: per ally, <c>AllyAttacked × the share of its worth threatened + AllyPush × (a push it could
     /// join)</c>. For the best ally it proposes Defend (the ally's) and a joint Destroy base on the ally's target's HQ
     /// (under the same key as Eliminate's, <see cref="Objective.Joint"/> set), or Know that owner when no HQ of theirs is
@@ -223,6 +223,7 @@ namespace WAR2D.Ai
             double by = attacked.Count > 0 ? now + ai.Difficulty.ReactionSeconds * 10.0 : math.max(forecastWhen, now);
             if (threatened && need > own)
                 c.Propose(ObjectiveKind.Army, AmbitionKind.Survive, value, (int2)math.floor(state.Home), strength: Clean(need), by: by, detail: "defence");
+            RegionDevelopment.Propose(ai, c, UpgradeKind.Defences, AmbitionKind.Survive, value);
             return value;
         }
 
@@ -300,13 +301,17 @@ namespace WAR2D.Ai
             float bank = math.max(0f, view.Resources);
             float value = Clean(factor * (p.Base * math.max(0f, want - state.Income) / want + p.BankWeight * bank / (bank + math.max(1f, p.BankRef))));
 
+            // v0.21.4 §3: held regions keep growing: a Radar where none sees them, and what of their package was lost.
+            RegionDevelopment.Propose(ai, c, UpgradeKind.Intel, AmbitionKind.Prosper, value);
+            RegionDevelopment.Propose(ai, c, UpgradeKind.Restore, AmbitionKind.Prosper, value);
+
             // Take region: the best regions to take that are not its bases, not packaged yet, and no ally's; a region it is
             // taking stays proposed (while an enemy hasn't taken it: its score falls to 0).
             FindAllies(ai);
             regions.Clear();
             for (int i = 0; i < view.Regions.Length; i++)
             {
-                if (state.BaseRegions.Contains(i) || state.PackagedExpansions.Contains(i)) continue;
+                if (state.BaseRegions.Contains(i) || state.PackagedExpansions.Contains(i) || (state.HeldExpansions.Contains(i) && !c.Running(ObjectiveKind.TakeRegion, i))) continue;
                 bool taking = c.Running(ObjectiveKind.TakeRegion, i);
                 if (AllyClaims(ai, i, taking)) continue;
                 float score = RegionScore.Of(ai, i);
@@ -509,6 +514,9 @@ namespace WAR2D.Ai
             if (opening || OpeningArmyRunning(c, state)) ProposeOpeningArmy(ai, c, state, Clean(parity * e.ArmyWorth));
             if (chosen < 0) return value;
             ProposeAgainst(ai, c, e, chosen, value, parity, own);
+            // v0.21.4 §3: producers at the held region nearest the enemy it is going after (its HQ, else where it believes their base is).
+            Read(chosen, out BelievedBuilding chosenHq, out bool hasChosenHq, out int2 chosenWhere, out bool chosenLocated);
+            if (hasChosenHq || chosenLocated) RegionDevelopment.Propose(ai, c, UpgradeKind.Producers, AmbitionKind.Eliminate, value, (float2)(hasChosenHq ? chosenHq.Anchor : chosenWhere) + 0.5f, true);
             return value;
         }
 
