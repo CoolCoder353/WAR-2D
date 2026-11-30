@@ -171,14 +171,68 @@ namespace WAR2D.Ai
 
         private BaseLayout DrawRegion(AiContext ai, int r)
         {
-            AiRegion region = ai.View.Regions[r];
+            TeamView view = ai.View;
+            AiRegion region = view.Regions[r];
             float2 at = (float2)region.Centre + 0.5f;
-            var regionLanes = new List<float2>(2)
+            float2 enemy = BuilderManager.EnemyDirectionPoint(ai, view, ai.State), home = ai.State.Home;
+            var regionLanes = new List<float2>(2);
+            // An expansion's lanes are the ways into its region the shortest region-graph routes from the enemy and from home
+            // come in by (the direction to the neighbour that way), as the home base's threat axes are: a straight bearing
+            // could point at rock, leaving a lane's exit, turrets, wall line and Mines facing a cliff. Bearings only on a
+            // map without a region graph.
+            int fromEnemy = EntryLane(view, ai.State.RegionAt(enemy, 1e6f), r), fromHome = EntryLane(view, ai.State.RegionAt(home, 1e6f), r);
+            if (fromEnemy >= 0) regionLanes.Add(LaneDir(view, r, fromEnemy));
+            if (fromHome >= 0 && fromHome != fromEnemy) regionLanes.Add(LaneDir(view, r, fromHome));
+            if (regionLanes.Count == 0)
             {
-                math.normalizesafe(BuilderManager.EnemyDirectionPoint(ai, ai.View, ai.State) - at, new float2(1f, 0f)),
-                math.normalizesafe(ai.State.Home - at, new float2(-1f, 0f)),
-            };
+                regionLanes.Add(math.normalizesafe(enemy - at, new float2(1f, 0f)));
+                regionLanes.Add(math.normalizesafe(home - at, new float2(-1f, 0f)));
+            }
             return BaseLayout.Draw(ai, r, region.Centre, (int)math.ceil(region.Radius + 4f), false, regionLanes);
+        }
+
+        private static float[] entryDist = System.Array.Empty<float>();
+        private static int[] entryVia = System.Array.Empty<int>();
+        private static bool[] entryDone = System.Array.Empty<bool>();
+
+        /// <summary>
+        /// The region-graph lane (an index into <c>view.Lanes</c>) by which the shortest way from region
+        /// <paramref name="start"/> (centre to centre) enters region <paramref name="target"/>; -1 when either is no region,
+        /// they are the same, or no way joins them.
+        /// </summary>
+        internal static int EntryLane(TeamView view, int start, int target)
+        {
+            int n = view.Regions.Length;
+            if (start < 0 || target < 0 || start >= n || target >= n || start == target) return -1;
+            if (entryDist.Length != n) { entryDist = new float[n]; entryVia = new int[n]; entryDone = new bool[n]; }
+            for (int i = 0; i < n; i++) { entryDist[i] = float.MaxValue; entryVia[i] = -1; entryDone[i] = false; }
+            entryDist[start] = 0f;
+            for (int step = 0; step < n; step++)
+            {
+                int u = -1;
+                float best = float.MaxValue;
+                for (int i = 0; i < n; i++) if (!entryDone[i] && entryDist[i] < best) { best = entryDist[i]; u = i; }
+                if (u < 0) return -1;
+                if (u == target) return entryVia[u];
+                entryDone[u] = true;
+                for (int l = 0; l < view.Lanes.Length; l++)
+                {
+                    AiLane lane = view.Lanes[l];
+                    int v = lane.A == u ? lane.B : lane.B == u ? lane.A : -1;
+                    if (v < 0 || v >= n || entryDone[v]) continue;
+                    float d = best + math.distance((float2)view.Regions[u].Centre, (float2)view.Regions[v].Centre);
+                    if (d < entryDist[v]) { entryDist[v] = d; entryVia[v] = l; }
+                }
+            }
+            return -1;
+        }
+
+        /// <summary>The direction out of region <paramref name="r"/> along lane <paramref name="lane"/> (towards its neighbour's centre).</summary>
+        internal static float2 LaneDir(TeamView view, int r, int lane)
+        {
+            AiLane l = view.Lanes[lane];
+            int other = l.A == r ? l.B : l.A;
+            return math.normalizesafe((float2)(view.Regions[other].Centre - view.Regions[r].Centre), new float2(1f, 0f));
         }
 
         /// <summary>

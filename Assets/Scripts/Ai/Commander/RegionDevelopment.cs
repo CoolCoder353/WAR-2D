@@ -198,6 +198,18 @@ namespace WAR2D.Ai
         /// <see cref="FrontRegion"/> of <paramref name="enemy"/> (none without one); the other kinds at every developable
         /// region with a need, best first, at most <c>Candidates</c> of them besides those already running.
         /// </summary>
+        private static readonly Objective probe = new Objective { Kind = ObjectiveKind.DevelopRegion };
+
+        /// <summary>True when some Develop region method of the commander's would apply to developing region <paramref name="r"/> this way.</summary>
+        internal static bool AnyMethod(AiContext ai, CommanderManager c, int r, UpgradeKind kind)
+        {
+            probe.Region = r;
+            probe.Upgrade = kind;
+            IReadOnlyList<IMethod> methods = c.Methods.For(ObjectiveKind.DevelopRegion);
+            for (int i = 0; i < methods.Count; i++) if (methods[i].Applies(ai, probe)) return true;
+            return false;
+        }
+
         public static void Propose(AiContext ai, CommanderManager c, UpgradeKind kind, AmbitionKind ambition, float value, float2 enemy = default, bool hasEnemy = false)
         {
             if (c == null || kind == UpgradeKind.None) return;
@@ -220,6 +232,11 @@ namespace WAR2D.Ai
                     float n = Need(ai, kind, i);
                     if (n > 0f) scratch.Add((i, kind == UpgradeKind.Restore ? n : n * Decay(ai, i)));
                 }
+            // Playtest 2026-12-01: a region no method could develop this way now isn't proposed (its need can outrun what its
+            // layout holds: more turrets wanted than it has free turret plots, a non-walling style's Mines all laid), else it
+            // was picked, dropped at once for NoMethod, rested and proposed again. One it is developing stays proposed.
+            for (int k = scratch.Count - 1; k >= 0; k--)
+                if (!Developing(c, scratch[k].Region, kind) && !AnyMethod(ai, c, scratch[k].Region, kind)) scratch.RemoveAt(k);
             if (scratch.Count == 0) return;
             scratch.Sort(ByScore);
             float worth = WorthOf(d, kind) * ai.Style.DevelopLeanOf((int)kind - 1);

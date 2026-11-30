@@ -115,6 +115,9 @@ namespace WAR2D.Ai
         /// <summary>This round's proposals so far (tests: what a method's Build asked for).</summary>
         internal IReadOnlyCollection<Objective> Proposals => proposed.Values;
 
+        /// <summary>Forgets this round's proposals (tests: to read what one ambition round proposes).</summary>
+        internal void ClearProposals() => proposed.Clear();
+
         /// <summary>Tests: lists an objective as running (its state, id and plan as the test set them), as if it had started.</summary>
         internal void Track(Objective o)
         {

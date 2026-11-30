@@ -119,6 +119,23 @@ namespace WAR2D.Ai
         /// <summary>True when a building it knows (or one it waits on) stands on the tile.</summary>
         public bool IsUsed(int2 t) => t.x >= 0 && t.y >= 0 && t.x < view.Width && t.y < view.Height && used[t.y * view.Width + t.x] != 0;
 
+        /// <summary>
+        /// True when no tile within <paramref name="gap"/> round a footprint (not the footprint itself) is used: the free
+        /// ring <c>BuildingGap</c> keeps round producers, Radars and Jammers so units pass between buildings.
+        /// </summary>
+        public bool GapFree(int2 anchor, int2 size, int gap)
+        {
+            if (gap <= 0) return true;
+            int2 start = Footprint.Start(anchor, size);
+            for (int x = -gap; x < size.x + gap; x++)
+                for (int y = -gap; y < size.y + gap; y++)
+                {
+                    if (x >= 0 && y >= 0 && x < size.x && y < size.y) continue;
+                    if (IsUsed(start + new int2(x, y))) return false;
+                }
+            return true;
+        }
+
         /// <summary>True when its side has ever seen the tile (the server's explored test, on its own fog).</summary>
         public bool Explored(int2 t)
         {

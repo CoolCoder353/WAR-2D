@@ -320,6 +320,9 @@ namespace WAR2D.Ai
                     int2 t = start + new int2(x, y);
                     bool inside = x >= 0 && y >= 0 && x < size.x && y < size.y;
                     if (inside && (view.TileAt(t) != TileType.Ground || layout.Corridor.Contains(t) || ai.State.Placement.IsUsed(t))) return;
+                    // Playtest 2026-12-01: the gap is kept from what stands too, not only from other plots (a plot drawn
+                    // against a building packed them shoulder to shoulder and units stuck between them).
+                    if (!inside && ai.State.Placement.IsUsed(t)) return;
                     foreach (Plot p in layout.Plots)
                     {
                         int2 ps = Footprint.Start(p.Anchor, p.Size);

@@ -291,4 +291,46 @@ public class PlannerTests
         int sent = alarms.Open.Sum(x => x.Responders.Count);
         Assert.That(sent, Is.LessThan(16), "two Scouts don't take the whole army");
     }
+
+    [Test]
+    public void AnExpansionsLaneIsTheWayTheEnemyComesInNotItsBearing()
+    {
+        // Region 0 (the expansion) joins region 1 to its north and region 2 to its east; the enemy's region 3 lies east,
+        // but its only way in is through region 1. The bearing (east) would face whatever is there; the lane is north.
+        var view = new TeamView();
+        view.Regions = new[]
+        {
+            new AiRegion { Centre = new int2(50, 50), Radius = 10 },
+            new AiRegion { Centre = new int2(50, 80), Radius = 10 },
+            new AiRegion { Centre = new int2(80, 50), Radius = 10 },
+            new AiRegion { Centre = new int2(100, 60), Radius = 10 },
+        };
+        view.Lanes = new[] { new AiLane { A = 0, B = 1 }, new AiLane { A = 0, B = 2 }, new AiLane { A = 1, B = 3 } };
+        int lane = Layouts.EntryLane(view, 3, 0);
+        Assert.That(lane, Is.EqualTo(0), "the shortest way from region 3 comes in from region 1");
+        Assert.That(math.dot(Layouts.LaneDir(view, 0, lane), new float2(0f, 1f)), Is.GreaterThan(0.99f), "the lane points north");
+        Assert.That(Layouts.EntryLane(view, 2, 0), Is.EqualTo(1));
+        Assert.That(Layouts.EntryLane(view, 0, 0), Is.EqualTo(-1), "no lane from a region into itself");
+        view.Lanes = new[] { new AiLane { A = 0, B = 1 } };
+        Assert.That(Layouts.EntryLane(view, 3, 0), Is.EqualTo(-1), "no way joins them");
+    }
+
+    [Test]
+    public void ARedrawnLayoutKeepsItsPlotsTheBuildingGapFromWhatStands()
+    {
+        AiSandbox world = Laid(AiDifficulty.Hard, AiStyle.Balanced);
+        AiContext ai = world.Brain.Context;
+        BaseLayout home = ai.Layouts.Home;
+        Plot plot = home.Plots.First(p => p.Kind == PlotKind.Production && !ai.State.Placement.IsUsed(p.Anchor));
+        // A Radar standing right against the plot's side, as a searched placement or a stale plot could leave it.
+        int2 radar = world.Size(BuildingType.Radar);
+        int2 start = Footprint.Start(plot.Anchor, plot.Size) + new int2(plot.Size.x, 0);
+        world.AddBuilding(world.Ai, BuildingType.Radar, start + radar / 2);
+        world.Run(1.0);
+        int gap = ai.Config.Play.BuildingGap;
+        Assert.That(ai.State.Placement.GapFree(plot.Anchor, plot.Size, gap), Is.False, "the old plot now has a building in its gap");
+        BaseLayout redrawn = BaseLayout.Draw(ai, home.Region, home.Centre, home.Radius, true, home.LaneDirs);
+        foreach (Plot p in redrawn.Plots.Where(p => p.Kind != PlotKind.Defence))
+            Assert.That(ai.State.Placement.GapFree(p.Anchor, p.Size, gap), Is.True, $"{p.Kind} plot at {p.Anchor} keeps the gap from what stands");
+    }
 }

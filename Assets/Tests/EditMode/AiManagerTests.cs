@@ -432,4 +432,65 @@ public class AiManagerTests
             .Count(e => e.Message.Contains("Throwing think"));
         Assert.That(lines, Is.EqualTo(1), "logged once in 5 s, not at every think");
     }
+
+    // ---------- Playtest 2026-12-01: a replan's started buildings come with the next plan ----------
+
+    private static (AiSandbox world, AiBrain brain, BuilderManager builder, int region, int2 home) Started()
+    {
+        var world = new AiSandbox(256, 5);
+        AiBrain brain = world.MakeBrain(AiDifficulty.Hard, AiStyle.Balanced);
+        world.ThinkNow();
+        world.Run(2.0);
+        world.State = GameState.Playing;
+        world.Run(2.0);
+        int2 home = (int2)math.floor(brain.Context.State.Home);
+        return (world, brain, brain.Manager<BuilderManager>(), brain.Context.State.RegionAt(home), home);
+    }
+
+    private static AiBuilding Blueprint(AiSandbox world, BuildingType type, int2 at, byte progress)
+    {
+        int id = world.AddBuilding(world.Ai, type, at);
+        int i = world.Buildings.FindIndex(b => b.Id == id);
+        AiBuilding bp = world.Buildings[i];
+        bp.Progress = progress;
+        world.Buildings[i] = bp;
+        world.UpdateView();
+        return bp;
+    }
+
+    [Test]
+    public void AStartedBlueprintLetGoIsAdoptedByTheNextStepOfItsTypeInItsRegionWhateverItsObjective()
+    {
+        var (world, brain, builder, region, home) = Started();
+        AiBuilding bp = Blueprint(world, BuildingType.GunTurret, home + new int2(9, 0), 40);
+        builder.LetGo(brain.Context, bp);
+
+        var o = new Objective { Kind = ObjectiveKind.DevelopRegion, Region = region, Upgrade = UpgradeKind.Defences };
+        var plan = new Plan(null);
+        var s = new Step { Kind = StepKind.Place, Building = BuildingType.GunTurret, At = home + new int2(0, 9), After = -1, ShareKey = 1, Text = "turret" };
+        plan.Add(s);
+        o.Plan = plan;
+        Assert.That(builder.Run(brain.Context, o, s), Is.EqualTo(StepState.Running));
+        Assert.That(builder.JobBuilding(s), Is.EqualTo(bp.Id), "the step took over the half-built turret instead of placing a second one");
+
+        var radar = new Step { Kind = StepKind.Place, Building = BuildingType.Radar, At = home + new int2(0, -9), After = -1, ShareKey = 2, Text = "radar" };
+        plan.Add(radar);
+        builder.Run(brain.Context, o, radar);
+        Assert.That(builder.JobBuilding(radar), Is.Not.EqualTo(bp.Id), "only a step of the same type adopts it");
+    }
+
+    [Test]
+    public void AStartedBlueprintNoStepAdoptsIsCancelledAndAnUnstartedOneAtOnce()
+    {
+        var (world, brain, builder, _, home) = Started();
+        AiBuilding started = Blueprint(world, BuildingType.Jammer, home + new int2(9, 9), 30);
+        AiBuilding unstarted = Blueprint(world, BuildingType.Jammer, home + new int2(-9, 9), 0);
+        builder.LetGo(brain.Context, started);
+        builder.LetGo(brain.Context, unstarted);
+        world.Run(5.0);
+        Assert.That(world.Buildings.Exists(b => b.Id == unstarted.Id), Is.False, "an unstarted blueprint let go is cancelled");
+        Assert.That(world.Buildings.Exists(b => b.Id == started.Id), Is.True, "a started one waits for a step to adopt it");
+        world.Run(130.0);
+        Assert.That(world.Buildings.Exists(b => b.Id == started.Id), Is.False, "none did: cancelled, not left half-built for good");
+    }
 }

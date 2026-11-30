@@ -905,9 +905,20 @@ namespace WAR2D.Ai
         /// <summary>Wall lines whose step finished: kept wanted while their region is held (missing tiles put back, part 3's RebuiltWalls).</summary>
         private readonly Dictionary<long, (BaseLayout layout, WallLine line)> keptWalls = new Dictionary<long, (BaseLayout, WallLine)>();
         private readonly List<long> keptScratch = new List<long>(4);
-        /// <summary>Started blueprints of steps released by a method switch, by (objective, type): the next plan's step adopts them.</summary>
-        private readonly Dictionary<long, (int id, double at)> parked = new Dictionary<long, (int, double)>();
-        private readonly List<long> parkedScratch = new List<long>(4);
+        /// <summary>A started blueprint whose step was let go (its plan ended or switched), waiting for a step to adopt it.</summary>
+        private struct ParkedBlueprint
+        {
+            public int Id, Region;
+            public BuildingType Type;
+            public double At;
+        }
+
+        /// <summary>
+        /// Started blueprints of released steps: the next step that places the same type in the same region adopts one,
+        /// whatever its objective (a method switch, or a Develop region after a Take region); those none adopts within
+        /// <see cref="JobForgetSeconds"/> are cancelled (a shell no step finishes would stand half-built for good).
+        /// </summary>
+        private readonly List<ParkedBlueprint> parked = new List<ParkedBlueprint>(8);
         /// <summary>The Miner reflex's searches and retry times, by want key.</summary>
         private readonly Dictionary<int, PlacementSearch> minerSearches = new Dictionary<int, PlacementSearch>();
         private readonly Dictionary<int, double> minerRetryAt = new Dictionary<int, double>();
@@ -996,18 +1007,28 @@ namespace WAR2D.Ai
             if (!j.Proposed || ai.View == null) return;
             int index = FindOwn(ai.View, ai.Owner, j);
             if (index < 0) return;
-            if (ai.View.Buildings[index].Progress > 0)
-            {
-                parked[ParkKey(o, j.Type)] = (ai.View.Buildings[index].Id, ai.Now);
-                return;
-            }
-            cancelIds.Clear();
-            cancelIds.Add(ai.View.Buildings[index].Id);
-            ai.Cancel(cancelIds, AiCancelReason.PlanEnded, AiPriority.High, AiKeys.Of(AiKeys.Cancel, 3, cancelIds[0]));
-            PlanEndCancels++;
+            LetGo(ai, ai.View.Buildings[index]);
         }
 
-        private static long ParkKey(Objective o, BuildingType type) => ((long)o.Id << 8) | (byte)type;
+        /// <summary>A blueprint no step owns any more: parked for a step to adopt when started, else cancelled.</summary>
+        internal void LetGo(AiContext ai, AiBuilding b)
+        {
+            if (b.Progress >= 100) return;
+            if (b.Progress > 0)
+            {
+                parked.Add(new ParkedBlueprint { Id = b.Id, Type = b.Type, Region = ai.State.RegionAt((float2)b.Anchor), At = ai.Now });
+                return;
+            }
+            CancelPlanEnded(ai, b.Id);
+        }
+
+        private void CancelPlanEnded(AiContext ai, int id)
+        {
+            cancelIds.Clear();
+            cancelIds.Add(id);
+            ai.Cancel(cancelIds, AiCancelReason.PlanEnded, AiPriority.High, AiKeys.Of(AiKeys.Cancel, 3, id));
+            PlanEndCancels++;
+        }
 
         /// <summary>A stable placement key for a step: its objective's id and its index in the plan.</summary>
         private static int HandleOf(Objective o, Step s)
@@ -1218,7 +1239,7 @@ namespace WAR2D.Ai
             if (!jobs.TryGetValue(s.Handle, out PlaceJob j) || j.Type != s.Building)
             {
                 jobs[s.Handle] = j = new PlaceJob { Type = s.Building };
-                Adopt(ai, o, j);
+                Adopt(ai, s, j);
             }
             j.LastRun = ai.Now;
             if (j.Proposed)
@@ -1242,15 +1263,41 @@ namespace WAR2D.Ai
             return Place(ai, o, s, j);
         }
 
-        /// <summary>A started blueprint parked for this objective and type by a method switch becomes the new job's own.</summary>
-        private void Adopt(AiContext ai, Objective o, PlaceJob j)
+        /// <summary>A started blueprint of this type parked in the step's region (the nearest) becomes the new job's own.</summary>
+        private void Adopt(AiContext ai, Step s, PlaceJob j)
         {
-            long key = ParkKey(o, j.Type);
-            if (!parked.TryGetValue(key, out (int id, double at) p)) return;
-            parked.Remove(key);
-            j.BuildingId = p.id;
-            if (FindOwn(ai.View, ai.Owner, j) < 0) { j.BuildingId = 0; return; } // gone meanwhile
-            j.Proposed = true;
+            if (parked.Count == 0) return;
+            int region = ai.State.RegionAt((float2)s.At);
+            while (true)
+            {
+                int pick = -1;
+                float best = float.MaxValue;
+                for (int i = 0; i < parked.Count; i++)
+                {
+                    ParkedBlueprint p = parked[i];
+                    if (p.Type != j.Type || p.Region != region) continue;
+                    int index = FindId(ai.View, ai.Owner, p.Id);
+                    float d = index < 0 ? -1f : math.distancesq((float2)ai.View.Buildings[index].Anchor, (float2)s.At);
+                    if (d < best) { best = d; pick = i; }
+                }
+                if (pick < 0) return;
+                int id = parked[pick].Id;
+                parked.RemoveAt(pick);
+                if (FindId(ai.View, ai.Owner, id) < 0) continue; // gone meanwhile
+                j.BuildingId = id;
+                j.Proposed = true;
+                return;
+            }
+        }
+
+        /// <summary>The building a step's placement job is on (0: none yet), for tests.</summary>
+        internal int JobBuilding(Step s) => s.Handle != 0 && jobs.TryGetValue(s.Handle, out PlaceJob j) ? j.BuildingId : 0;
+
+        private static int FindId(TeamView view, int owner, int id)
+        {
+            for (int i = 0; i < view.Buildings.Count; i++)
+                if (view.Buildings[i].Id == id && view.Buildings[i].OwnerId == owner && !view.Buildings[i].Ghost) return i;
+            return -1;
         }
 
         /// <summary>
@@ -1348,15 +1395,19 @@ namespace WAR2D.Ai
             AiState state = ai.State;
             Placement placement = state.Placement;
             BaseLayout layout = LayoutOf(ai, o, s.At);
-            if (!placement.IsUsed(s.At) && !state.IsBlocked(s.At) && !OnCorridor(state, layout, type, s.At) && placement.Check(type, s.At, 0f) == PlacementResult.Ok) return true;
-            if (layout == null) return false;
             int2 size = state.SizeOf(type);
+            int gap = GapOf(ai, type);
+            // Playtest 2026-12-01: the step's own tile and a plot keep BuildingGap from what stands, as a search does (a
+            // producer put at an expansion's centre once its plots ran out stood flush against the Miner and turrets).
+            if (!placement.IsUsed(s.At) && !state.IsBlocked(s.At) && !OnCorridor(state, layout, type, s.At) && placement.GapFree(s.At, size, gap)
+                && placement.Check(type, s.At, 0f) == PlacementResult.Ok) return true;
+            if (layout == null) return false;
             float best = float.MaxValue;
             bool found = false;
             foreach (Plot p in layout.Plots)
             {
                 if (p.Dropped || p.Kind != kind || !p.Size.Equals(math.max(p.Size, size))) continue;
-                if (placement.IsUsed(p.Anchor) || state.IsBlocked(p.Anchor) || OnCorridor(state, layout, type, p.Anchor)) continue;
+                if (placement.IsUsed(p.Anchor) || state.IsBlocked(p.Anchor) || OnCorridor(state, layout, type, p.Anchor) || !placement.GapFree(p.Anchor, size, gap)) continue;
                 float d = math.distancesq((float2)p.Anchor, (float2)s.At);
                 if (d >= best) continue;
                 if (placement.Check(type, p.Anchor, 0f) != PlacementResult.Ok)
@@ -1515,14 +1566,24 @@ namespace WAR2D.Ai
             foreach (int key in stale) table.Remove(key);
         }
 
-        /// <summary>Placement jobs and wall steps whose step hasn't run for <see cref="JobForgetSeconds"/> (its plan ended unreleased), and parked blueprints no step adopted in that time, are forgotten.</summary>
+        /// <summary>
+        /// Placement jobs and wall steps whose step hasn't run for <see cref="JobForgetSeconds"/> (its plan ended unreleased)
+        /// are forgotten, their blueprints let go as a released step's are; parked blueprints no step adopted in that time
+        /// are cancelled.
+        /// </summary>
         private void PruneJobs(AiContext ai)
         {
             if (jobs.Count > 0)
             {
                 stale.Clear();
                 foreach (KeyValuePair<int, PlaceJob> j in jobs) if (ai.Now - j.Value.LastRun > JobForgetSeconds) stale.Add(j.Key);
-                foreach (int key in stale) jobs.Remove(key);
+                foreach (int key in stale)
+                {
+                    PlaceJob j = jobs[key];
+                    jobs.Remove(key);
+                    int index = j.Proposed && ai.View != null ? FindOwn(ai.View, ai.Owner, j) : -1;
+                    if (index >= 0) LetGo(ai, ai.View.Buildings[index]);
+                }
             }
             // Review minor 7: safety nets that shouldn't fire; when they do, only the entries of claims not run lately go
             // (clearing them all restarted every live claim's clock).
@@ -1535,11 +1596,13 @@ namespace WAR2D.Ai
                 foreach (KeyValuePair<int, (long key, double at)> w in wallSteps) if (ai.Now - w.Value.at > JobForgetSeconds) stale.Add(w.Key);
                 foreach (int key in stale) wallSteps.Remove(key);
             }
-            if (parked.Count > 0)
+            for (int i = parked.Count - 1; i >= 0; i--)
             {
-                parkedScratch.Clear();
-                foreach (KeyValuePair<long, (int id, double at)> p in parked) if (ai.Now - p.Value.at > JobForgetSeconds) parkedScratch.Add(p.Key);
-                foreach (long key in parkedScratch) parked.Remove(key);
+                ParkedBlueprint p = parked[i];
+                if (ai.Now - p.At <= JobForgetSeconds) continue;
+                parked.RemoveAt(i);
+                int index = ai.View != null ? FindId(ai.View, ai.Owner, p.Id) : -1;
+                if (index >= 0 && ai.View.Buildings[index].Progress < 100) CancelPlanEnded(ai, p.Id);
             }
         }
 

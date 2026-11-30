@@ -177,6 +177,33 @@ public partial class DevelopTests
         Assert.That(again.Value, Is.GreaterThan(before * 1.5f));
     }
 
+    /// <summary>Playtest 2026-12-01: a region no Develop method could develop that way isn't proposed (it was dropped at once for NoMethod, again and again).</summary>
+    [Test]
+    public void NoDevelopRegionIsProposedThatNoMethodCouldBuild()
+    {
+        var (world, ai) = Brain();
+        int r = NearestRegion(ai);
+        Hold(ai, r);
+        Own(world, BuildingType.Miner, ai.View.Regions[r].Centre);
+        world.Run(1.0);
+        Assert.That(RegionDevelopment.AnyMethod(ai, ai.Commander, r, UpgradeKind.Defences), Is.True, "a fresh region has turret spots");
+        foreach (Objective o in ai.Commander.All)
+            if (o.Running && o.Kind == ObjectiveKind.DevelopRegion && o.Region == r) o.State = ObjectiveState.Dropped; // not one it is developing
+        MethodLibrary standard = ai.Commander.Methods;
+        ai.Commander.Methods = new MethodLibrary(); // none for Develop region
+        try
+        {
+            ai.Commander.ClearProposals();
+            ai.Commander.Ambitions.Think(ai, ai.Commander);
+            Assert.That(ai.Commander.Proposals.Any(o => o.Kind == ObjectiveKind.DevelopRegion && o.Region == r), Is.False,
+                "need alone doesn't propose it: no method could build what it wants");
+        }
+        finally { ai.Commander.Methods = standard; }
+        ai.Commander.ClearProposals();
+        ai.Commander.Ambitions.Think(ai, ai.Commander);
+        Assert.That(ai.Commander.Proposals.Any(o => o.Kind == ObjectiveKind.DevelopRegion && o.Region == r && o.Upgrade == UpgradeKind.Defences), Is.True);
+    }
+
     [Test]
     public void EliminateProposesProducersOnlyAtTheRegionNearestItsEnemyWithinTheRatio()
     {
