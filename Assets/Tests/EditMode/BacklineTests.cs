@@ -85,4 +85,23 @@ public class BacklineTests
         Backline.Track(ai);
         Assert.That(ai.State.BacklineLost, Is.EqualTo(1));
     }
+
+    [Test]
+    public void AMarchLeavesItsBacklineOutOfItsOrdersAndCount()
+    {
+        var (world, ai) = Brain();
+        float2 home = ai.State.Home;
+        int tank = world.AddUnit(world.Ai, UnitType.Tank, home + new float2(6, 0));
+        int art = world.AddUnit(world.Ai, UnitType.Artillery, home + new float2(7, 0));
+        world.BuildView();
+        var units = new HashSet<int> { tank, art };
+        var skip = new HashSet<int>();
+        Backline.Collect(ai, units, skip);
+        Assert.That(skip, Is.EquivalentTo(new[] { art }));
+        var march = new March();
+        int2 to = (int2)math.floor(home) + new int2(60, 0);
+        march.Begin(ai, units, home, to, OrderKind.AttackMove, 10f, AiPriority.High, 5, skip);
+        float tankTime = 60f / ai.Game.Units[UnitType.Tank].MoveSpeed * ai.Config.Play.MarchSlack;
+        Assert.That(march.Limit, Is.EqualTo(math.max(10f, tankTime)).Within(1f), "timed by the front (the Tank), not the Artillery");
+    }
 }

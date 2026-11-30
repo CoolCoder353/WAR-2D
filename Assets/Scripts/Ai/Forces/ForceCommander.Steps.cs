@@ -29,6 +29,7 @@ namespace WAR2D.Ai
     /// </summary>
     public sealed partial class ForceCommander
     {
+        private readonly HashSet<int> backline = new HashSet<int>();
         private readonly Dictionary<int, March> marches = new Dictionary<int, March>();
         /// <summary>Free units a FormForce may take: id, distance² to its spot, to the gathering point, fast, value.</summary>
         private readonly List<(int id, float d, float g, bool fast, float v)> candidates = new List<(int, float, float, bool, float)>(128);
@@ -399,6 +400,7 @@ namespace WAR2D.Ai
             AiPlayConfig play = ai.Config.Play;
             bool home = math.distancesq((float2)s.At + 0.5f, ai.State.Home) <= play.BaseRadius * play.BaseRadius;
             int key = OrderKey(f);
+            if (home) backline.Clear(); else Backline.Collect(ai, f.Units, backline);
             if (march == null)
             {
                 // A retreating force gets home before it sets off again (unless home is where it goes).
@@ -406,7 +408,7 @@ namespace WAR2D.Ai
                 march = new March();
                 s.Handle = nextMarch++;
                 marches[s.Handle] = march;
-                march.Begin(ai, f.Units, Centre(ai.View, f), s.At, home ? OrderKind.Move : OrderKind.AttackMove, play.MarchSeconds, AiPriority.High, key);
+                march.Begin(ai, f.Units, Centre(ai.View, f), s.At, home ? OrderKind.Move : OrderKind.AttackMove, play.MarchSeconds, AiPriority.High, key, home ? null : backline);
                 f.Stage = ForceStage.March;
                 f.Since = ai.Now;
                 f.HasStation = false;
@@ -421,13 +423,14 @@ namespace WAR2D.Ai
                 MarchRetreats++;
                 return StepState.Failed;
             }
-            March.Result r = march.Tick(ai, f.Units, dropped, AiPriority.Normal, key);
+            March.Result r = march.Tick(ai, f.Units, dropped, AiPriority.Normal, key, home ? null : backline);
             if (dropped.Count > 0)
             {
                 f.SquadDirty = true;
                 ai.Brain?.Manager<ArmyManager>()?.LetGo(ai, dropped, AiKeys.Of(AiKeys.Army, 7500 + f.Id));
             }
             if (march.Order == OrderKind.AttackMove && f.Units.Count > 0) UnitControl.Fight(ai, ai.View, ai.State, f.Units, centre, AiKeys.Of(AiKeys.Focus, 500 + f.Id));
+            if (!home && backline.Count > 0) Backline.Keep(ai, f.Units, Backline.FrontCentre(ai, f.Units, centre), (float2)s.At + 0.5f, f.Id);
             switch (r)
             {
                 case March.Result.Arrived:
@@ -551,6 +554,8 @@ namespace WAR2D.Ai
                 return;
             }
             UnitControl.Fight(ai, view, ai.State, f.Units, site, AiKeys.Of(AiKeys.Focus, 500 + f.Id));
+            float2 outward = site + math.normalizesafe(site - ai.State.Home) * ai.Config.Play.ArmyRadius;
+            Backline.Keep(ai, f.Units, Backline.FrontCentre(ai, f.Units, site), outward, f.Id);
             if (ai.Now - f.OrderedAt < ai.Config.Play.OrderSeconds) return;
             int2 goal = f.Station;
             float best = float.MaxValue, r2 = radius * radius;
@@ -570,7 +575,7 @@ namespace WAR2D.Ai
             bool attack = best < float.MaxValue;
             ids.Clear();
             foreach (AiUnit u in view.OwnUnits)
-                if (f.Units.Contains(u.Id) && (attack || (!u.HasOrder && math.distancesq(u.Position, site) > r2 * 0.25f))) ids.Add(u.Id);
+                if (f.Units.Contains(u.Id) && !Backline.Is(ai, u.Type) && (attack || (!u.HasOrder && math.distancesq(u.Position, site) > r2 * 0.25f))) ids.Add(u.Id);
             if (ids.Count == 0) return;
             ai.Propose(AiPriority.Normal - 2f, AiAction.OrderUnits(ids, OrderKind.AttackMove, goal), OrderKey(f));
             f.OrderedAt = ai.Now;
@@ -582,11 +587,13 @@ namespace WAR2D.Ai
         {
             float2 post = (float2)f.Station + 0.5f;
             UnitControl.Fight(ai, view, state, f.Units, post, AiKeys.Of(AiKeys.Focus, 500 + f.Id));
+            float2 outward = post + math.normalizesafe(post - ai.State.Home) * ai.Config.Play.ArmyRadius;
+            Backline.Keep(ai, f.Units, Backline.FrontCentre(ai, f.Units, post), outward, f.Id);
             if (ai.Now - f.OrderedAt < ai.Config.Play.OrderSeconds) return;
             float r2 = ai.Config.Play.ArmyRadius * ai.Config.Play.ArmyRadius;
             ids.Clear();
             foreach (AiUnit u in view.OwnUnits)
-                if (f.Units.Contains(u.Id) && !u.HasOrder && math.distancesq(u.Position, post) > r2) ids.Add(u.Id);
+                if (f.Units.Contains(u.Id) && !Backline.Is(ai, u.Type) && !u.HasOrder && math.distancesq(u.Position, post) > r2) ids.Add(u.Id);
             if (ids.Count == 0) return;
             ai.Propose(AiPriority.Normal - 2f, AiAction.OrderUnits(ids, OrderKind.AttackMove, f.Station), OrderKey(f));
             f.OrderedAt = ai.Now;

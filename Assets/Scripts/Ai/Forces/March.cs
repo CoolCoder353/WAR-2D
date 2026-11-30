@@ -44,9 +44,10 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// Sets off: its time is the slowest unit's travel to <paramref name="to"/> × <c>MarchSlack</c>, at least
-        /// <paramref name="minSeconds"/>; the whole group is ordered there.
+        /// <paramref name="minSeconds"/>; the whole group is ordered there. <paramref name="skip"/>: units left to the
+        /// backline (not ordered, not counted, not dropped).
         /// </summary>
-        public void Begin(AiContext ai, HashSet<int> units, float2 from, int2 to, OrderKind order, float minSeconds, float priority, int key)
+        public void Begin(AiContext ai, HashSet<int> units, float2 from, int2 to, OrderKind order, float minSeconds, float priority, int key, ICollection<int> skip = null)
         {
             To = to;
             Order = order;
@@ -55,7 +56,7 @@ namespace WAR2D.Ai
             ids.Clear();
             foreach (AiUnit u in ai.View.OwnUnits)
             {
-                if (!units.Contains(u.Id)) continue;
+                if (!units.Contains(u.Id) || (skip != null && skip.Contains(u.Id))) continue;
                 ids.Add(u.Id);
                 UnitConfig c = ai.State.UnitOf(u.Type);
                 if (c != null && c.MoveSpeed > 0f) slowest = math.min(slowest, c.MoveSpeed);
@@ -68,9 +69,9 @@ namespace WAR2D.Ai
 
         /// <summary>
         /// One think of the march: how many are there, the staging timer, stragglers let go (removed from
-        /// <paramref name="units"/> into <paramref name="dropped"/>), and units without an order sent on.
+        /// <paramref name="units"/> into <paramref name="dropped"/>), and units without an order sent on. <paramref name="skip"/>: units left to the backline (not ordered, not counted, not dropped).
         /// </summary>
-        public Result Tick(AiContext ai, HashSet<int> units, List<int> dropped, float priority, int key)
+        public Result Tick(AiContext ai, HashSet<int> units, List<int> dropped, float priority, int key, ICollection<int> skip = null)
         {
             dropped.Clear();
             AiPlayConfig play = ai.Config.Play;
@@ -81,7 +82,7 @@ namespace WAR2D.Ai
             ids.Clear();
             foreach (AiUnit u in ai.View.OwnUnits)
             {
-                if (!units.Contains(u.Id)) continue;
+                if (!units.Contains(u.Id) || (skip != null && skip.Contains(u.Id))) continue;
                 count++;
                 if (math.distancesq(u.Position, at) <= r2) there++;
                 else if (!u.HasOrder) ids.Add(u.Id);
@@ -96,7 +97,7 @@ namespace WAR2D.Ai
             {
                 float sr = play.StragglerRadius * play.ArmyRadius;
                 foreach (AiUnit u in ai.View.OwnUnits)
-                    if (units.Contains(u.Id) && math.distancesq(u.Position, at) > sr * sr) dropped.Add(u.Id);
+                    if (units.Contains(u.Id) && !(skip != null && skip.Contains(u.Id)) && math.distancesq(u.Position, at) > sr * sr) dropped.Add(u.Id);
                 foreach (int id in dropped) units.Remove(id);
                 count -= dropped.Count;
                 timedOut = count > 0 && there >= count * play.StageMinShare;
