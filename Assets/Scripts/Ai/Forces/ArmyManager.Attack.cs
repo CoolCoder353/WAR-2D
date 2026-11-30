@@ -768,7 +768,7 @@ namespace WAR2D.Ai
                 if (ai.Difficulty.KeepsBacklineBack) Backline(ai, view, state, GroupCentre(view, true), force);
             }
 
-            /// <summary><c>KeepsBacklineBack</c>: Artillery and Snipers attack-move to a point <c>BacklineDistance</c> behind the front, towards home.</summary>
+            /// <summary><c>KeepsBacklineBack</c>: Artillery and Snipers attack-move to a point <c>Commander.Backline.TrailTiles</c> behind the front, towards home.</summary>
             private void Backline(AiContext ai, TeamView view, AiState state, float2 front, bool force = false)
             {
                 if (!force && !Due(ai, AiKeys.Backline)) return;
@@ -781,7 +781,7 @@ namespace WAR2D.Ai
                 }
                 if (back.Count == 0) { spotters.Clear(); return; }
                 float2 toTarget = math.normalizesafe((float2)Target - front);
-                float2 spot = front - toTarget * ai.Config.Play.BacklineDistance;
+                float2 spot = front - toTarget * ai.Config.Commander.Backline.TrailTiles;
                 if (math.distancesq(front, state.Home) < 1f) spot = math.lerp(state.Home, Target, 0.5f);
                 int2 tile = math.clamp((int2)math.floor(spot), 0, new int2(view.Width - 1, view.Height - 1));
                 ai.Propose(AiPriority.Normal, AiAction.OrderUnits(back, OrderKind.AttackMove, tile), Key(AiKeys.Backline));

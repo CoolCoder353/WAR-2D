@@ -698,6 +698,8 @@ namespace Config
                 m.ClaimLosses = Int(commander, "ClaimLosses", c, errors, min: 1, max: 64);
                 MethodWeights(commander, m, errors);
                 AmbitionWeights(commander, m.Ambitions, errors);
+                DevelopConfig(commander, m.Develop, errors);
+                BacklineConfig(commander, m.Backline, errors);
                 // v0.21.3 §4.3: a style may lean only on a method <Methods> lists (which is every method, checked above).
                 foreach (KeyValuePair<AiStyle, AiStyleConfig> st in config.Styles)
                     foreach (string name in st.Value.MethodLean.Keys)
@@ -766,7 +768,8 @@ namespace Config
                 p.DefendRadius = Float(play, "DefendRadius", c, errors, min: 1, max: 4096);
                 p.CounterShift = Float(play, "CounterShift", c, errors, min: 0, max: 1);
                 p.BuildingCounterWeight = Float(play, "BuildingCounterWeight", c, errors, min: 0, max: 100);
-                p.BacklineDistance = Float(play, "BacklineDistance", c, errors, min: 0, max: 64);
+                if (play.SelectSingleNode("BacklineDistance") != null)
+                    errors.Add($"{c}: <BacklineDistance> was removed in v0.21.4: it is <Commander><Backline><TrailTiles>.");
                 p.SpotterLead = Float(play, "SpotterLead", c, errors, min: 0, max: 64);
                 p.BomberClump = Int(play, "BomberClump", c, errors, min: 1, max: 1000);
                 p.BomberChecks = Int(play, "BomberChecks", c, errors, min: 1, max: 10000);
@@ -905,6 +908,53 @@ namespace Config
                 if (!listed.Contains(name)) errors.Add($"{c}: <Method name=\"{name}\"> is missing: every method needs a weight.");
         }
 
+        /// <summary>v0.21.4 §5: &lt;Commander&gt;&lt;Develop&gt;, every value required and range-checked.</summary>
+        private static void DevelopConfig(XmlNode commander, AiDevelopConfig d, List<string> errors)
+        {
+            const string c = "Ai commander develop";
+            XmlNode n = Require(commander, "Develop", errors);
+            if (n == null) return;
+            Known(n, c, errors, "Candidates", "DefencesWorth", "ProducersWorth", "IntelWorth", "RestoreWorth", "LevelRef", "MineLevel",
+                "DefencePressure", "MaxTurrets", "TurretsPerPlan", "ForwardRatio", "MaxProducers", "MinesPerLane", "MineAhead", "MineSpacing", "JammerReach");
+            d.Candidates = Int(n, "Candidates", c, errors, min: 0, max: 16);
+            d.DefencesWorth = Float(n, "DefencesWorth", c, errors, min: 0, max: 10);
+            d.ProducersWorth = Float(n, "ProducersWorth", c, errors, min: 0, max: 10);
+            d.IntelWorth = Float(n, "IntelWorth", c, errors, min: 0, max: 10);
+            d.RestoreWorth = Float(n, "RestoreWorth", c, errors, min: 0, max: 10);
+            d.LevelRef = Float(n, "LevelRef", c, errors, min: 0.1f, max: 100);
+            d.MineLevel = Float(n, "MineLevel", c, errors, min: 0, max: 1);
+            d.DefencePressure = Float(n, "DefencePressure", c, errors, min: 0, max: 10);
+            d.MaxTurrets = Int(n, "MaxTurrets", c, errors, min: 0, max: 32);
+            d.TurretsPerPlan = Int(n, "TurretsPerPlan", c, errors, min: 1, max: 8);
+            d.ForwardRatio = Float(n, "ForwardRatio", c, errors, min: 0, max: 2);
+            d.MaxProducers = Int(n, "MaxProducers", c, errors, min: 0, max: 16);
+            d.MinesPerLane = Int(n, "MinesPerLane", c, errors, min: 0, max: 16);
+            d.MineAhead = Float(n, "MineAhead", c, errors, min: 0, max: 64);
+            d.MineSpacing = Float(n, "MineSpacing", c, errors, min: 1, max: 16);
+            d.JammerReach = Float(n, "JammerReach", c, errors, min: 0, max: 1024);
+        }
+
+        /// <summary>v0.21.4 §5: &lt;Commander&gt;&lt;Backline&gt;: Units as <c>Type:share</c> pairs (combat unit types, shares in (0, 1]).</summary>
+        private static void BacklineConfig(XmlNode commander, AiBacklineConfig b, List<string> errors)
+        {
+            const string c = "Ai commander backline";
+            XmlNode n = Require(commander, "Backline", errors);
+            if (n == null) return;
+            Known(n, c, errors, "Units", "TrailTiles", "Seconds", "Slack");
+            b.Units = new Dictionary<UnitType, float>();
+            foreach ((string name, float share) in Pairs(n, "Units", c, errors))
+            {
+                if (!Enum.TryParse(name, false, out UnitType unit) || !Enum.IsDefined(typeof(UnitType), unit) || unit == UnitType.None || unit == UnitType.Builder)
+                    errors.Add($"{c}: <Units> \"{name}\" is not a combat unit type.");
+                else if (!(share > 0f) || share > 1f) errors.Add($"{c}: <Units> share {share} for {name} must be in (0, 1].");
+                else if (b.Units.ContainsKey(unit)) errors.Add($"{c}: <Units> lists {name} twice.");
+                else b.Units[unit] = share;
+            }
+            b.TrailTiles = Float(n, "TrailTiles", c, errors, min: 0, max: 64);
+            b.Seconds = Float(n, "Seconds", c, errors, min: 0.25f, max: 60);
+            b.Slack = Float(n, "Slack", c, errors, min: 0, max: 32);
+        }
+
         /// <summary>
         /// &lt;Commander&gt;&lt;Ambitions&gt; (v0.21.3 §4.1): <c>OpeningSeconds</c> and one block per ambition, every number
         /// required; an unknown element is an error.
@@ -981,12 +1031,13 @@ namespace Config
             {
                 foreach (XmlNode child in lean.ChildNodes)
                 {
-                    if (child.NodeType != XmlNodeType.Element || child.Name == "Ambitions" || child.Name == "Methods") continue;
+                    if (child.NodeType != XmlNodeType.Element || child.Name == "Ambitions" || child.Name == "Methods" || child.Name == "Develop") continue;
                     if (Array.IndexOf(RemovedLeanCategories, child.Name) >= 0)
                         errors.Add($"{ctx} lean: <{child.Name}> was removed in v0.21.3 (the commander plans this).");
                     else errors.Add($"{ctx} lean: unknown element <{child.Name}>.");
                 }
                 s.AmbitionLean = PerAmbition(lean.SelectSingleNode("Ambitions"), ctx + " lean ambitions", errors);
+                s.DevelopLean = PerName(lean.SelectSingleNode("Develop"), AiStyleConfig.UpgradeNames, ctx + " lean develop", errors);
                 s.MethodLean = new Dictionary<string, float>();
                 XmlNode methods = lean.SelectSingleNode("Methods");
                 if (methods != null)
@@ -1011,9 +1062,11 @@ namespace Config
         }
 
         /// <summary>One optional factor per ambition, each a child named after it (missing 1, in [0, 10]); unknown names are errors.</summary>
-        private static float[] PerAmbition(XmlNode node, string ctx, List<string> errors)
+        private static float[] PerAmbition(XmlNode node, string ctx, List<string> errors) => PerName(node, AiStyleConfig.AmbitionNames, ctx, errors);
+
+        /// <summary>One optional factor per name, each a child named after it (missing 1, in [0, 10]); unknown names are errors.</summary>
+        private static float[] PerName(XmlNode node, string[] names, string ctx, List<string> errors)
         {
-            string[] names = AiStyleConfig.AmbitionNames;
             var values = new float[names.Length];
             for (int i = 0; i < values.Length; i++) values[i] = 1f;
             if (node == null) return values;

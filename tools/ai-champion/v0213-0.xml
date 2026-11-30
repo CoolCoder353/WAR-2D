@@ -9,7 +9,7 @@
          Producers: producer buildings kept (the HQ aside). Turrets: per lane it holds. -->
     <Style name="Rusher">  <!-- early Barracks, Scouts and Tanks, attacks early and often, expands late -->
       <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Ambitions><Eliminate>1.3</Eliminate></Ambitions></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
+      <Lean><Ambitions><Eliminate>1.3</Eliminate></Ambitions><Develop><Defences>0.7</Defences><Producers>1.5</Producers></Develop></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
       <Opening><Eliminate>1.5</Eliminate></Opening>  <!-- v0.21.3 §4.3: ambition factors during the opening (OpeningSeconds); missing 1 -->
       <ArmyMix>Scout:2 Tank:6 Flamethrower:2 Bomber:1 Heavy:1</ArmyMix>
       <Producers>Barracks:3 HeavyFactory:1 SiegeWorkshop:1</Producers>
@@ -28,7 +28,7 @@
     </Style>
     <Style name="Turtle">  <!-- walls and turrets at its chokepoints; a big Heavy and Artillery army later -->
       <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Ambitions><Survive>1.3</Survive></Ambitions></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
+      <Lean><Ambitions><Survive>1.3</Survive></Ambitions><Develop><Defences>1.5</Defences><Producers>0.7</Producers></Develop></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
       <ArmyMix>Tank:2 Heavy:4 Artillery:4 Sniper:2 Flamethrower:1 Digger:1</ArmyMix>
       <Producers>Barracks:1 HeavyFactory:2 SiegeWorkshop:1</Producers>
       <Miners>6</Miners>
@@ -46,7 +46,7 @@
     </Style>
     <Style name="Expander">  <!-- takes expansions early, more Miners, a mid-game army -->
       <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Ambitions><Prosper>1.3</Prosper></Ambitions></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
+      <Lean><Ambitions><Prosper>1.3</Prosper></Ambitions><Develop><Intel>1.2</Intel><Restore>1.3</Restore></Develop></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
       <ArmyMix>Scout:1 Tank:5 Flamethrower:2 Heavy:2 Artillery:1 Sniper:1</ArmyMix>
       <Producers>Barracks:2 HeavyFactory:1 SiegeWorkshop:1</Producers>
       <Miners>6</Miners>
@@ -173,6 +173,30 @@
         <Prosper><Base>1</Base><IncomeWantAt0>20</IncomeWantAt0><IncomeWantPerMinute>60</IncomeWantPerMinute><BankWeight>0.5</BankWeight><BankRef>5000</BankRef><ExpandCandidates>3</ExpandCandidates></Prosper>  <!-- Base x income short of IncomeWant (At0 + PerMinute x minutes) + BankWeight x bank / (bank + BankRef) (saturates: half of BankWeight at BankRef, never over it); the best ExpandCandidates regions are proposed -->
         <Support><AllyAttacked>1.5</AllyAttacked><AllyPush>0.8</AllyPush></Support>  <!-- per ally: AllyAttacked x its worth threatened / its worth + AllyPush for a push it could join -->
       </Ambitions>
+      <Develop>  <!-- v0.21.4: Develop region, growing held expansions; each objective worth ambition × Worth × need × style lean × 1 / (1 + level / LevelRef) -->
+        <Candidates>2</Candidates>                          <!-- regions proposed per upgrade kind each round -->
+        <DefencesWorth>1</DefencesWorth>                    <!-- Survive: turrets, walls, Mines in a held region short of its turrets -->
+        <ProducersWorth>0.8</ProducersWorth>                <!-- Eliminate: producers (and a Jammer) at the held region nearest its enemy -->
+        <IntelWorth>0.5</IntelWorth>                        <!-- Prosper: a Radar where none sees the region -->
+        <RestoreWorth>1</RestoreWorth>                      <!-- Prosper: rebuild its lost Miner, turret or wall (not decayed by level) -->
+        <LevelRef>6</LevelRef>                              <!-- worth halves at this many finished buildings in the region -->
+        <MineLevel>0.25</MineLevel>                         <!-- a Mine counts this much of a building in the level -->
+        <DefencePressure>1</DefencePressure>                <!-- turrets wanted = style Turrets × (1 + this × enemy pressure on the region) -->
+        <MaxTurrets>6</MaxTurrets>                          <!-- most Gun turrets wanted in one region -->
+        <TurretsPerPlan>2</TurretsPerPlan>                  <!-- most turrets one plan places -->
+        <ForwardRatio>0.75</ForwardRatio>                   <!-- producers only in a region at most this share of home's distance from the enemy -->
+        <MaxProducers>3</MaxProducers>                      <!-- most producers in one region -->
+        <MinesPerLane>3</MinesPerLane>                      <!-- most of its Mines on one lane's approach -->
+        <MineAhead>4</MineAhead>                            <!-- tiles past the lane's defence point the first Mine goes -->
+        <MineSpacing>2</MineSpacing>                        <!-- tiles between Mines -->
+        <JammerReach>60</JammerReach>                       <!-- a Jammer only within this of a believed enemy base -->
+      </Develop>
+      <Backline>  <!-- v0.21.4: long-range units stand off at a share of their range from the nearest enemy -->
+        <Units>Artillery:0.8 Sniper:0.8</Units>             <!-- backline types and their share of range -->
+        <TrailTiles>6</TrailTiles>                          <!-- behind the front when no enemy is within reach -->
+        <Seconds>2</Seconds>                                <!-- most often one backline type of a group is reordered -->
+        <Slack>3</Slack>                                    <!-- tiles from its spot before a unit is reordered -->
+      </Backline>
       <Methods>                                <!-- method weights by name: <Method name="TakeRegion.Full">1</Method>; every method once, and only those -->
         <Method name="TakeRegion.Full">1</Method>      <!-- claim Builders, Miner, turret on the lane plot, wall line, Radar; x (1 + threat at the region) -->
         <Method name="TakeRegion.Quick">1</Method>     <!-- claim Builders, Miner only; x (1 + share the bank is under BankHigh) -->
@@ -195,6 +219,13 @@
         <Method name="Defend.Hold">1</Method>          <!-- the guard and turrets hold until the attack is beaten; x (local defence / need, at most 1) -->
         <Method name="Defend.Respond">1</Method>       <!-- a response force of the threat x DefendMargin; x (strength it can gather in 10 reactions / need, at most 1) -->
         <Method name="Defend.Recall">1</Method>        <!-- the main force comes home; only when a response can't be gathered in time -->
+        <Method name="Develop.Turrets">1</Method>           <!-- turrets on the free plots of the region's most threatened lane; × (1 + threat at the region) -->
+        <Method name="Develop.Wall">1</Method>              <!-- that lane's wall line (walling styles, span up to MaxWallSpan); × (1 + threat) -->
+        <Method name="Develop.Mines">1</Method>             <!-- Mines out along that lane; × 2 for a style that holds chokes -->
+        <Method name="Develop.Producer">1</Method>          <!-- a producer on a production plot: the first producer, then what the army mix lacks -->
+        <Method name="Develop.Jammer">1</Method>            <!-- a Jammer by its producers within JammerReach of an enemy base; × (1 + producers there) -->
+        <Method name="Develop.Radar">1</Method>             <!-- a Radar on the intel plot towards the most threatened lane -->
+        <Method name="Develop.Rebuild">1</Method>           <!-- its lost Miner, turret, wall line -->
       </Methods>
     </Commander>
     <Layout>  <!-- v0.21 part 2: base layouts -->
@@ -242,7 +273,6 @@
       <DefendRadius>40</DefendRadius>                  <!-- home units within this of the HQ come to defend -->
       <CounterShift>0.5</CounterShift>                 <!-- share of the mix moved to counters (spec 5.5) -->
       <BuildingCounterWeight>0.5</BuildingCounterWeight> <!-- Hard: building counters against unit counters -->
-      <BacklineDistance>6</BacklineDistance>           <!-- Hard: Artillery and Snipers stay this far behind the front -->
       <SpotterLead>4</SpotterLead>                     <!-- v0.20: its spotting Scouts go this far ahead of the front, so the gun line fires to full range -->
       <BomberClump>3</BomberClump>                     <!-- visible enemies in a bomber's blast that make it detonate -->
       <BomberChecks>16</BomberChecks>                  <!-- bombers checked for a detonation per think -->

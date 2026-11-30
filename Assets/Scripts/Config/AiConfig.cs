@@ -386,6 +386,13 @@ namespace Config
         /// <summary>v0.21.3 §4.3: each ambition's extra factor during the opening (&lt;Opening&gt;; missing 1), the first <c>OpeningSeconds</c> of play.</summary>
         public float[] Opening = { 1f, 1f, 1f, 1f };
 
+        /// <summary>v0.21.4 §3.3: the Develop region upgrade kinds by name, in <c>UpgradeKind</c> order from Defences.</summary>
+        public static readonly string[] UpgradeNames = { "Defences", "Producers", "Intel", "Restore" };
+        /// <summary>v0.21.4 §3.3: its leaning per upgrade kind (&lt;Lean&gt;&lt;Develop&gt;; missing 1), in <see cref="UpgradeNames"/> order.</summary>
+        public float[] DevelopLean = { 1f, 1f, 1f, 1f };
+        /// <summary>The leaning on upgrade kind <paramref name="index"/> (0 Defences .. 3 Restore; 1 out of range).</summary>
+        public float DevelopLeanOf(int index) => DevelopLean != null && index >= 0 && index < DevelopLean.Length ? DevelopLean[index] : 1f;
+
         /// <summary>Its leaning on ambition <paramref name="index"/> (an <c>AmbitionKind</c>; 1 when out of range).</summary>
         public float AmbitionLeanOf(int index) => AmbitionLean != null && index >= 0 && index < AmbitionLean.Length ? AmbitionLean[index] : 1f;
 
@@ -400,6 +407,7 @@ namespace Config
         {
             var copy = (AiStyleConfig)MemberwiseClone();
             copy.AmbitionLean = (float[])AmbitionLean.Clone();
+            copy.DevelopLean = (float[])DevelopLean.Clone();
             copy.Opening = (float[])Opening.Clone();
             copy.MethodLean = new Dictionary<string, float>(MethodLean);
             copy.ArmyMix = new Dictionary<UnitType, float>(ArmyMix);
@@ -476,8 +484,6 @@ namespace Config
         public float CounterShift;
         /// <summary>Weight of the building counters against the unit counters (Hard).</summary>
         public float BuildingCounterWeight;
-        /// <summary>Tiles behind the front its Artillery and Snipers stay (Hard).</summary>
-        public float BacklineDistance;
         /// <summary>v0.20: tiles ahead of the front its spotters go, so its gun line can fire to full range.</summary>
         public float SpotterLead;
         /// <summary>Visible enemy units within a bomber's blast that make it detonate.</summary>
@@ -702,12 +708,61 @@ namespace Config
             "Strike.Raid", "Strike.Post",
             "DestroyBase.Timing", "DestroyBase.Siege", "DestroyBase.Starve", "DestroyBase.Joint",
             "Defend.Hold", "Defend.Respond", "Defend.Recall",
+            "Develop.Turrets", "Develop.Wall", "Develop.Mines", "Develop.Producer", "Develop.Jammer", "Develop.Radar", "Develop.Rebuild",
         });
 
         /// <summary>Method weights by name (&lt;Methods&gt;&lt;Method name="..."&gt;weight&lt;/Method&gt;).</summary>
         public System.Collections.Generic.Dictionary<string, float> Methods = new System.Collections.Generic.Dictionary<string, float>();
         /// <summary>v0.21.3 §4.1: the ambitions' weights (&lt;Ambitions&gt;).</summary>
         public AiAmbitionsConfig Ambitions = new AiAmbitionsConfig();
+        /// <summary>v0.21.4 §3: Develop region (&lt;Develop&gt;).</summary>
+        public AiDevelopConfig Develop = new AiDevelopConfig();
+        /// <summary>v0.21.4 §4: the backline (&lt;Backline&gt;).</summary>
+        public AiBacklineConfig Backline = new AiBacklineConfig();
+    }
+
+    /// <summary>v0.21.4 §3: Develop region, growing held expansions (&lt;Commander&gt;&lt;Develop&gt;).</summary>
+    public class AiDevelopConfig
+    {
+        /// <summary>Regions proposed per upgrade kind each ambition round (a running one stays proposed besides).</summary>
+        public int Candidates;
+        /// <summary>The worth of each upgrade kind's objectives, times the ambition's value.</summary>
+        public float DefencesWorth, ProducersWorth, IntelWorth, RestoreWorth;
+        /// <summary>A region's worth halves at this many finished buildings in it (1 / (1 + level / LevelRef)).</summary>
+        public float LevelRef;
+        /// <summary>How much of a building a Mine counts in a region's level.</summary>
+        public float MineLevel;
+        /// <summary>Turrets wanted in a region rise by this × the enemy pressure on it.</summary>
+        public float DefencePressure;
+        /// <summary>Most Gun turrets Defences wants in one region.</summary>
+        public int MaxTurrets;
+        /// <summary>Most turrets one Develop.Turrets plan places.</summary>
+        public int TurretsPerPlan;
+        /// <summary>Producers go only to a region at most this share of home's distance from the enemy.</summary>
+        public float ForwardRatio;
+        /// <summary>Most producers in one region.</summary>
+        public int MaxProducers;
+        /// <summary>Most of its Mines on one lane's approach.</summary>
+        public int MinesPerLane;
+        /// <summary>Tiles past the lane's defence point the first Mine goes.</summary>
+        public float MineAhead;
+        /// <summary>Tiles between Mines along the lane.</summary>
+        public float MineSpacing;
+        /// <summary>A Jammer is built only within this of a believed enemy base.</summary>
+        public float JammerReach;
+    }
+
+    /// <summary>v0.21.4 §4: long-range units kept back (&lt;Commander&gt;&lt;Backline&gt;).</summary>
+    public class AiBacklineConfig
+    {
+        /// <summary>The backline unit types and the share of their range they stand off from the enemy at.</summary>
+        public Dictionary<UnitType, float> Units = new Dictionary<UnitType, float>();
+        /// <summary>Tiles behind the front the backline keeps when no enemy is within reach.</summary>
+        public float TrailTiles;
+        /// <summary>Most often one backline type of a group is reordered.</summary>
+        public float Seconds;
+        /// <summary>Tiles from its spot a backline unit may be before it is reordered.</summary>
+        public float Slack;
     }
 
     /// <summary>v0.21.3 §4.1: how the four ambitions value the situation (&lt;Commander&gt;&lt;Ambitions&gt;).</summary>
