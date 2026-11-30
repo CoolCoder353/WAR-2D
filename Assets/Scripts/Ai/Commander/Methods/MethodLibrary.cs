@@ -63,6 +63,9 @@ namespace WAR2D.Ai
             lib.Add(new DefendHold());
             lib.Add(new DefendRespond());
             lib.Add(new DefendRecall());
+            lib.Add(new DevelopTurrets());
+            lib.Add(new DevelopWall());
+            lib.Add(new DevelopMines());
             return lib;
         }
     }

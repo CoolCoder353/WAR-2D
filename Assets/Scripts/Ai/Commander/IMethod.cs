@@ -189,6 +189,9 @@ namespace WAR2D.Ai
             return false;
         }
 
+        /// <summary>v0.21.4: the region is still developable (<see cref="RegionDevelopment.Developable"/>, the objective's own Take region aside).</summary>
+        public static readonly IAssumption RegionHeld = new Check("region held", (ai, o) => RegionDevelopment.Developable(ai, o.Region, null));
+
         /// <summary>
         /// Reachable: its units get from home to <c>o.At</c> over the ground it knows (the reach map): an open path, or one
         /// through walls once it can breach them (a finished Siege workshop of its own, the Breach capability's producer).

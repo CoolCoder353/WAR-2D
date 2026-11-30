@@ -34,13 +34,7 @@ namespace WAR2D.Ai
         {
             AiRegion region = ai.View.Regions[o.Region];
             int builders = Builders(ai);
-            float walk = TravelSeconds(ai, region.Centre);
-            var claim = new Step
-            {
-                Kind = StepKind.ClaimBuilders, Count = builders, At = region.Centre,
-                Needs = new Needs { Builders = builders, BuilderSeconds = walk * builders, Seconds = walk },
-                ShareKey = ShareKeys.Claim(o.Region), Text = $"{builders} Builders to region {o.Region}",
-            };
+            Step claim = ClaimStep(ai, o.Region, builders);
             int at = Then(p, claim, -1);
             return Then(p, Place(ai, BuildingType.Miner, region.Centre, builders), at);
         }

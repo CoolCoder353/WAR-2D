@@ -109,6 +109,22 @@ namespace WAR2D.Ai
             };
         }
 
+        /// <summary>
+        /// The ClaimBuilders step for a region (v0.21.3 Take region's, v0.21.4 Develop region's): <paramref name="builders"/>
+        /// Builders at the region's centre, share key <c>Claim(region)</c>, needing them for the walk from home.
+        /// </summary>
+        protected static Step ClaimStep(AiContext ai, int region, int builders)
+        {
+            int2 centre = ai.View.Regions[region].Centre;
+            float walk = TravelSeconds(ai, centre);
+            return new Step
+            {
+                Kind = StepKind.ClaimBuilders, Count = builders, At = centre,
+                Needs = new Needs { Builders = builders, BuilderSeconds = walk * builders, Seconds = walk },
+                ShareKey = ShareKeys.Claim(region), Text = $"{builders} Builders to region {region}",
+            };
+        }
+
         /// <summary>Appends a step to a plan after the step at <paramref name="after"/> (-1: none) and returns its index.</summary>
         public static int Then(Plan p, Step s, int after)
         {
