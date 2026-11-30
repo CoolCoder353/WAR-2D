@@ -20,7 +20,7 @@ The bench and the tuner need a Linux build (`Builds/Linux/WAR-2D.x86_64`, any bu
 | `<Buildings>` | Per building: health, footprint, price, upkeep, sight, optional `BuildSeconds` (v0.20); the Gun turret's `Damage`, `Range` and `AttackInterval` |
 | `<Siege>` | Walls, Mines (v0.20: renamed from bombs; `MineTriggerRadius`, `MineFriendlyDamage`), Builders' build power, repair, digging, gem payout, Radar, Jammer |
 | `<Combat>`, `<Burn>`, `<Artillery>`, `<Sniper>`, `<Bomber>` | v0.20: the least hit after armour (`MinHit`); fire (`Dps`, `Seconds`, rate per class); shells (`ShellSpeed`, `LeadAim`, `LeadCapTiles`, `FriendlyDamage`, `IncomingSeconds`); the Sniper's `AimSeconds`; the Bomber's last gasp, chain and leap (`LeapReach`, `LeapSeconds`, `ArmyTiles`). Per unit `FlatArmour` and `BlastResist`, per building `BuildSeconds` |
-| `<Effects>` | v0.20 client presentation (not balance): most fires drawn, smoulder seconds |
+| `<Effects>` | v0.20 client presentation (not balance): most fires drawn (`MaxFires`) |
 | `<Match><Map>` | Map generation: start sites, expansions, lanes, chokepoints, gems |
 | `<Lobby>` | What the host may pick (map sizes, starting resources, start options, pick time) |
 | `<Formation>` | v0.16 formations: slot `Spacing`, `LooseTiles` (no speed cap this near the slot), `SlotTiles` (steer to the slot this near the goal), `LostTiles` (catch up this far behind the leader) |

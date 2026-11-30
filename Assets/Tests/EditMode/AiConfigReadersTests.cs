@@ -53,6 +53,23 @@ public class AiConfigReadersTests
             + string.Join("\n", dead));
     }
 
+    /// <summary>
+    /// The same guard over the rest of <c>GameConfig.xml</c>'s classes (<see cref="GameConfigData"/> and every other
+    /// top-level <c>Config.*Config</c> class): a value the parser requires but nothing plays by is removed instead.
+    /// </summary>
+    [Test]
+    public void EveryOtherConfigFieldHasAReaderOutsideConfig()
+    {
+        Type[] configs = typeof(GameConfigData).Assembly.GetTypes().Where(IsOtherConfig).ToArray();
+        CollectionAssert.IsSubsetOf(new[] { typeof(GameConfigData), typeof(MapConfig), typeof(UnitConfig), typeof(EffectsConfig) }, configs);
+        Assembly[] readers = AppDomain.CurrentDomain.GetAssemblies().Where(a => GameAssemblies.Contains(a.GetName().Name)).ToArray();
+
+        SortedSet<string> dead = Unread(configs, readers, typeof(AiPolicy), typeof(AiDifficultyConfig));
+        CollectionAssert.IsEmpty(dead,
+            "Config fields nothing outside Config/ reads (remove each from its class, refuse it in ConfigParser and delete it from GameConfig.xml):\n"
+            + string.Join("\n", dead));
+    }
+
     [Test]
     public void TheScanSeesAReadAndCatchesAFieldOnlyTheParserReads()
     {
@@ -72,6 +89,11 @@ public class AiConfigReadersTests
 
     private static bool IsAiConfig(Type t) =>
         t.IsClass && t.Namespace == "Config" && t.DeclaringType == null && t.Name.StartsWith("Ai", StringComparison.Ordinal) && t.Name.EndsWith("Config", StringComparison.Ordinal);
+
+    /// <summary>A top-level config class of <c>GameConfig.xml</c> outside the AI's (those are <see cref="IsAiConfig"/>).</summary>
+    private static bool IsOtherConfig(Type t) =>
+        t.IsClass && t.Namespace == "Config" && t.DeclaringType == null && !t.Name.StartsWith("Ai", StringComparison.Ordinal)
+        && (t.Name == nameof(GameConfigData) || t.Name.EndsWith("Config", StringComparison.Ordinal));
 
     /// <summary>The outermost declaring type's namespace is <c>Config</c> (closures and iterators are nested types).</summary>
     private static bool InConfig(Type t)

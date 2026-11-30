@@ -1,260 +1,462 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- All gameplay balance values. Parsed by Config.ConfigParser (invariant culture, strict). -->
+<!-- Every gameplay, balance and tuning value. Parsed by Config.ConfigParser (invariant culture, strict: a missing,
+     out-of-range or retired value is an error). Distances are in tiles and times in seconds unless named otherwise. -->
 <GameConfig>
-  <!-- The release (2026-11-30): shown on the main menu as "v<Version> <Name>". Builds take their version (bundleVersion,
-       which Steam joins compare) from <Version>; ReleaseVersionTests fails when the two disagree in the editor. -->
+
+  <!-- ==================================================================================================== -->
+  <!-- Release                                                                                              -->
+  <!-- ==================================================================================================== -->
+
+  <!-- Shown on the main menu as "v<Version> <Name>". Builds take their bundleVersion (which Steam joins compare) from
+       <Version>; ReleaseVersionTests fails when the two disagree in the editor. -->
   <Release>
     <Version>0.21.3</Version>
     <Name>Warpath</Name>
   </Release>
 
+  <!-- ==================================================================================================== -->
+  <!-- Match setup                                                                                          -->
+  <!-- ==================================================================================================== -->
+
   <Resources>
     <PassiveGenerationRate>20.0</PassiveGenerationRate>
     <StartingResources>1000.0</StartingResources>
     <MiningRate>25.0</MiningRate>
-    <RichGemMultiplier>4</RichGemMultiplier>       <!-- v0.17: a Miner facing a rich gem earns MiningRate × this (playtest 2026-11-10: 15 made 375/s a Miner, and money meant nothing after 6 min) -->
-    <!-- Percent of max health lost per second while an entity's upkeep is unpaid. -->
-    <DecayPercentPerSecond>100.0</DecayPercentPerSecond>
+    <RichGemMultiplier>4</RichGemMultiplier>                <!-- a Miner facing a rich gem earns MiningRate × this (playtest 2026-11-10: 15 made money meaningless after 6 min) -->
+    <DecayPercentPerSecond>100.0</DecayPercentPerSecond>    <!-- percent of max health lost per second while an entity's upkeep is unpaid -->
   </Resources>
 
   <Match>
     <Scene>Map_2</Scene>
     <CountdownSeconds>5.0</CountdownSeconds>
-    <ReconnectSeconds>60</ReconnectSeconds> <!-- v0.15: how long a dropped player has to rejoin; 0 = no rejoin -->
+    <ReconnectSeconds>60</ReconnectSeconds>                 <!-- how long a dropped player has to rejoin; 0 = no rejoin -->
     <Map>
-      <Size>1024</Size>          <!-- tiles per side; 0 = use the scene's tilemaps (Map_2). v0.3 results: map size -->
-      <Seed>0</Seed>             <!-- 0 = a new random seed every match -->
-      <GemChance>0.04</GemChance> <!-- share of floor-facing rock that becomes gem; tune in play -->
-      <!-- v0.11 region-graph layout, one entry per LayoutSizes row (other sizes use the next smaller row); starting values to tune in play -->
+      <Size>1024</Size>                                     <!-- tiles per side; 0 = use the scene's tilemaps (Map_2) -->
+      <Seed>0</Seed>                                        <!-- 0 = a new random seed every match -->
+      <GemChance>0.04</GemChance>                           <!-- share of floor-facing rock that becomes gem -->
+      <!-- Region-graph layout: one entry per LayoutSizes row (other sizes use the next smaller row). -->
       <LayoutSizes>128 256 512 1024</LayoutSizes>
       <StartSites>8 16 28 40</StartSites>
       <Expansions>2 4 8 14</Expansions>
       <CentralAreas>1 2 5 12</CentralAreas>
-      <RegionScale>100 110 170 270</RegionScale> <!-- region radii in percent: larger maps get roomier regions (v0.11 perf gate: 80,000 units need the floor) -->
-      <LaneScale>100 110 150 220</LaneScale>     <!-- lane widths in percent (chokepoints keep <ChokeWidth>) -->
-      <CaveDepth>3 6 10 16</CaveDepth>          <!-- tiles of cave-like bays and fingers grown out from region and lane edges (chokepoints excepted) -->
-      <OutcropShare>0.08</OutcropShare>          <!-- share of central and expansion floor turned into rock outcrops -->
+      <RegionScale>100 110 170 270</RegionScale>            <!-- region radii in percent: larger maps get roomier regions -->
+      <LaneScale>100 110 150 220</LaneScale>                <!-- lane widths in percent (chokepoints keep ChokeWidth) -->
+      <CaveDepth>3 6 10 16</CaveDepth>                      <!-- cave-like bays and fingers grown from region and lane edges (not chokepoints) -->
+      <CentralRichGemTiles>16 24 32 64</CentralRichGemTiles> <!-- rich gem tiles per central area -->
+      <OutcropShare>0.08</OutcropShare>                     <!-- share of central and expansion floor turned into rock outcrops -->
       <ChokepointShare>0.4</ChokepointShare>
-      <LaneWidth>6 10</LaneWidth>
-      <ChokeWidth>3 6</ChokeWidth>
-      <MinStartDistance>0.1</MinStartDistance>    <!-- path distance to the nearest other start site, share of map size -->
+      <LaneWidth>6 10</LaneWidth>                           <!-- min max -->
+      <ChokeWidth>3 6</ChokeWidth>                          <!-- min max -->
+      <MinStartDistance>0.1</MinStartDistance>              <!-- path distance to the nearest other start site, share of map size -->
       <MaxStartDistance>0.6</MaxStartDistance>
       <ExpansionGemTiles>30</ExpansionGemTiles>
-      <CentralRichGemTiles>16 24 32 64</CentralRichGemTiles> <!-- v0.17: rich gem tiles per central area, per LayoutSizes row -->
-      <RichMinStartDistance>0.15</RichMinStartDistance>     <!-- v0.17: lane distance from any start site, share of map size -->
-      <RichStartClearance>48</RichStartClearance>           <!-- playtest 2026-11-05: no rich gem within this many tiles (straight line) of a start site's centre -->
-      <EdgeTiles>4</EdgeTiles>                     <!-- 2026-11-02 playtest: rock this close to the edge is undiggable border -->
+      <RichMinStartDistance>0.15</RichMinStartDistance>     <!-- rich gems' lane distance from any start site, share of map size -->
+      <RichStartClearance>48</RichStartClearance>           <!-- no rich gem within this many tiles (straight line) of a start site's centre -->
+      <EdgeTiles>4</EdgeTiles>                              <!-- rock this close to the map edge is undiggable border -->
     </Map>
   </Match>
 
+  <Lobby>
+    <MapSizes>256 512 1024</MapSizes>                       <!-- map sizes the host may pick -->
+    <StartingResources>500 1000 2500 5000</StartingResources> <!-- starting resources the host may pick -->
+    <StartOptions>1 3 4</StartOptions>                      <!-- start points dealt to each player: min, default, max -->
+    <StartPickSeconds>0 15 30 45 60 90</StartPickSeconds>   <!-- HQ pick times the host may choose (0 = random); Unlimited is always allowed -->
+    <StartPickDefault>45</StartPickDefault>
+    <SpareStartSites>2</SpareStartSites>                    <!-- start sites left undealt -->
+    <Visibility>Friends</Visibility>                        <!-- the host's default: Public, Friends or Private (single-player) -->
+  </Lobby>
+
+  <!-- ==================================================================================================== -->
+  <!-- Units and buildings                                                                                  -->
+  <!-- ==================================================================================================== -->
+
+  <!-- Health; Damage per hit; Range and Sight; AttackInterval between hits; MoveSpeed in tiles/s; UpfrontCost and
+       RunningCost (upkeep per second); Radius: collision radius; SizeClass: pathing size, 0 small or 1 large;
+       Armour: Light or Heavy (the damage table's LightUnit or HeavyUnit column); BuildSeconds: time a producer takes.
+       Optional: Splash, MinRange, BlastRadius, BlastDamage, BlastResist (share of any blast ignored), FlatArmour
+       (taken off each direct hit, down to Combat/MinHit). -->
+  <Units>
+    <Unit type="Tank">
+      <Health>100</Health><Damage>10</Damage><Range>5.0</Range><AttackInterval>1.0</AttackInterval>
+      <MoveSpeed>5.0</MoveSpeed><UpfrontCost>50.0</UpfrontCost><RunningCost>0.5</RunningCost>
+      <Radius>0.35</Radius><SizeClass>0</SizeClass><Sight>8.0</Sight>
+      <Armour>Light</Armour><BuildSeconds>1.0</BuildSeconds>
+    </Unit>
+    <Unit type="Builder">
+      <Health>60</Health><Damage>0</Damage><Range>1.0</Range><AttackInterval>1.0</AttackInterval>
+      <MoveSpeed>5.0</MoveSpeed><UpfrontCost>60.0</UpfrontCost><RunningCost>0.5</RunningCost>
+      <Radius>0.35</Radius><SizeClass>0</SizeClass><Sight>6.0</Sight>
+      <Armour>Light</Armour><BuildSeconds>2.0</BuildSeconds>
+    </Unit>
+    <Unit type="Digger">
+      <Health>120</Health><Damage>4</Damage><Range>1.5</Range><AttackInterval>1.0</AttackInterval>
+      <MoveSpeed>4.0</MoveSpeed><UpfrontCost>120.0</UpfrontCost><RunningCost>1.0</RunningCost>
+      <Radius>0.4</Radius><SizeClass>0</SizeClass><Sight>6.0</Sight>
+      <Armour>Light</Armour><BuildSeconds>1.0</BuildSeconds>
+    </Unit>
+    <Unit type="Scout">  <!-- the spotter, with the longest sight (owner, 2026-11-07: 21, past the Artillery's 18) -->
+      <Health>40</Health><Damage>4</Damage><Range>4.0</Range><AttackInterval>0.5</AttackInterval>
+      <MoveSpeed>9.0</MoveSpeed><UpfrontCost>30.0</UpfrontCost><RunningCost>0.25</RunningCost>
+      <Radius>0.3</Radius><SizeClass>0</SizeClass><Sight>21.0</Sight>
+      <Armour>Light</Armour><BuildSeconds>0.7</BuildSeconds>
+    </Unit>
+    <Unit type="Flamethrower">  <!-- every hit, direct or splash, sets the target burning (<Burn>) -->
+      <Health>90</Health><Damage>2</Damage><Range>5.5</Range><AttackInterval>0.5</AttackInterval>
+      <MoveSpeed>4.5</MoveSpeed><UpfrontCost>70.0</UpfrontCost><RunningCost>0.5</RunningCost>
+      <Radius>0.35</Radius><SizeClass>0</SizeClass><Sight>6.0</Sight>
+      <Armour>Light</Armour><BuildSeconds>1.5</BuildSeconds>
+      <Splash>2.5</Splash>
+    </Unit>
+    <Unit type="Heavy">
+      <Health>450</Health><Damage>30</Damage><Range>5.0</Range><AttackInterval>1.5</AttackInterval>
+      <MoveSpeed>2.5</MoveSpeed><UpfrontCost>200.0</UpfrontCost><RunningCost>2.0</RunningCost>
+      <Radius>0.7</Radius><SizeClass>1</SizeClass><Sight>7.0</Sight>
+      <Armour>Heavy</Armour><BuildSeconds>5.0</BuildSeconds>
+      <FlatArmour>5</FlatArmour><BlastResist>0.5</BlastResist>
+    </Unit>
+    <Unit type="Artillery">  <!-- shells fly over walls (not rock) and land in a blast of Damage over BlastRadius; fires beyond its sight on spotters -->
+      <Health>120</Health><Damage>160</Damage><Range>36.0</Range><AttackInterval>15.0</AttackInterval>
+      <MoveSpeed>2.0</MoveSpeed><UpfrontCost>220.0</UpfrontCost><RunningCost>2.5</RunningCost>
+      <Radius>0.7</Radius><SizeClass>1</SizeClass><Sight>18.0</Sight>
+      <Armour>Heavy</Armour><BuildSeconds>6.0</BuildSeconds>
+      <BlastRadius>3.5</BlastRadius><MinRange>6.0</MinRange><BlastResist>0.25</BlastResist>
+    </Unit>
+    <Unit type="Sniper">  <!-- a 2×2 heavy-killer that stops and aims (<Sniper><AimSeconds>) before each shot -->
+      <Health>160</Health><Damage>160</Damage><Range>28.0</Range><AttackInterval>5.0</AttackInterval>
+      <MoveSpeed>3.0</MoveSpeed><UpfrontCost>180.0</UpfrontCost><RunningCost>1.0</RunningCost>
+      <Radius>0.7</Radius><SizeClass>1</SizeClass><Sight>12.0</Sight>
+      <Armour>Light</Armour><BuildSeconds>5.0</BuildSeconds>
+      <MinRange>5.0</MinRange>
+    </Unit>
+    <Unit type="Bomber">  <!-- Range is the leap trigger (<Bomber>); it shrugs off 99 % of any blast -->
+      <Health>30</Health><Damage>0</Damage><Range>4.0</Range><AttackInterval>1.0</AttackInterval>
+      <MoveSpeed>8.0</MoveSpeed><UpfrontCost>60.0</UpfrontCost><RunningCost>0.25</RunningCost>
+      <Radius>0.3</Radius><SizeClass>0</SizeClass><Sight>6.0</Sight>
+      <Armour>Light</Armour><BuildSeconds>1.0</BuildSeconds>
+      <BlastRadius>2.0</BlastRadius><BlastDamage>150.0</BlastDamage><BlastResist>0.99</BlastResist>
+    </Unit>
+  </Units>
+
+  <!-- Health; Width × Height footprint in tiles; UpfrontCost and RunningCost (upkeep per second); Sight.
+       Optional: BuildSeconds with one Builder (otherwise Health / Siege/BuildPower); an attacker also has Damage, Range
+       and AttackInterval, and its own DamageTable rows. -->
+  <Buildings>
+    <Building type="Base">  <!-- the HQ -->
+      <Health>500</Health><Width>5</Width><Height>5</Height><UpfrontCost>0.0</UpfrontCost><RunningCost>0.0</RunningCost><Sight>10.0</Sight>
+    </Building>
+    <Building type="Miner">
+      <Health>50</Health><Width>1</Width><Height>1</Height><UpfrontCost>50.0</UpfrontCost><RunningCost>0.0</RunningCost><Sight>4.0</Sight>
+    </Building>
+    <Building type="Barracks">
+      <Health>300</Health><Width>2</Width><Height>2</Height><UpfrontCost>200.0</UpfrontCost><RunningCost>20.0</RunningCost><Sight>6.0</Sight>
+    </Building>
+    <Building type="HeavyFactory">
+      <Health>500</Health><Width>3</Width><Height>3</Height><UpfrontCost>400.0</UpfrontCost><RunningCost>30.0</RunningCost><Sight>6.0</Sight>
+    </Building>
+    <Building type="SiegeWorkshop">
+      <Health>300</Health><Width>2</Width><Height>2</Height><UpfrontCost>250.0</UpfrontCost><RunningCost>20.0</RunningCost><Sight>6.0</Sight>
+    </Building>
+    <Building type="Mine">
+      <Health>40</Health><Width>1</Width><Height>1</Height><UpfrontCost>75.0</UpfrontCost><RunningCost>1.0</RunningCost><Sight>0.0</Sight>
+    </Building>
+    <Building type="Radar">
+      <Health>200</Health><Width>2</Width><Height>2</Height><UpfrontCost>250.0</UpfrontCost><RunningCost>5.0</RunningCost><Sight>20.0</Sight>
+    </Building>
+    <Building type="GunTurret">  <!-- attacks like a unit that can't move: Bombers first, then units, buildings, walls; ten shots a second, builds very slowly -->
+      <Health>1000</Health><Width>2</Width><Height>2</Height><UpfrontCost>400.0</UpfrontCost><RunningCost>8.0</RunningCost><Sight>10.0</Sight>
+      <Damage>6</Damage><Range>9.0</Range><AttackInterval>0.1</AttackInterval><BuildSeconds>90</BuildSeconds>
+    </Building>
+    <Building type="Jammer">  <!-- jams Siege/JamRadius for players its owner doesn't share vision with -->
+      <Health>200</Health><Width>2</Width><Height>2</Height><UpfrontCost>200.0</UpfrontCost><RunningCost>6.0</RunningCost><Sight>6.0</Sight>
+    </Building>
+  </Buildings>
+
+  <!-- Damage multiplier per attacker (unit or building type) and target class (LightUnit, HeavyUnit, Building, Wall);
+       1.0 when missing. target="Unit" is shorthand for both unit classes. -->
+  <DamageTable>
+    <Entry attacker="Tank" target="LightUnit">1</Entry>
+    <Entry attacker="Tank" target="HeavyUnit">1</Entry>
+    <Entry attacker="Tank" target="Building">1</Entry>
+    <Entry attacker="Tank" target="Wall">0.2</Entry>
+
+    <Entry attacker="Builder" target="LightUnit">0</Entry>
+    <Entry attacker="Builder" target="HeavyUnit">0</Entry>
+    <Entry attacker="Builder" target="Building">0</Entry>
+    <Entry attacker="Builder" target="Wall">0</Entry>
+
+    <Entry attacker="Digger" target="LightUnit">0.5</Entry>
+    <Entry attacker="Digger" target="HeavyUnit">0.5</Entry>
+    <Entry attacker="Digger" target="Building">3</Entry>
+    <Entry attacker="Digger" target="Wall">6</Entry>
+
+    <Entry attacker="Scout" target="LightUnit">1</Entry>
+    <Entry attacker="Scout" target="HeavyUnit">0.25</Entry>
+    <Entry attacker="Scout" target="Building">0.25</Entry>
+    <Entry attacker="Scout" target="Wall">0.05</Entry>
+
+    <Entry attacker="Flamethrower" target="LightUnit">1.5</Entry>
+    <Entry attacker="Flamethrower" target="HeavyUnit">0.5</Entry>
+    <Entry attacker="Flamethrower" target="Building">0.75</Entry>
+    <Entry attacker="Flamethrower" target="Wall">0.1</Entry>
+
+    <Entry attacker="Heavy" target="LightUnit">1</Entry>
+    <Entry attacker="Heavy" target="HeavyUnit">1.25</Entry>
+    <Entry attacker="Heavy" target="Building">1.5</Entry>
+    <Entry attacker="Heavy" target="Wall">0.5</Entry>
+
+    <Entry attacker="Artillery" target="LightUnit">1</Entry>
+    <Entry attacker="Artillery" target="HeavyUnit">1</Entry>
+    <Entry attacker="Artillery" target="Building">2</Entry>
+    <Entry attacker="Artillery" target="Wall">1</Entry>
+
+    <Entry attacker="Sniper" target="LightUnit">0.5</Entry>
+    <Entry attacker="Sniper" target="HeavyUnit">2.0</Entry>
+    <Entry attacker="Sniper" target="Building">0.25</Entry>
+    <Entry attacker="Sniper" target="Wall">0.05</Entry>
+
+    <Entry attacker="Bomber" target="LightUnit">1</Entry>
+    <Entry attacker="Bomber" target="HeavyUnit">1</Entry>
+    <Entry attacker="Bomber" target="Building">2</Entry>
+    <Entry attacker="Bomber" target="Wall">2</Entry>
+
+    <Entry attacker="GunTurret" target="LightUnit">1.5</Entry>
+    <Entry attacker="GunTurret" target="HeavyUnit">1.25</Entry>  <!-- balance 2026-11-09: at 0.5, less a Heavy's armour, one Heavy killed a turret unharmed -->
+    <Entry attacker="GunTurret" target="Building">0.5</Entry>
+    <Entry attacker="GunTurret" target="Wall">0.25</Entry>
+  </DamageTable>
+
+  <!-- ==================================================================================================== -->
+  <!-- Combat rules                                                                                         -->
+  <!-- ==================================================================================================== -->
+
+  <Combat>
+    <MinHit>1</MinHit>                                      <!-- the least a direct hit does after flat armour -->
+  </Combat>
+
+  <Burn>
+    <Dps>6</Dps>                                            <!-- fire damage a second at the full rate; fire ignores armour and blast resistance -->
+    <Seconds>4</Seconds>                                    <!-- a fire burns this long after its last flame hit (one fire per target, refreshed) -->
+    <!-- Burn rate per target class (walls never burn). -->
+    <LightUnit>1.0</LightUnit>
+    <HeavyUnit>0.35</HeavyUnit>                             <!-- balance 2026-11-09: at 0.5 Flamethrowers beat Heavies -->
+    <Building>1.0</Building>
+  </Burn>
+
+  <Artillery>
+    <ShellSpeed>14</ShellSpeed>                             <!-- tiles a second; about 2.6 s at full range -->
+    <LeadAim>1</LeadAim>                                    <!-- 1: aims where a driving target will be when the shell lands; 0: where it is -->
+    <LeadCapTiles>4</LeadCapTiles>                          <!-- a led shot lands at most this far past its range -->
+    <FriendlyDamage>0.25</FriendlyDamage>                   <!-- share of a shell's blast its own side and allies take -->
+    <IncomingSeconds>0.6</IncomingSeconds>                  <!-- a player who sees only the landing point is shown this much of the shell -->
+  </Artillery>
+
+  <Sniper>
+    <AimSeconds>2.0</AimSeconds>                            <!-- it stands still and aims this long before each shot -->
+    <StillSpeed>0.5</StillSpeed>                            <!-- moving slower than this (tiles/s, a crowd's push) still counts as standing still -->
+  </Sniper>
+
+  <Bomber>
+    <LastGaspHealth>0.1</LastGaspHealth>                    <!-- at or below this share of its health it explodes; a killing hit counts -->
+    <ChainPasses>4</ChainPasses>                            <!-- blasts setting off bombers in one tick; the rest go next tick -->
+    <FriendlyDamage>0</FriendlyDamage>                      <!-- share of the blast that reaches its own side and allies -->
+    <LeapReach>6</LeapReach>                                <!-- farthest a leap goes: it lands at the army's centre or this far along the line to it -->
+    <LeapSeconds>0.6</LeapSeconds>                          <!-- a leap takes this long whatever its length; it can't be hit in the air -->
+    <ArmyTiles>5</ArmyTiles>                                <!-- enemy units it sees within this of the nearest one are the army it leaps at -->
+    <ContactTiles>0.8</ContactTiles>                        <!-- touching its target this close (beyond both bodies) it goes off without leaping -->
+  </Bomber>
+
+  <!-- Building, digging, gems, walls, mines, Radar and Jammer. -->
+  <Siege>
+    <BuildPower>25.0</BuildPower>                           <!-- health/s per Builder (a 300-health Barracks takes 12 s with one) -->
+    <DemolishRefund>0.5</DemolishRefund>                    <!-- share of cost a demolished finished building refunds; blueprints refund in full -->
+    <RepairCostPerHealth>0.2</RepairCostPerHealth>
+    <WorkReach>1.6</WorkReach>                              <!-- from a worker's body edge to its target (Builders and Diggers); a unit stops within 0.9 tiles of its goal -->
+    <DigTime>1.5</DigTime>                                  <!-- seconds per rock tile -->
+    <GemPayout>150.0</GemPayout>
+    <RichGemPayout>375.0</RichGemPayout>                    <!-- digging a rich gem pays this once -->
+    <WallCost>5.0</WallCost>                                <!-- per segment; walls have no upkeep -->
+    <WallHealth>150</WallHealth>                            <!-- also its build time at BuildPower, so toughness comes from the damage table's Wall column -->
+    <MaxWallLine>64</MaxWallLine>                           <!-- segments per drag -->
+    <BlastRadius>3.0</BlastRadius>                          <!-- a mine's blast -->
+    <BlastDamage>250.0</BlastDamage>
+    <MineTriggerRadius>1.5</MineTriggerRadius>              <!-- an enemy this close sets a mine off -->
+    <MineFriendlyDamage>0.1</MineFriendlyDamage>            <!-- share of a mine's blast its own side takes -->
+    <RadarClearSeconds>5.0</RadarClearSeconds>              <!-- a Radar's radius stays clear this long before it may ping again -->
+    <RadarAlertCooldownSeconds>30.0</RadarAlertCooldownSeconds> <!-- least time between two pings from one Radar -->
+    <JamRadius>12.0</JamRadius>                             <!-- a complete, paid Jammer jams this far for players its owner doesn't share vision with -->
+    <JamSight>3.0</JamSight>                                <!-- inside the jam, those players see a fog cell only from this close -->
+  </Siege>
+
+  <!-- ==================================================================================================== -->
+  <!-- Orders and unit behaviour                                                                            -->
+  <!-- ==================================================================================================== -->
+
+  <Orders>
+    <MaxQueued>100</MaxQueued>                              <!-- Shift-queued waypoints per unit -->
+    <MaxDigArea>24</MaxDigArea>                             <!-- longest side of a Dig drag's area -->
+  </Orders>
+
+  <AttackOrder>
+    <RepathTiles>2</RepathTiles>                            <!-- the shared goal follows a visible target once it has moved this far ... -->
+    <RepathSeconds>0.5</RepathSeconds>                      <!-- ... and the goal hasn't moved for this long (one flow field per target) -->
+  </AttackOrder>
+
+  <Formation>
+    <Spacing>1.2</Spacing>                                  <!-- between slots -->
+    <LooseTiles>4</LooseTiles>                              <!-- near its slot a unit runs at its own speed -->
+    <SlotTiles>12</SlotTiles>                               <!-- within this of the goal a unit steers to its slot -->
+    <LostTiles>20</LostTiles>                               <!-- this far behind the leader, it drops the group speed -->
+  </Formation>
+
+  <!-- Idle Builders. -->
+  <AutoWork>
+    <Radius>40</Radius>                                     <!-- how far an idle Builder looks for blueprints and repairs (playtest 2026-11-10: 900 sent them across the map, through enemy ground) -->
+    <RepairBelow>0.9</RepairBelow>                          <!-- repairs own buildings and walls under this share of health -->
+    <SliceTicks>10</SliceTicks>                             <!-- each idle Builder looks once every this many ticks -->
+  </AutoWork>
+
+  <!-- Idle armed units answering fire. -->
+  <Defend>
+    <RespondTiles>12</RespondTiles>                         <!-- idle armed units this close to a shot unit or building of theirs attack-move at the shooter -->
+    <StepTiles>8</StepTiles>                                <!-- a shooter their side can't see: they go this far towards it (a route must not name a spot in the fog) -->
+    <AlarmCellTiles>16</AlarmCellTiles>                     <!-- shooters in one cell of this size are one alarm (one route) -->
+    <IntervalTicks>10</IntervalTicks>                       <!-- how often they answer -->
+  </Defend>
+
+  <!-- ==================================================================================================== -->
+  <!-- Players                                                                                              -->
+  <!-- ==================================================================================================== -->
+
+  <Diplomacy>
+    <ChangeCooldownSeconds>2.0</ChangeCooldownSeconds>      <!-- per player, per command -->
+  </Diplomacy>
+
+  <Gifting>
+    <CooldownSeconds>5.0</CooldownSeconds>                  <!-- per sender -->
+  </Gifting>
+
+  <Pings>
+    <CooldownSeconds>0.5</CooldownSeconds>                  <!-- least time between one player's pings -->
+    <ShowSeconds>4</ShowSeconds>                            <!-- how long a ping stays on the map and the minimap -->
+  </Pings>
+
+  <Alerts>
+    <ThrottleSeconds>10.0</ThrottleSeconds>                 <!-- one Under-attack alert per area per window -->
+    <AreaTiles>32</AreaTiles>                               <!-- side of an alert area -->
+    <ShowSeconds>12.0</ShowSeconds>                         <!-- how long an alert stays in the feed -->
+  </Alerts>
+
+  <!-- ==================================================================================================== -->
+  <!-- Simulation and networking                                                                            -->
+  <!-- ==================================================================================================== -->
+
   <Simulation>
-    <TickRate>20</TickRate>                               <!-- spec 4.2 -->
-    <TargetSearchSliceTicks>8</TargetSearchSliceTicks>   <!-- v0.3 sim fallback 1 -->
-    <SeparationIntervalTicks>2</SeparationIntervalTicks> <!-- v0.3 sim fallback 2 -->
-    <SeparationStrength>1.0</SeparationStrength>         <!-- spike default -->
-    <HashCellSize>5</HashCellSize>                       <!-- v0.3 hash row -->
-    <MaxFieldRebuildsPerTick>2</MaxFieldRebuildsPerTick> <!-- v0.3 flow row -->
-    <MaxUnits>100000</MaxUnits>                          <!-- the match's units, split evenly between its players at the start (owner 2026-11-07: 2 players 50,000 each, 8 players 12,500) -->
-    <MaxEntities>131072</MaxEntities>                    <!-- live units (100,000) plus buildings; ids are reused as units die, so churn adds nothing -->
-    <FogCellSize>2</FogCellSize>                         <!-- v0.5: fog grid cell size in tiles -->
-    <VisionIntervalTicks>4</VisionIntervalTicks>         <!-- v0.5: fog recomputed at 5 Hz -->
+    <TickRate>20</TickRate>
+    <TargetSearchSliceTicks>8</TargetSearchSliceTicks>
+    <SeparationIntervalTicks>2</SeparationIntervalTicks>
+    <SeparationStrength>1.0</SeparationStrength>
+    <HashCellSize>5</HashCellSize>
+    <MaxFieldRebuildsPerTick>2</MaxFieldRebuildsPerTick>
+    <MaxUnits>100000</MaxUnits>                             <!-- the match's units, split evenly between its players at the start (2 players 50,000 each, 8 players 12,500) -->
+    <MaxEntities>131072</MaxEntities>                       <!-- live units plus buildings; ids are reused as units die, so churn adds nothing -->
+    <FogCellSize>2</FogCellSize>                            <!-- fog grid cell size in tiles -->
+    <VisionIntervalTicks>4</VisionIntervalTicks>            <!-- fog recomputed at 5 Hz -->
   </Simulation>
 
   <Replication>
-    <CorrectionIntervalTicks>4</CorrectionIntervalTicks>     <!-- v0.3 bandwidth ladder step 1 -->
-    <CorrectionThreshold>0.25</CorrectionThreshold>          <!-- v0.3 bandwidth chosen configuration (tiles) -->
-    <DeltaScale>8</DeltaScale>                               <!-- v0.3 ladder step 2 -->
-    <OffscreenThreshold>2.0</OffscreenThreshold>             <!-- v0.3 view tier (tiles) -->
-    <OffscreenIntervalTicks>20</OffscreenIntervalTicks>      <!-- v0.3 view tier -->
-    <SnapshotBytesPerSecond>262144</SnapshotBytesPerSecond>  <!-- v0.3 snapshot row -->
-    <RouteTolerance>1.0</RouteTolerance>                     <!-- v0.11: tiles a route may cut across the flow cells' turns (winding cave routes) -->
+    <CorrectionIntervalTicks>4</CorrectionIntervalTicks>
+    <CorrectionThreshold>0.25</CorrectionThreshold>         <!-- tiles -->
+    <DeltaScale>8</DeltaScale>
+    <OffscreenThreshold>2.0</OffscreenThreshold>            <!-- tiles, for units outside the camera box -->
+    <OffscreenIntervalTicks>20</OffscreenIntervalTicks>
+    <SnapshotBytesPerSecond>262144</SnapshotBytesPerSecond>
+    <RouteTolerance>1.0</RouteTolerance>                    <!-- tiles a route may cut across the flow cells' turns (winding cave routes) -->
   </Replication>
 
-  <Orders>
-    <MaxQueued>100</MaxQueued>  <!-- v0.6: Shift-queued waypoints per unit -->
-    <MaxDigArea>24</MaxDigArea>  <!-- 2026-10-18: longest side of a Dig drag's area, in tiles (Figma v0.12 Fixes) -->
-  </Orders>
+  <!-- ==================================================================================================== -->
+  <!-- Presentation                                                                                         -->
+  <!-- ==================================================================================================== -->
 
   <TargetLines>
-    <HoldSeconds>1.5</HoldSeconds>   <!-- v0.16: a line stays this long after the attacker's last shot -->
-    <Max>200</Max>                   <!-- v0.16: most lines at once, nearest the view's centre first -->
+    <HoldSeconds>1.5</HoldSeconds>                          <!-- a line stays this long after the attacker's last shot -->
+    <Max>200</Max>                                          <!-- most lines at once, nearest the view's centre first -->
   </TargetLines>
 
-  <AttackOrder>
-    <RepathTiles>2</RepathTiles>     <!-- v0.18: the shared goal follows a visible target once it has moved this far ... -->
-    <RepathSeconds>0.5</RepathSeconds> <!-- ... and the goal hasn't moved for this long (one flow field per target) -->
-  </AttackOrder>
-
   <RangeRings>
-    <Max>64</Max>                    <!-- v0.18: most ring sets at once, nearest the view's centre first -->
-    <MergeOverlap>0.8</MergeOverlap> <!-- v0.18: units of one type share a ring when their circles overlap this much -->
+    <Max>64</Max>                                           <!-- most ring sets at once, nearest the view's centre first -->
+    <MergeOverlap>0.8</MergeOverlap>                        <!-- units of one type share a ring when their circles overlap this much -->
   </RangeRings>
 
+  <MinimapCombat>
+    <CellTiles>16</CellTiles>                               <!-- side of a pulse cell -->
+    <PulseSeconds>1.5</PulseSeconds>                        <!-- a pulse grows and fades over this -->
+    <QuietSeconds>3</QuietSeconds>                          <!-- then its cell stays quiet this long -->
+    <Max>32</Max>                                           <!-- most pulses at once -->
+  </MinimapCombat>
+
+  <PlacementMinimap>
+    <MarkerPixels>8</MarkerPixels>                          <!-- smallest on-screen ring for an own start option -->
+  </PlacementMinimap>
+
+  <Effects>
+    <MaxFires>512</MaxFires>                                <!-- most fires drawn at once, nearest the view's centre first -->
+  </Effects>
+
+  <Audio>
+    <BattleDeathsPerSecond>3</BattleDeathsPerSecond>        <!-- visible deaths in one second that start the battle music -->
+    <BattleHoldSeconds>20.0</BattleHoldSeconds>             <!-- how long the battle music holds after that -->
+  </Audio>
+
+  <!-- The end screen. -->
   <Summary>
-    <SampleSeconds>10</SampleSeconds>  <!-- v0.18: the end screen's graphs sample this often -->
-    <MaxPoints>80</MaxPoints>          <!-- v0.18: most samples per player; past it pairs merge and the interval doubles. 8 players' worth must fit one 16 KB message (SummaryTests) -->
-    <FightCellTiles>32</FightCellTiles>        <!-- v0.18: deaths are binned into cells this size -->
-    <FightWindowSeconds>20</FightWindowSeconds> <!-- v0.18: a fight opens on this much worth within this window, and closes after a quiet one -->
+    <SampleSeconds>10</SampleSeconds>                       <!-- the graphs sample this often -->
+    <MaxPoints>80</MaxPoints>                               <!-- most samples per player; past it pairs merge and the interval doubles. 8 players' worth must fit one 16 KB message (SummaryTests) -->
+    <FightCellTiles>32</FightCellTiles>                     <!-- deaths are binned into cells this size -->
+    <FightWindowSeconds>20</FightWindowSeconds>             <!-- a fight opens on FightMinWorth within this window, and closes after a quiet one -->
     <FightMinWorth>600</FightMinWorth>
     <MaxFights>30</MaxFights>
   </Summary>
 
-  <MinimapCombat>
-    <CellTiles>16</CellTiles>        <!-- v0.16: tiles per side of a pulse cell -->
-    <PulseSeconds>1.5</PulseSeconds> <!-- v0.16: a pulse grows and fades over this -->
-    <QuietSeconds>3</QuietSeconds>   <!-- v0.16: then its cell stays quiet this long -->
-    <Max>32</Max>                    <!-- v0.16: most pulses at once -->
-  </MinimapCombat>
+  <Replays>
+    <Enabled>1</Enabled>                                    <!-- record matches (1) or not (0) -->
+    <MaxMegabytes>512</MaxMegabytes>                        <!-- a recording stops (and is kept) past this size -->
+    <KeepCount>50</KeepCount>                               <!-- newest replays kept in the Replays folder -->
+    <FogSeconds>1</FogSeconds>                              <!-- how often each vision set's fog changes are recorded -->
+    <MarkerLeadSeconds>5</MarkerLeadSeconds>                <!-- a seek-bar marker seeks this long before its event -->
+  </Replays>
 
-  <PlacementMinimap>
-    <MarkerPixels>8</MarkerPixels>   <!-- v0.16: smallest on-screen ring for an own start option -->
-  </PlacementMinimap>
-
-  <Formation>
-    <Spacing>1.2</Spacing>           <!-- v0.16: tiles between slots -->
-    <LooseTiles>4</LooseTiles>       <!-- v0.16: near its slot a unit runs at its own speed -->
-    <SlotTiles>12</SlotTiles>        <!-- v0.16: within this of the goal a unit steers to its slot -->
-    <LostTiles>20</LostTiles>        <!-- v0.16: this far behind the leader, it drops the group speed -->
-  </Formation>
-
-  <AutoWork>
-    <Radius>40</Radius>                <!-- v0.16: tiles an idle Builder looks for blueprints and repairs (playtest 2026-11-10: 900 sent idle Builders across the map, through enemy ground) -->
-    <RepairBelow>0.9</RepairBelow>   <!-- v0.16: repairs own buildings and walls under this share of health -->
-    <SliceTicks>10</SliceTicks>      <!-- v0.16: each idle Builder looks once every this many ticks -->
-  </AutoWork>
-
-  <Pings>
-    <CooldownSeconds>0.5</CooldownSeconds> <!-- playtest 2026-11-04: least time between one player's pings -->
-    <ShowSeconds>4</ShowSeconds>           <!-- how long a ping stays on the map and the minimap -->
-  </Pings>
-
-  <Defend>
-    <RespondTiles>12</RespondTiles>     <!-- playtest 2026-11-04: idle armed units this close to a shot unit or building of theirs attack-move at the shooter -->
-    <StepTiles>8</StepTiles>            <!-- a shooter their side can't see: they go this far towards it (a route must not name a spot in the fog) -->
-    <AlarmCellTiles>16</AlarmCellTiles> <!-- shooters in one cell of this size are one alarm (one route) -->
-    <IntervalTicks>10</IntervalTicks>   <!-- how often they answer -->
-  </Defend>
-
-  <Diplomacy>
-    <ChangeCooldownSeconds>2.0</ChangeCooldownSeconds>  <!-- v0.6: per player, per command -->
-  </Diplomacy>
-
-  <Lobby>
-    <MapSizes>256 512 1024</MapSizes>                    <!-- v0.6: map sizes the host may pick -->
-    <StartingResources>500 1000 2500 5000</StartingResources> <!-- v0.6: starting resources the host may pick -->
-    <StartOptions>1 3 4</StartOptions>                   <!-- v0.11: start points dealt to each player: min, default, max -->
-    <StartPickSeconds>0 15 30 45 60 90</StartPickSeconds> <!-- v0.11: HQ pick time the host may choose (0 = random); Unlimited is always allowed -->
-    <StartPickDefault>45</StartPickDefault>
-    <SpareStartSites>2</SpareStartSites>                 <!-- v0.11: sites left undealt -->
-    <Visibility>Friends</Visibility>                     <!-- v0.14: the host's default: Public, Friends or Private (single-player) -->
-  </Lobby>
-
+  <!-- The two armies fighting behind the main menu. -->
   <MenuBattle>
-    <UnitsPerArmy>1500</UnitsPerArmy>  <!-- v0.6: each of the two armies behind the main menu -->
-    <MapSize>512</MapSize>             <!-- v0.6: its generated map -->
+    <UnitsPerArmy>1500</UnitsPerArmy>
+    <MapSize>512</MapSize>
     <Seed>7</Seed>
   </MenuBattle>
 
-  <Gifting>
-    <CooldownSeconds>5.0</CooldownSeconds>  <!-- v0.6: per sender -->
-  </Gifting>
+  <!-- ==================================================================================================== -->
+  <!-- AI players                                                                                           -->
+  <!-- ==================================================================================================== -->
 
-  <Alerts>
-    <ThrottleSeconds>10.0</ThrottleSeconds>  <!-- v0.6: one Under-attack alert per area per window -->
-    <AreaTiles>32</AreaTiles>                <!-- v0.6: side of an alert area, in tiles -->
-    <ShowSeconds>12.0</ShowSeconds>          <!-- v0.6: how long an alert stays in the feed (playtest 2026-10-30: auto-dismiss again) -->
-  </Alerts>
-
-  <Siege>
-    <BuildPower>25.0</BuildPower>                       <!-- v0.7: health/s per Builder (a 300-health Spawner takes 12 s with one) -->
-    <DemolishRefund>0.5</DemolishRefund>                <!-- v0.7: share of cost a demolished finished building refunds; blueprints refund in full (owner, 2026-10-15) -->
-    <RepairCostPerHealth>0.2</RepairCostPerHealth>      <!-- v0.7 -->
-    <WorkReach>1.6</WorkReach>                          <!-- v0.7: tiles from a worker's body edge to its target (Builders and Diggers); a unit stops within 0.9 tiles of its goal -->
-    <DigTime>1.5</DigTime>                              <!-- v0.7: seconds per rock tile -->
-    <GemPayout>150.0</GemPayout>                        <!-- v0.7 -->
-    <RichGemPayout>375.0</RichGemPayout>                <!-- v0.17: digging a rich gem pays this once -->
-    <WallCost>5.0</WallCost>                            <!-- v0.7: per segment; no upkeep in v0.7 (plan P3) -->
-    <WallHealth>150</WallHealth>                        <!-- v0.7: also its build time at BuildPower, so toughness comes from the damage table's Wall column -->
-    <MaxWallLine>64</MaxWallLine>                       <!-- v0.7: segments per drag -->
-    <BlastRadius>3.0</BlastRadius>                      <!-- playtest 2026-11-04, was 2.5: tiles -->
-    <BlastDamage>250.0</BlastDamage>                    <!-- playtest 2026-11-04, was 200 -->
-    <MineTriggerRadius>1.5</MineTriggerRadius>          <!-- playtest 2026-11-04: an enemy this close sets a bomb off (it used to have to stand on the very tile) -->
-    <MineFriendlyDamage>0.1</MineFriendlyDamage>        <!-- playtest 2026-11-04: share of a bomb's blast its own side takes -->
-    <RadarClearSeconds>5.0</RadarClearSeconds>          <!-- v0.7: radius clear this long before it may ping again -->
-    <RadarAlertCooldownSeconds>30.0</RadarAlertCooldownSeconds> <!-- v0.7: least time between two pings from one Radar -->
-    <JamRadius>12.0</JamRadius>                         <!-- v0.13 starting value: tiles a complete, paid Jammer jams for players its owner doesn't share vision with -->
-    <JamSight>3.0</JamSight>                            <!-- v0.13 starting value: inside the jam, those players see a fog cell only from this close -->
-  </Siege>
-
-  <Bomber>
-    <LastGaspHealth>0.1</LastGaspHealth> <!-- v0.18: a bomber at or below this share of its health explodes; a hit that kills it counts -->
-    <ChainPasses>4</ChainPasses>         <!-- v0.18: blasts setting off bombers in one tick; the rest go next tick -->
-    <FriendlyDamage>0</FriendlyDamage> <!-- playtest 2026-11-04: share of the blast that reaches its own side and allies -->
-    <LeapReach>6</LeapReach>             <!-- v0.20: farthest a leap goes, tiles (it lands at the army's centre or this far along the line to it) -->
-    <LeapSeconds>0.6</LeapSeconds>       <!-- v0.20: a leap takes this long whatever its length; it can't be hit in the air -->
-    <ArmyTiles>5</ArmyTiles>             <!-- v0.20: enemy units it sees within this of the nearest one are the army it leaps at -->
-    <ContactTiles>0.8</ContactTiles>     <!-- v0.20: touching its target this close (beyond both bodies) it goes off without leaping (the old Range) -->
-  </Bomber>
-
-  <!-- v0.20 Onslaught (spec 2026-11-06-v0.20-onslaught-design.md section 11): starting values, to tune with balance-sheet and ai-bench -->
-  <Combat>
-    <MinHit>1</MinHit>                   <!-- v0.20: the least a direct hit does after flat armour -->
-  </Combat>
-
-  <Burn>
-    <Dps>6</Dps>                         <!-- v0.20: fire damage a second at the full rate; fire ignores armour and blast resistance -->
-    <Seconds>4</Seconds>                 <!-- v0.20: a fire burns this long after its last flame hit (one fire per target, refreshed) -->
-    <LightUnit>1.0</LightUnit>
-    <HeavyUnit>0.35</HeavyUnit>          <!-- Heavies (and Artillery) burn at about a third (balance 2026-11-09: 0.5 let Flamethrowers beat Heavies) -->
-    <Building>1.0</Building>             <!-- walls never burn -->
-  </Burn>
-
-  <Artillery>
-    <ShellSpeed>14</ShellSpeed>          <!-- v0.20: tiles a second; about 2.6 s at full range -->
-    <LeadAim>1</LeadAim>                 <!-- v0.20: aims where a driving target will be when the shell lands (1 or 0) -->
-    <LeadCapTiles>4</LeadCapTiles>       <!-- v0.20: a led shot may land at most this far past its range -->
-    <FriendlyDamage>0.25</FriendlyDamage> <!-- v0.20: share of a shell's blast its own side and allies take -->
-    <IncomingSeconds>0.6</IncomingSeconds> <!-- v0.20: a player who sees only the landing point is shown this much of the shell -->
-  </Artillery>
-
-  <Sniper>
-    <AimSeconds>2.0</AimSeconds>         <!-- v0.20: a Sniper stands still and aims this long before each shot -->
-    <StillSpeed>0.5</StillSpeed>         <!-- v0.20: moving slower than this (tiles/s, a crowd's push) still counts as standing still -->
-  </Sniper>
-
-  <Effects>
-    <MaxFires>512</MaxFires>             <!-- v0.20: most fires drawn at once, nearest the view's centre first -->
-    <SmoulderSeconds>8</SmoulderSeconds> <!-- v0.20: a burnt wreck smokes this long -->
-  </Effects>
-
-  <Audio>
-    <BattleDeathsPerSecond>3</BattleDeathsPerSecond>  <!-- v0.8: visible deaths in one second that start the battle music -->
-    <BattleHoldSeconds>20.0</BattleHoldSeconds>       <!-- v0.8: how long the battle music holds after that -->
-  </Audio>
-
-  <Replays>
-    <Enabled>1</Enabled>                                  <!-- v0.10: record matches (1) or not (0) -->
-    <MaxMegabytes>512</MaxMegabytes>                      <!-- v0.10: a recording stops (and is kept) past this size -->
-    <KeepCount>50</KeepCount>                             <!-- v0.10: newest replays kept in the Replays folder -->
-    <FogSeconds>1</FogSeconds>                            <!-- v0.18: how often each vision set's fog changes are recorded -->
-    <MarkerLeadSeconds>5</MarkerLeadSeconds>              <!-- v0.18: a seek-bar marker seeks this long before its event -->
-  </Replays>
-
-  <!-- v0.14 AI players. No difficulty gets more resources, vision or speed: difficulty only changes how well it plays
-       (docs/superpowers/specs/2026-10-23-v0.14-ai-opponents-design.md). Starting values, tuned with tools/ai-bench.sh. -->
+  <!-- No difficulty gets more resources, vision or speed: difficulty only changes how well it plays
+       (docs/superpowers/specs/2026-10-23-v0.14-ai-opponents-design.md). Tuned with tools/ai-bench.sh and tools/ai-tune.js
+       (docs/tuning.md). -->
   <Ai>
     <Callsigns>Valkyrie, Phantom, Viper, Wraith, Reaper, Kestrel, Ironclad, Specter, Vector, Apex, Flashpoint, Zero, Stryker, Ricochet, Surge, Cipher, Basilisk, Wyvern, Phoenix, Titan, Onyx, Cinder, Eclipse, Vanguard, Vex, Kairo, Nyx, Jinx, Zed, Kryo, Sable, Hex, Null, Syntax, Static, Proxy, Glitch, Daemon, Overclock, Deadpixel, Nightfall, Frostbite, Killswitch, Shadowplay, Grimlock, Voidwalker, Ashborn, Coldsnap, Rift, Havoc, Venom, Raze, Scythe, Outlaw, Fury, Nemesis</Callsigns>
-  <!-- v0.21.3: a difficulty is two dials, any number each: Speed (think interval, actions, reaction and planning
-         effort, through <Brain><Speed>) and Mistakes (how often it is wrong; negative counts as 0). -->
-    <Difficulty name="Easy"><Speed>0</Speed><Mistakes>0.25</Mistakes></Difficulty>
-    <Difficulty name="Normal"><Speed>0.5</Speed><Mistakes>0.1</Mistakes></Difficulty>
-    <Difficulty name="Hard"><Speed>1</Speed><Mistakes>0</Mistakes></Difficulty>
-    <!-- BuildOrder: buildings to place and units to queue, in order, after the HQ (several: one is picked per match). ArmyMix: unit weights before counters.
-         Producers: producer buildings kept (the HQ aside). Turrets: per lane it holds. -->
-    <Style name="Rusher">  <!-- early Barracks, Scouts and Tanks, attacks early and often, expands late -->
-      <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Ambitions><Eliminate>1.3</Eliminate></Ambitions></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
-      <Opening><Eliminate>1.5</Eliminate></Opening>  <!-- v0.21.3 §4.3: ambition factors during the opening (OpeningSeconds); missing 1 -->
+
+    <!-- A difficulty is two dials, any number each: Speed (think interval, actions, reaction and planning effort, through
+         <Brain><Speed>) and Mistakes (how often it is wrong, through <Policy><Mistakes>; negative counts as 0). -->
+    <Difficulty name="Easy"><Speed>1</Speed><Mistakes>0.25</Mistakes></Difficulty>
+    <Difficulty name="Normal"><Speed>2</Speed><Mistakes>0.1</Mistakes></Difficulty>
+    <Difficulty name="Hard"><Speed>5</Speed><Mistakes>0</Mistakes></Difficulty>
+
+    <!-- Styles. FirstProducer: the producer it builds first. Lean: a factor per ambition (and per method), missing 1;
+         Opening: ambition factors during <Commander><Ambitions><OpeningSeconds>, missing 1. ArmyMix: unit weights before
+         counters. Producers: producer buildings kept (the HQ aside). Turrets: per lane it holds. IdlePatienceSeconds:
+         idling this long lowers the advantage it wants to IdleFloor of itself. WallLanes: defended lanes it walls, top
+         threat first. -->
+    <Style name="Rusher">  <!-- early Barracks, Scouts and Tanks; attacks early and often, expands late -->
+      <FirstProducer>Barracks</FirstProducer>
+      <Lean><Ambitions><Eliminate>1.3</Eliminate></Ambitions></Lean>
+      <Opening><Eliminate>1.5</Eliminate></Opening>
       <ArmyMix>Scout:2 Tank:6 Flamethrower:2 Bomber:1 Heavy:1</ArmyMix>
       <Producers>Barracks:3 HeavyFactory:1 SiegeWorkshop:1</Producers>
       <Miners>4</Miners>
@@ -266,13 +468,13 @@
       <Turrets>1</Turrets>
       <Walls>0</Walls>
       <HoldsChokes>0</HoldsChokes>
-      <IdlePatienceSeconds>60</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
+      <IdlePatienceSeconds>60</IdlePatienceSeconds>
       <IdleFloor>0.6</IdleFloor>
-      <WallLanes>0</WallLanes>              <!-- v0.21: defended lanes it walls, top threat first -->
+      <WallLanes>0</WallLanes>
     </Style>
     <Style name="Turtle">  <!-- walls and turrets at its chokepoints; a big Heavy and Artillery army later -->
-      <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Ambitions><Survive>1.3</Survive></Ambitions></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
+      <FirstProducer>Barracks</FirstProducer>
+      <Lean><Ambitions><Survive>1.3</Survive></Ambitions></Lean>
       <ArmyMix>Tank:2 Heavy:4 Artillery:4 Sniper:2 Flamethrower:1 Digger:1</ArmyMix>
       <Producers>Barracks:1 HeavyFactory:2 SiegeWorkshop:1</Producers>
       <Miners>6</Miners>
@@ -281,16 +483,16 @@
       <AttackArmySize>14</AttackArmySize>
       <AttackRatioScale>1.5</AttackRatioScale>
       <AttackIntervalSeconds>180</AttackIntervalSeconds>
-      <Turrets>3</Turrets>          <!-- v0.20: fewer, as each 2×2 turret costs 400 (were 6 and 4) -->
+      <Turrets>3</Turrets>
       <Walls>1</Walls>
       <HoldsChokes>1</HoldsChokes>
-      <IdlePatienceSeconds>300</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
+      <IdlePatienceSeconds>300</IdlePatienceSeconds>
       <IdleFloor>0.9</IdleFloor>
-      <WallLanes>4</WallLanes>              <!-- v0.21: defended lanes it walls, top threat first -->
+      <WallLanes>4</WallLanes>
     </Style>
     <Style name="Expander">  <!-- takes expansions early, more Miners, a mid-game army -->
-      <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
-      <Lean><Ambitions><Prosper>1.3</Prosper></Ambitions></Lean>  <!-- v0.21.3 §4.1, §4.3: leaning per ambition (and per method); missing 1 -->
+      <FirstProducer>Barracks</FirstProducer>
+      <Lean><Ambitions><Prosper>1.3</Prosper></Ambitions></Lean>
       <ArmyMix>Scout:1 Tank:5 Flamethrower:2 Heavy:2 Artillery:1 Sniper:1</ArmyMix>
       <Producers>Barracks:2 HeavyFactory:1 SiegeWorkshop:1</Producers>
       <Miners>6</Miners>
@@ -299,15 +501,15 @@
       <AttackArmySize>15</AttackArmySize>
       <AttackRatioScale>1.2</AttackRatioScale>
       <AttackIntervalSeconds>120</AttackIntervalSeconds>
-      <Turrets>1</Turrets>          <!-- v0.20: was 2 -->
+      <Turrets>1</Turrets>
       <Walls>0</Walls>
       <HoldsChokes>0</HoldsChokes>
-      <IdlePatienceSeconds>180</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
+      <IdlePatienceSeconds>180</IdlePatienceSeconds>
       <IdleFloor>0.8</IdleFloor>
-      <WallLanes>1</WallLanes>              <!-- v0.21: defended lanes it walls, top threat first -->
+      <WallLanes>1</WallLanes>
     </Style>
     <Style name="Balanced">  <!-- a bit of each; what Random picks by default -->
-      <FirstProducer>Barracks</FirstProducer>  <!-- v0.21 part 2: the producer it builds first -->
+      <FirstProducer>Barracks</FirstProducer>
       <ArmyMix>Scout:1 Tank:4 Flamethrower:2 Heavy:2 Artillery:1 Sniper:1 Digger:1 Bomber:1</ArmyMix>
       <Producers>Barracks:2 HeavyFactory:1 SiegeWorkshop:1</Producers>
       <Miners>5</Miners>
@@ -316,219 +518,282 @@
       <AttackArmySize>12</AttackArmySize>
       <AttackRatioScale>1.0</AttackRatioScale>
       <AttackIntervalSeconds>120</AttackIntervalSeconds>
-      <Turrets>2</Turrets>          <!-- v0.20: was 3 -->
+      <Turrets>2</Turrets>
       <Walls>0</Walls>
       <HoldsChokes>0</HoldsChokes>
-      <IdlePatienceSeconds>120</IdlePatienceSeconds>  <!-- v0.21: idling this long lowers the advantage it wants to IdleFloor of itself -->
+      <IdlePatienceSeconds>120</IdlePatienceSeconds>
       <IdleFloor>0.75</IdleFloor>
-      <WallLanes>1</WallLanes>              <!-- v0.21: defended lanes it walls, top threat first -->
+      <WallLanes>1</WallLanes>
     </Style>
+
     <Diplomacy>  <!-- only when the match has Diplomacy on -->
-      <PeaceSeconds>60</PeaceSeconds>              <!-- a non-teammate sharing vision who hasn't hit it this long is offered peace -->
-      <GrudgeSeconds>180</GrudgeSeconds>           <!-- peace refused this long after a betrayal -->
-      <WinningRatio>1.5</WinningRatio>             <!-- its strength over theirs (as seen) above which it is clearly winning -->
-      <LosingRatio>0.8</LosingRatio>               <!-- and below which it is losing -->
-      <GiftSurplus>3000</GiftSurplus>              <!-- O5: above this balance ... -->
-      <GiftSurplusSeconds>60</GiftSurplusSeconds>  <!-- ... for this long ... -->
-      <GiftShare>0.25</GiftShare>                  <!-- ... it gifts this share to the teammate seen fighting most recently -->
-      <GiftPeaceFactor>0.5</GiftPeaceFactor>       <!-- O6: a gift from a non-teammate scales PeaceSeconds once -->
+      <PeaceSeconds>60</PeaceSeconds>                       <!-- a non-teammate sharing vision who hasn't hit it this long is offered peace -->
+      <GrudgeSeconds>180</GrudgeSeconds>                    <!-- peace refused this long after a betrayal -->
+      <WinningRatio>1.5</WinningRatio>                      <!-- its strength over theirs (as seen) above which it is clearly winning -->
+      <LosingRatio>0.8</LosingRatio>                        <!-- and below which it is losing -->
+      <GiftSurplus>3000</GiftSurplus>                       <!-- above this balance ... -->
+      <GiftSurplusSeconds>60</GiftSurplusSeconds>           <!-- ... for this long ... -->
+      <GiftShare>0.25</GiftShare>                           <!-- ... it gifts this share to the teammate seen fighting most recently -->
+      <GiftPeaceFactor>0.5</GiftPeaceFactor>                <!-- a gift from a non-teammate scales PeaceSeconds once -->
     </Diplomacy>
+
     <Concede>  <!-- surrenders when hopeless, never while a teammate still holds -->
       <MinMinutes>10</MinMinutes>
-      <Seconds>60</Seconds>                        <!-- both conditions held this long -->
-      <Ratio>0.1</Ratio>                           <!-- its strength under this share of the strongest enemy force seen -->
-      <SeenWindowSeconds>120</SeenWindowSeconds>   <!-- that force seen within this long -->
-      <IncomeSeconds>60</IncomeSeconds>            <!-- resources plus this much income to afford a unit -->
+      <Seconds>60</Seconds>                                 <!-- both conditions held this long -->
+      <Ratio>0.1</Ratio>                                    <!-- its strength under this share of the strongest enemy force seen -->
+      <SeenWindowSeconds>120</SeenWindowSeconds>            <!-- that force seen within this long -->
+      <IncomeSeconds>60</IncomeSeconds>                     <!-- resources plus this much income to afford a unit -->
     </Concede>
+
     <Brain>  <!-- the brain's bookkeeping, the same at every difficulty -->
-      <BudgetBurstSeconds>5</BudgetBurstSeconds>    <!-- the action budget saves up at most this many seconds of its APM -->
-      <ProposalWaitSeconds>10</ProposalWaitSeconds> <!-- an unaffordable proposal waits this long, then managers propose again -->
-      <ThreatRadius>14</ThreatRadius>               <!-- tiles from its buildings where a seen enemy is a threat -->
-      <ArmyMemorySeconds>180</ArmyMemorySeconds>    <!-- a last-seen enemy army is remembered this long -->
-      <EventMemorySeconds>30</EventMemorySeconds>   <!-- alerts and threats stay on the blackboard this long -->
-      <Speed>  <!-- v0.21.3 §3.1: value = clamp(At0 x (At1/At0)^speed, Min, Max) -->
+      <BudgetBurstSeconds>5</BudgetBurstSeconds>            <!-- the action budget saves up at most this many seconds of its APM -->
+      <ProposalWaitSeconds>120</ProposalWaitSeconds>         <!-- an unaffordable proposal waits this long, then managers propose again -->
+      <ThreatRadius>14</ThreatRadius>                       <!-- tiles from its buildings where a seen enemy is a threat -->
+      <ArmyMemorySeconds>600</ArmyMemorySeconds>            <!-- a last-seen enemy army is remembered this long -->
+      <EventMemorySeconds>300</EventMemorySeconds>           <!-- alerts and threats stay on the blackboard this long -->
+      <Speed>  <!-- per difficulty Speed: value = clamp(At0 × (At1 / At0)^Speed, Min, Max) -->
         <ThinkSeconds><At0>1.0</At0><At1>0.25</At1><Min>0.05</Min><Max>10</Max></ThinkSeconds>
         <ActionsPerMinute><At0>30</At0><At1>300</At1><Min>1</Min><Max>3000</Max></ActionsPerMinute>
         <ReactionSeconds><At0>6</At0><At1>0.5</At1><Min>0</Min><Max>60</Max></ReactionSeconds>
         <PlanSteps><At0>8</At0><At1>64</At1><Min>1</Min><Max>256</Max></PlanSteps>
       </Speed>
     </Brain>
-    <Reach>  <!-- v0.21 Warpath: the reach map (floor components over the known tiles, joined by player walls) and breaches -->
-      <TilesPerThink>262144</TilesPerThink>   <!-- a relabel after the terrain changes labels this many tiles a think (a 1024 map in four) -->
-      <BreachSeconds>90</BreachSeconds>       <!-- a breach not open this long after its group reached the wall: the target is given up -->
-      <BreachStage>6</BreachStage>            <!-- the group stages this many tiles short of the first wall to break -->
+
+    <Reach>  <!-- the reach map (floor components over the known tiles, joined by player walls) and breaches -->
+      <TilesPerThink>262144</TilesPerThink>                 <!-- a relabel after the terrain changes labels this many tiles a think (a 1024 map in four) -->
+      <BreachSeconds>90</BreachSeconds>                     <!-- a breach not open this long after its group reached the wall: the target is given up -->
+      <BreachStage>6</BreachStage>                          <!-- the group stages this many tiles short of the first wall to break -->
     </Reach>
-    <Warpath>  <!-- v0.21 Warpath: threat axes, posts, forward bases, walls -->
-      <AxisHalfLifeSeconds>180</AxisHalfLifeSeconds> <!-- what it saw come through a lane counts half after this -->
-      <PostRadius>12</PostRadius>              <!-- tiles round a post site it guards -->
-      <PostSeconds>30</PostSeconds>            <!-- seconds between post site choices -->
-      <MaxForwardBases>3</MaxForwardBases>     <!-- expansions grown into bases with producers once banked -->
-      <SafetyWeight>1</SafetyWeight>           <!-- an expansion's score / (1 + this x enemy pressure near it) -->
-      <WallCheckSeconds>15</WallCheckSeconds>  <!-- seconds between checks for wall tiles to put back -->
-      <WallGraceSeconds>120</WallGraceSeconds>  <!-- a started wall line stays wanted this long after its lane stops asking -->
-      <WallBuilderWaitSeconds>60</WallBuilderWaitSeconds>  <!-- a wall blueprint waiting this long gets a Builder before building blueprints -->
+
+    <Warpath>  <!-- threat axes, posts, forward bases, walls -->
+      <AxisHalfLifeSeconds>180</AxisHalfLifeSeconds>        <!-- what it saw come through a lane counts half after this -->
+      <PostRadius>24</PostRadius>                           <!-- tiles round a post site it guards -->
+      <PostSeconds>60</PostSeconds>                         <!-- seconds between post site choices -->
+      <MaxForwardBases>5</MaxForwardBases>                  <!-- expansions grown into bases with producers once banked -->
+      <SafetyWeight>1</SafetyWeight>                        <!-- an expansion's score / (1 + this × enemy pressure near it) -->
+      <WallCheckSeconds>15</WallCheckSeconds>               <!-- seconds between checks for wall tiles to put back -->
+      <WallGraceSeconds>120</WallGraceSeconds>              <!-- a started wall line stays wanted this long after its lane stops asking -->
+      <WallBuilderWaitSeconds>60</WallBuilderWaitSeconds>   <!-- a wall blueprint waiting this long gets a Builder before building blueprints -->
     </Warpath>
-    <Planner>  <!-- v0.21 part 2: the decision log, blueprint rules, the opening's length (v0.21.3: the rest is the commander's) -->
-      <LogSize>512</LogSize>                   <!-- decision log lines kept per AI (dev only) -->
-      <UnreachableTries>2</UnreachableTries>   <!-- a blueprint's Builders stopping short of it this many times in a row cancel it as unreachable -->
-      <OpenSeconds>180</OpenSeconds>           <!-- its opening ends when its first producer and its style's Miners stand, or after this (building upkeep is held to BuildingUpkeepShare from then) -->
+
+    <Planner>  <!-- the decision log, blueprint rules, the opening's length (the rest is the commander's) -->
+      <LogSize>512</LogSize>                                <!-- decision log lines kept per AI (dev only) -->
+      <UnreachableTries>5</UnreachableTries>                <!-- a blueprint's Builders stopping short of it this many times in a row cancel it as unreachable -->
+      <OpenSeconds>180</OpenSeconds>                        <!-- its opening ends when its first producer and its style's Miners stand, or after this (building upkeep is held to BuildingUpkeepShare from then) -->
     </Planner>
-    <Commander>  <!-- v0.21 part 3: goals, Builders, walls, forces, production, unit control, forecasts, memory, allies. Every difficulty plays them -->
-      <GoalSeconds>3</GoalSeconds>             <!-- seconds between goal choices -->
-      <SwitchMargin>0.25</SwitchMargin>        <!-- a new goal must beat the weakest running one by this share to replace it -->
-      <DeadlineSlack>1.5</DeadlineSlack>       <!-- a goal's deadline is its steps' estimated time times this -->
-      <CommitSeconds>60</CommitSeconds>        <!-- a started goal runs this long before a newcomer may outscore it -->
-      <GoalHorizonSeconds>240</GoalHorizonSeconds> <!-- how far ahead it plans steps and Builders -->
-      <ForecastSeconds>90</ForecastSeconds>    <!-- how far ahead it forecasts attacks -->
-      <MaxBuilders>24</MaxBuilders>            <!-- most Builders -->
-      <ExpansionBuilders>2</ExpansionBuilders> <!-- Builders an expansion claims until its package stands -->
-      <BuilderHorizonSeconds>90</BuilderHorizonSeconds> <!-- the Builder target counts the plans' Builder work over this many seconds ahead -->
-      <BuilderWorkShare>0.6</BuilderWorkShare> <!-- the share of a Builder's time that is work (the rest: walking, waiting) -->
-      <RepairShare>1</RepairShare>             <!-- Builder-seconds of repair held per own building over the horizon -->
-      <WallReach>18</WallReach>                <!-- a lane's wall stands at most this far out from its base's edge -->
-      <MaxWallSpan>16</MaxWallSpan>            <!-- a lane wider than this (rock to rock) gets no wall -->
-      <PincerSlack>10</PincerSlack>            <!-- seconds apart two arrivals (a joint push and its ally) count as together; a forecast's window is three of these -->
-      <PullBackHealth>0.35</PullBackHealth>    <!-- health share under which a unit is pulled out of a fight that holds without it -->
-      <KiteMargin>1.5</KiteMargin>             <!-- tiles of range over the nearest enemy from which a unit keeps its range -->
-      <KiteSeconds>1.5</KiteSeconds>           <!-- most often a force steps back -->
-      <ForecastConfidence>0.4</ForecastConfidence> <!-- a forecast under this is not acted on -->
-      <FailedRaise>1.3</FailedRaise>           <!-- each failed attack at a target and lane raises the advantage it needs there by this -->
-      <GiveUpAttempts>3</GiveUpAttempts>       <!-- failures at a target before it gives up on it for AvoidSeconds -->
-      <JoinStrength>0.5</JoinStrength>         <!-- a human ally's army over this share of its own Main force, heading for an enemy base, is joined -->
-      <JoinSeconds>10</JoinSeconds>            <!-- ... after heading there this long -->
-      <ForecastTrust>0.3</ForecastTrust>       <!-- forecasts act only once this share of the attacks it saw (3 or more) were forecast -->
-      <!-- v0.21.3: objectives and plans (SwitchMargin, CommitSeconds, DeadlineSlack and GoalHorizonSeconds above apply to objectives too) -->
-      <MaxObjectives>8</MaxObjectives>         <!-- objectives running at once (Defend runs besides them) -->
-      <AmbitionSeconds>3</AmbitionSeconds>     <!-- seconds between ambition rounds (objectives proposed and chosen) -->
-      <BucketSeconds>10</BucketSeconds>        <!-- seconds per bucket of the projection over GoalHorizonSeconds -->
-      <RestSeconds>60</RestSeconds>            <!-- a dropped objective is not started again for this long -->
-      <CommitMaxSeconds>600</CommitMaxSeconds> <!-- a committed objective (Builders or a force on their way) outlives its deadline at most this long after it was first committed (not after it started) -->
-      <PlaceRefusals>3</PlaceRefusals>         <!-- a building step whose placement is refused (or finds no spot) this often fails -->
-      <ProducerWaitSeconds>30</ProducerWaitSeconds> <!-- a Produce step with no producer of its type standing, being built or planned this long fails -->
-      <OpeningScoutSeconds>120</OpeningScoutSeconds> <!-- the Scouting reflex sweeps the start sites for this long from the start of Playing; later scouting is the commander's Scout steps -->
-      <ClaimMargin>10</ClaimMargin>            <!-- tiles past a region's radius its claimed Builders work in and count as arrived -->
-      <ClaimLosses>2</ClaimLosses>             <!-- a ClaimBuilders step fails once this many of its objective's claimed Builders died (ExpansionBuilders: a whole team lost); the region is then avoided for AvoidSeconds -->
-      <CapabilityFirstUnits>2</CapabilityFirstUnits> <!-- units of the capability's type its Tech method makes once the producer stands -->
-      <ProbeStrength>120</ProbeStrength>       <!-- strength of a Know probe's force (about two Tanks) -->
-      <DefendClearSeconds>15</DefendClearSeconds> <!-- a Defend's attack is beaten once no enemy force it believes in is within the base this long -->
-      <Ambitions>  <!-- v0.21.3 §4.1: each ambition valued every AmbitionSeconds from the situation x the style's leaning; phase 8 tunes these -->
-        <OpeningSeconds>30</OpeningSeconds>    <!-- seconds of play from the start during which the styles' <Opening> factors apply (§4.3) -->
-        <Eliminate><Base>1.5</Base><DefenceWeight>1</DefenceWeight><AllyPushBonus>0.5</AllyPushBonus><ArmyLeadSeconds>150</ArmyLeadSeconds><KnowFreshSeconds>120</KnowFreshSeconds><ArmyWorth>1</ArmyWorth><KnowWorth>0.6</KnowWorth><StrikeWorth>0.5</StrikeWorth><BreachWorth>0.8</BreachWorth></Eliminate>  <!-- per enemy, r = our strength now / max(1, their army + DefenceWeight x their defence): Base x 2r/(1+r), + AllyPushBonus when an ally pushes them; its Army is wanted ArmyLeadSeconds ahead; a base unseen for KnowFreshSeconds is scouted again; each objective is worth the ambition x its Worth (Destroy base 1) -->
-        <Survive><Base>0.6</Base><ThreatWeight>1</ThreatWeight><ForecastWeight>1</ForecastWeight><LossWeight>1</LossWeight><ThreatMin>90</ThreatMin><HoldThreat>0.25</HoldThreat><DefendMargin>1.2</DefendMargin><DefendValue>100</DefendValue><RecoverSeconds>90</RecoverSeconds></Survive>  <!-- Base + ThreatWeight x top lane threat (enemy strength near a lane, over ThreatMin = 3 x a Scout's worth, over its own) + ForecastWeight x trusted forecast / own strength + LossWeight x worth lost in the last RecoverSeconds / worth; a lane over HoldThreat is held; its Army is the threat x DefendMargin; a Defend is worth DefendValue -->
-        <Prosper><Base>1</Base><IncomeWantAt0>20</IncomeWantAt0><IncomeWantPerMinute>60</IncomeWantPerMinute><BankWeight>0.5</BankWeight><BankRef>5000</BankRef><ExpandCandidates>3</ExpandCandidates></Prosper>  <!-- Base x income short of IncomeWant (At0 + PerMinute x minutes) + BankWeight x bank / (bank + BankRef) (saturates: half of BankWeight at BankRef, never over it); the best ExpandCandidates regions are proposed -->
-        <Support><AllyAttacked>1.5</AllyAttacked><AllyPush>0.8</AllyPush></Support>  <!-- per ally: AllyAttacked x its worth threatened / its worth + AllyPush for a push it could join -->
+
+    <Commander>  <!-- goals, Builders, walls, forces, production, unit control, forecasts, memory, allies; every difficulty plays them -->
+      <GoalSeconds>8</GoalSeconds>                          <!-- seconds between goal choices -->
+      <SwitchMargin>0.25</SwitchMargin>                     <!-- a new goal or objective must beat the weakest running one by this share to replace it -->
+      <DeadlineSlack>1.5</DeadlineSlack>                    <!-- a goal's deadline is its steps' estimated time times this -->
+      <CommitSeconds>60</CommitSeconds>                     <!-- a started goal runs this long before a newcomer may outscore it -->
+      <GoalHorizonSeconds>240</GoalHorizonSeconds>          <!-- how far ahead it plans steps and Builders -->
+      <ForecastSeconds>90</ForecastSeconds>                 <!-- how far ahead it forecasts attacks -->
+      <MaxBuilders>24</MaxBuilders>                         <!-- most Builders -->
+      <ExpansionBuilders>2</ExpansionBuilders>              <!-- Builders an expansion claims until its package stands -->
+      <BuilderHorizonSeconds>90</BuilderHorizonSeconds>     <!-- the Builder target counts the plans' Builder work over this many seconds ahead -->
+      <BuilderWorkShare>0.6</BuilderWorkShare>              <!-- the share of a Builder's time that is work (the rest: walking, waiting) -->
+      <RepairShare>1</RepairShare>                          <!-- Builder-seconds of repair held per own building over the horizon -->
+      <WallReach>18</WallReach>                             <!-- a lane's wall stands at most this far out from its base's edge -->
+      <MaxWallSpan>32</MaxWallSpan>                         <!-- a lane wider than this (rock to rock) gets no wall -->
+      <PincerSlack>10</PincerSlack>                         <!-- seconds apart two arrivals (a joint push and its ally) count as together; a forecast's window is three of these -->
+      <PullBackHealth>0.4</PullBackHealth>                 <!-- health share under which a unit is pulled out of a fight that holds without it -->
+      <KiteMargin>1.5</KiteMargin>                          <!-- tiles of range over the nearest enemy from which a unit keeps its range -->
+      <KiteSeconds>1.5</KiteSeconds>                        <!-- most often a force steps back -->
+      <ForecastConfidence>0.4</ForecastConfidence>          <!-- a forecast under this is not acted on -->
+      <FailedRaise>1.3</FailedRaise>                        <!-- each failed attack at a target and lane raises the advantage it needs there by this -->
+      <GiveUpAttempts>3</GiveUpAttempts>                    <!-- failures at a target before it gives up on it for AvoidSeconds -->
+      <JoinStrength>0.5</JoinStrength>                      <!-- a human ally's army over this share of its own Main force, heading for an enemy base, is joined ... -->
+      <JoinSeconds>10</JoinSeconds>                         <!-- ... after heading there this long -->
+      <ForecastTrust>0.3</ForecastTrust>                    <!-- forecasts act only once this share of the attacks it saw (3 or more) were forecast -->
+      <!-- Objectives and plans (SwitchMargin, CommitSeconds, DeadlineSlack and GoalHorizonSeconds above apply to objectives too). -->
+      <MaxObjectives>8</MaxObjectives>                      <!-- objectives running at once (Defend runs besides them) -->
+      <AmbitionSeconds>3</AmbitionSeconds>                  <!-- seconds between ambition rounds (objectives proposed and chosen) -->
+      <BucketSeconds>10</BucketSeconds>                     <!-- seconds per bucket of the projection over GoalHorizonSeconds -->
+      <RestSeconds>60</RestSeconds>                         <!-- a dropped objective is not started again for this long -->
+      <CommitMaxSeconds>600</CommitMaxSeconds>              <!-- a committed objective (Builders or a force on their way) outlives its deadline at most this long after it was first committed -->
+      <PlaceRefusals>3</PlaceRefusals>                      <!-- a building step whose placement is refused (or finds no spot) this often fails -->
+      <ProducerWaitSeconds>30</ProducerWaitSeconds>         <!-- a Produce step with no producer of its type standing, being built or planned this long fails -->
+      <OpeningScoutSeconds>120</OpeningScoutSeconds>        <!-- the Scouting reflex sweeps the start sites for this long from the start of Playing; later scouting is the commander's Scout steps -->
+      <ClaimMargin>10</ClaimMargin>                         <!-- tiles past a region's radius its claimed Builders work in and count as arrived -->
+      <ClaimLosses>2</ClaimLosses>                          <!-- a ClaimBuilders step fails once this many of its objective's claimed Builders died; the region is then avoided for AvoidSeconds -->
+      <CapabilityFirstUnits>2</CapabilityFirstUnits>        <!-- units of the capability's type its Tech method makes once the producer stands -->
+      <ProbeStrength>120</ProbeStrength>                    <!-- strength of a Know probe's force (about two Tanks) -->
+      <DefendClearSeconds>15</DefendClearSeconds>           <!-- a Defend's attack is beaten once no enemy force it believes in is within the base this long -->
+      <Ambitions>  <!-- each ambition valued every AmbitionSeconds from the situation × the style's leaning -->
+        <OpeningSeconds>30</OpeningSeconds>                 <!-- seconds of play from the start during which the styles' <Opening> factors apply -->
+        <!-- Per enemy, r = our strength now / max(1, their army + DefenceWeight × their defence): Base × 2r/(1+r), plus
+             AllyPushBonus when an ally pushes them. Its Army is wanted ArmyLeadSeconds ahead; a base unseen for
+             KnowFreshSeconds is scouted again; each objective is worth the ambition × its Worth (Destroy base 1). -->
+        <Eliminate><Base>1.5</Base><DefenceWeight>1</DefenceWeight><AllyPushBonus>0.5</AllyPushBonus><ArmyLeadSeconds>150</ArmyLeadSeconds><KnowFreshSeconds>120</KnowFreshSeconds><ArmyWorth>1</ArmyWorth><KnowWorth>0.6</KnowWorth><StrikeWorth>0.5</StrikeWorth><BreachWorth>0.8</BreachWorth></Eliminate>
+        <!-- Base + ThreatWeight × top lane threat (enemy strength near a lane, over ThreatMin = 3 × a Scout's worth, over its
+             own) + ForecastWeight × trusted forecast / own strength + LossWeight × worth lost in the last RecoverSeconds /
+             worth. A lane over HoldThreat is held; its Army is the threat × DefendMargin; a Defend is worth DefendValue. -->
+        <Survive><Base>0.6</Base><ThreatWeight>1</ThreatWeight><ForecastWeight>1</ForecastWeight><LossWeight>1</LossWeight><ThreatMin>90</ThreatMin><HoldThreat>0.25</HoldThreat><DefendMargin>1.2</DefendMargin><DefendValue>100</DefendValue><RecoverSeconds>90</RecoverSeconds></Survive>
+        <!-- Base × income short of IncomeWant (At0 + PerMinute × minutes) + BankWeight × bank / (bank + BankRef) (half of
+             BankWeight at BankRef, never over it); the best ExpandCandidates regions are proposed. -->
+        <Prosper><Base>1</Base><IncomeWantAt0>20</IncomeWantAt0><IncomeWantPerMinute>60</IncomeWantPerMinute><BankWeight>0.5</BankWeight><BankRef>5000</BankRef><ExpandCandidates>3</ExpandCandidates></Prosper>
+        <!-- Per ally: AllyAttacked × its worth threatened / its worth + AllyPush for a push it could join. -->
+        <Support><AllyAttacked>1.5</AllyAttacked><AllyPush>0.8</AllyPush></Support>
       </Ambitions>
-      <Methods>                                <!-- method weights by name: <Method name="TakeRegion.Full">1</Method>; every method once, and only those -->
-        <Method name="TakeRegion.Full">1</Method>      <!-- claim Builders, Miner, turret on the lane plot, wall line, Radar; x (1 + threat at the region) -->
-        <Method name="TakeRegion.Quick">1</Method>     <!-- claim Builders, Miner only; x (1 + share the bank is under BankHigh) -->
-        <Method name="TakeRegion.Forward">1</Method>   <!-- Full plus a producer; only with the bank over BankHigh and under MaxForwardBases -->
-        <Method name="HoldLane.Turrets">1</Method>     <!-- a turret on each free turret plot of the lane, at once -->
-        <Method name="HoldLane.Wall">1</Method>        <!-- the lane's wall line and a turret; lanes up to MaxWallSpan -->
-        <Method name="HoldLane.Guard">1</Method>       <!-- a force of the lane threat x DefendMargin posted at the lane -->
-        <Method name="Army.Produce">1</Method>         <!-- the counter makeup of the strength wanted, from the producers it has -->
-        <Method name="Army.ExpandProduction">1</Method> <!-- a new producer first; only when its producers can't reach the strength by the deadline -->
-        <Method name="Capability.Tech">1</Method>      <!-- the capability's producer (Radar for Vision) and its first units -->
-        <Method name="Know.Scout">1</Method>           <!-- a Scout sent to the area -->
-        <Method name="Know.Radar">1</Method>           <!-- a Radar on a plot of a held region that sees the area -->
-        <Method name="Know.Probe">1</Method>           <!-- a small force walks there and back -->
-        <Method name="Strike.Raid">1</Method>          <!-- fast units strike the target from a staging point and come home -->
-        <Method name="Strike.Post">1</Method>          <!-- a force posted at the target region's choke for PostSeconds -->
-        <Method name="DestroyBase.Timing">1</Method>   <!-- the Army to strength, form, gather at the staging point, attack the HQ then the rest -->
-        <Method name="DestroyBase.Siege">1</Method>    <!-- a Breach capability first, then Timing with the walls in the way attacked; only when walls block the way -->
-        <Method name="DestroyBase.Starve">1</Method>   <!-- strike each known expansion first, then Timing; x 2 x the share of their Miners outside their base -->
-        <Method name="DestroyBase.Joint">1</Method>    <!-- wait for an allied push, then Timing from its gathering point; x (1 + AllyPushBonus) -->
-        <Method name="Defend.Hold">1</Method>          <!-- the guard and turrets hold until the attack is beaten; x (local defence / need, at most 1) -->
-        <Method name="Defend.Respond">1</Method>       <!-- a response force of the threat x DefendMargin; x (strength it can gather in 10 reactions / need, at most 1) -->
-        <Method name="Defend.Recall">1</Method>        <!-- the main force comes home; only when a response can't be gathered in time -->
+      <Methods>  <!-- method weights by name; every method once, and only those -->
+        <Method name="TakeRegion.Full">1</Method>           <!-- claim Builders, Miner, turret on the lane plot, wall line, Radar; × (1 + threat at the region) -->
+        <Method name="TakeRegion.Quick">1</Method>          <!-- claim Builders, Miner only; × (1 + share the bank is under BankHigh) -->
+        <Method name="TakeRegion.Forward">1</Method>        <!-- Full plus a producer; only with the bank over BankHigh and under MaxForwardBases -->
+        <Method name="HoldLane.Turrets">1</Method>          <!-- a turret on each free turret plot of the lane, at once -->
+        <Method name="HoldLane.Wall">1</Method>             <!-- the lane's wall line and a turret; lanes up to MaxWallSpan -->
+        <Method name="HoldLane.Guard">1</Method>            <!-- a force of the lane threat × DefendMargin posted at the lane -->
+        <Method name="Army.Produce">1</Method>              <!-- the counter makeup of the strength wanted, from the producers it has -->
+        <Method name="Army.ExpandProduction">1</Method>     <!-- a new producer first; only when its producers can't reach the strength by the deadline -->
+        <Method name="Capability.Tech">1</Method>           <!-- the capability's producer (Radar for Vision) and its first units -->
+        <Method name="Know.Scout">1</Method>                <!-- a Scout sent to the area -->
+        <Method name="Know.Radar">1</Method>                <!-- a Radar on a plot of a held region that sees the area -->
+        <Method name="Know.Probe">1</Method>                <!-- a small force walks there and back -->
+        <Method name="Strike.Raid">1</Method>               <!-- fast units strike the target from a staging point and come home -->
+        <Method name="Strike.Post">1</Method>               <!-- a force posted at the target region's choke for PostSeconds -->
+        <Method name="DestroyBase.Timing">1</Method>        <!-- the Army to strength, form, gather at the staging point, attack the HQ then the rest -->
+        <Method name="DestroyBase.Siege">1</Method>         <!-- a Breach capability first, then Timing with the walls in the way attacked; only when walls block the way -->
+        <Method name="DestroyBase.Starve">1</Method>        <!-- strike each known expansion first, then Timing; × 2 × the share of their Miners outside their base -->
+        <Method name="DestroyBase.Joint">1</Method>         <!-- wait for an allied push, then Timing from its gathering point; × (1 + AllyPushBonus) -->
+        <Method name="Defend.Hold">1</Method>               <!-- the guard and turrets hold until the attack is beaten; × (local defence / need, at most 1) -->
+        <Method name="Defend.Respond">1</Method>            <!-- a response force of the threat × DefendMargin; × (strength it can gather in 10 reactions / need, at most 1) -->
+        <Method name="Defend.Recall">1</Method>             <!-- the main force comes home; only when a response can't be gathered in time -->
       </Methods>
     </Commander>
-    <Layout>  <!-- v0.21 part 2: base layouts -->
-      <CorridorWidth>3</CorridorWidth>         <!-- tiles across a corridor kept free of buildings (base to gems, exits, expansions) -->
-      <DefenceReach>10</DefenceReach>          <!-- a defence plot stands at most this far past its base's buildings -->
-      <PlotFailLimit>2</PlotFailLimit>         <!-- a plot failing its placement check this often is dropped -->
-      <LayoutSeconds>120</LayoutSeconds>       <!-- a layout is redrawn at least this often (perf: 60 was costly with 7 AIs) -->
-      <LayoutTilesPerThink>4096</LayoutTilesPerThink> <!-- most tiles a layout's route search visits -->
+
+    <Layout>  <!-- base layouts -->
+      <CorridorWidth>3</CorridorWidth>                      <!-- tiles across a corridor kept free of buildings (base to gems, exits, expansions) -->
+      <DefenceReach>10</DefenceReach>                       <!-- a defence plot stands at most this far past its base's buildings -->
+      <PlotFailLimit>2</PlotFailLimit>                      <!-- a plot failing its placement check this often is dropped -->
+      <LayoutSeconds>120</LayoutSeconds>                    <!-- a layout is redrawn at least this often (perf: 60 was costly with 7 AIs) -->
+      <LayoutTilesPerThink>4096</LayoutTilesPerThink>       <!-- most tiles a layout's route search visits -->
     </Layout>
-    <Defence>  <!-- v0.21 part 2: alarms, responses, expansion turrets -->
-      <AlarmRadius>12</AlarmRadius>            <!-- an enemy this close to an own building raises an alarm -->
-      <AlarmQuietSeconds>10</AlarmQuietSeconds> <!-- an alarm closes after this long with no enemy seen -->
-      <ResponseAdvantage>1.3</ResponseAdvantage> <!-- a response wants this advantage over the enemy there -->
-      <MainResponseShare>0.5</MainResponseShare> <!-- an enemy over this share of its army is the main army's to meet -->
+
+    <Defence>  <!-- alarms and responses -->
+      <AlarmRadius>12</AlarmRadius>                         <!-- an enemy this close to an own building raises an alarm -->
+      <AlarmQuietSeconds>10</AlarmQuietSeconds>             <!-- an alarm closes after this long with no enemy seen -->
+      <ResponseAdvantage>1.3</ResponseAdvantage>            <!-- a response wants this advantage over the enemy there -->
+      <MainResponseShare>0.5</MainResponseShare>            <!-- an enemy over this share of its army is the main army's to meet -->
     </Defence>
-    <Play>  <!-- plan Task 7: how every AI plays, the same at every difficulty and style (sizes and pacing; behaviour is above) -->
-      <OptionRadius>18</OptionRadius>                  <!-- tiles around a start option counted for gems and open ground -->
-      <OptionGemWeight>1.0</OptionGemWeight>           <!-- score per gem tile there -->
-      <OptionOpenWeight>0.05</OptionOpenWeight>        <!-- score per ground tile there -->
-      <OptionExpansionWeight>40</OptionExpansionWeight> <!-- score per rich field (expansion) in reach, falling to 0 at the reach -->
+
+    <Play>  <!-- sizes and pacing, the same at every difficulty and style -->
+      <!-- Picking a start option. -->
+      <OptionRadius>18</OptionRadius>                       <!-- tiles around a start option counted for gems and open ground -->
+      <OptionGemWeight>1.0</OptionGemWeight>                <!-- score per gem tile there -->
+      <OptionOpenWeight>0.05</OptionOpenWeight>             <!-- score per ground tile there -->
+      <OptionExpansionWeight>40</OptionExpansionWeight>     <!-- score per rich field (expansion) in reach, falling to 0 at OptionExpansionReach -->
       <OptionExpansionReach>140</OptionExpansionReach>
-      <OptionTeammateWeight>0.3</OptionTeammateWeight> <!-- score lost per tile from the nearest teammate's pick -->
-      <ExpansionDistanceScale>120</ExpansionDistanceScale> <!-- v0.17: tiles from home that halve an expansion's score (gem worth over distance) -->
-      <BaseRadius>24</BaseRadius>                      <!-- tiles from the HQ buildings go within -->
-      <BuildingGap>1</BuildingGap>                     <!-- free tiles kept around producers, Radars and Jammers -->
-      <PlacementTriesPerThink>600</PlacementTriesPerThink> <!-- anchors a placement search tries per think; longer searches go on next think -->
-      <PendingSeconds>5</PendingSeconds>               <!-- a placed building's footprint is reserved this long until its view shows it -->
-      <BlockedSeconds>60</BlockedSeconds>              <!-- an anchor where a placement was refused stays out of its search this long -->
-      <SearchRetrySeconds>5</SearchRetrySeconds>       <!-- a request whose search found no spot is searched again after this -->
-      <ReplanSeconds>30</ReplanSeconds>                <!-- defended spots and the gathering point are re-planned this often -->
-      <DefenceSpread>6</DefenceSpread>                 <!-- tiles around a defended spot (its gathering point sits half this behind it) -->
+      <OptionTeammateWeight>0.3</OptionTeammateWeight>      <!-- score lost per tile from the nearest teammate's pick -->
+      <ExpansionDistanceScale>120</ExpansionDistanceScale>  <!-- tiles from home that halve an expansion's score (gem worth over distance) -->
+      <!-- Building. -->
+      <BaseRadius>24</BaseRadius>                           <!-- tiles from the HQ buildings go within -->
+      <BuildingGap>1</BuildingGap>                          <!-- free tiles kept around producers, Radars and Jammers -->
+      <PlacementTriesPerThink>600</PlacementTriesPerThink>  <!-- anchors a placement search tries per think; longer searches go on next think -->
+      <PendingSeconds>5</PendingSeconds>                    <!-- a placed building's footprint is reserved this long until its view shows it -->
+      <BlockedSeconds>60</BlockedSeconds>                   <!-- an anchor where a placement was refused stays out of its search this long -->
+      <SearchRetrySeconds>5</SearchRetrySeconds>            <!-- a request whose search found no spot is searched again after this -->
+      <ReplanSeconds>30</ReplanSeconds>                     <!-- defended spots and the gathering point are re-planned this often -->
+      <DefenceSpread>6</DefenceSpread>                      <!-- tiles around a defended spot (its gathering point sits half this behind it) -->
       <BuildersPerBlueprint>2</BuildersPerBlueprint>
-      <AssignSeconds>4</AssignSeconds>                 <!-- a blueprint, repair or scout target is not re-assigned sooner -->
-      <RepairBelow>0.6</RepairBelow>                   <!-- health share below which a finished building is repaired -->
-      <QueueAhead>4</QueueAhead>                       <!-- units kept queued per producer -->
-      <QueueBatch>10</QueueBatch>                      <!-- units queued at once on an empty army producer it can pay for (a queue step) -->
-      <UpkeepIncomeShare>0.95</UpkeepIncomeShare>      <!-- Normal, Hard: upkeep kept under this share of income ... -->
-      <UpkeepFloorSeconds>3</UpkeepFloorSeconds>        <!-- Normal, Hard: seconds of upkeep always kept in hand -->
-      <UpkeepBankSeconds>60</UpkeepBankSeconds>        <!-- ... unless its balance covers this long of the deficit -->
-      <UpkeepHeadroom>25</UpkeepHeadroom>              <!-- income left over upkeep below which it builds Miners beyond its style's -->
-      <GatherDistance>12</GatherDistance>              <!-- the army gathers this far from the HQ towards the enemy -->
-      <ArmyRadius>14</ArmyRadius>                      <!-- tiles around an army's centre that count as its fight -->
-      <OrderSeconds>3</OrderSeconds>                   <!-- a group is re-ordered at most this often -->
-      <ReinforceSize>4</ReinforceSize>                 <!-- units gathered at home sent on to an attack -->
-      <DefendRadius>40</DefendRadius>                  <!-- home units within this of the HQ come to defend -->
-      <CounterShift>0.5</CounterShift>                 <!-- share of the mix moved to counters (spec 5.5) -->
-      <BuildingCounterWeight>0.5</BuildingCounterWeight> <!-- Hard: building counters against unit counters -->
-      <BacklineDistance>6</BacklineDistance>           <!-- Hard: Artillery and Snipers stay this far behind the front -->
-      <SpotterLead>4</SpotterLead>                     <!-- v0.20: its spotting Scouts go this far ahead of the front, so the gun line fires to full range -->
-      <BomberClump>3</BomberClump>                     <!-- visible enemies in a bomber's blast that make it detonate -->
-      <BomberChecks>16</BomberChecks>                  <!-- bombers checked for a detonation per think -->
-      <ScoutAfterSeconds>20</ScoutAfterSeconds>        <!-- with no Scout by then, any unit scouts -->
-      <DefenceDistance>3</DefenceDistance>             <!-- tiles past the start region's edge along a lane for a chokepoint defence -->
+      <AssignSeconds>4</AssignSeconds>                      <!-- a blueprint, repair or scout target is not re-assigned sooner -->
+      <RepairBelow>0.6</RepairBelow>                        <!-- health share below which a finished building is repaired -->
+      <StuckBlueprintSeconds>60</StuckBlueprintSeconds>     <!-- a blueprint whose Builder stands at it this long with no progress is cancelled -->
+      <StuckPatch>4</StuckPatch>                            <!-- anchors this far around a blueprint cancelled as unreachable stay out of the search -->
+      <SaturatedSeconds>45</SaturatedSeconds>               <!-- a Miner search with no spot and nothing to explore marks that area full this long -->
+      <DefenceDistance>3</DefenceDistance>                  <!-- tiles past the start region's edge along a lane for a chokepoint defence -->
       <MaxDefendedSpots>2</MaxDefendedSpots>
-      <WallGap>6</WallGap>                             <!-- tiles left open in a chokepoint wall for its own army (2 trapped big armies behind it) -->
-      <RetreatSeconds>15</RetreatSeconds>              <!-- a retreat lasts at most this long -->
-      <TurretStrength>3.0</TurretStrength>             <!-- a Gun turret counts as this many times its cost in a strength estimate -->
-      <StageDistance>18</StageDistance>                <!-- an attack group gathers this far short of its target before it engages ... -->
-      <StageShare>0.7</StageShare>                     <!-- ... until this share of it is there ... -->
-      <StageSeconds>45</StageSeconds>                  <!-- ... or this long has passed since the first got there -->
-      <MarchSeconds>240</MarchSeconds>                 <!-- the staging wait starts after this long marching, even with nobody there -->
-      <ScoutStopSeconds>90</ScoutStopSeconds>          <!-- a scout gives up a route stop it hasn't reached or seen in this long -->
-      <ScoutsFullMapSize>1024</ScoutsFullMapSize>      <!-- a difficulty's Scouts all run on maps this big; smaller maps get fewer, at least one -->
-      <MaxedAttackResources>1500</MaxedAttackResources> <!-- Normal, Hard: no upkeep room for another unit and this much in hand: attack without the strength check -->
-      <StuckBlueprintSeconds>60</StuckBlueprintSeconds> <!-- a blueprint whose Builder stands at it this long with no progress is cancelled -->
-      <MarchSlack>1.5</MarchSlack>                     <!-- the staging wait starts at the latest after the slowest unit's travel time times this -->
-      <RegroupShare>0.5</RegroupShare>                 <!-- a lost fight at the front holding under this share of the group regroups instead of retreating -->
-      <SaturatedSeconds>45</SaturatedSeconds>          <!-- a Miner search with no spot and nothing to explore marks that area full this long -->
-      <StuckPatch>4</StuckPatch>                       <!-- anchors this far around a blueprint cancelled as unreachable stay out of the search -->
-      <StageMinShare>0.35</StageMinShare>               <!-- the staging timer starts a fight only with this share of the group there -->
-      <StragglerRadius>3</StragglerRadius>             <!-- past the march limit, units farther than this many army radii from the stage are let go -->
-      <RetreatLossShare>0.6</RetreatLossShare>        <!-- an attack that lost this share of its worth at a bad trade retreats -->
+      <WallGap>6</WallGap>                                  <!-- tiles left open in a chokepoint wall for its own army (2 trapped big armies behind it) -->
+      <!-- Production and upkeep. -->
+      <QueueAhead>4</QueueAhead>                            <!-- units kept queued per producer -->
+      <QueueBatch>10</QueueBatch>                           <!-- units queued at once on an empty army producer it can pay for (a queue button's step) -->
+      <UpkeepIncomeShare>0.95</UpkeepIncomeShare>           <!-- upkeep kept under this share of income ... -->
+      <UpkeepBankSeconds>60</UpkeepBankSeconds>             <!-- ... unless its balance covers this long of the deficit -->
+      <UpkeepFloorSeconds>3</UpkeepFloorSeconds>            <!-- seconds of upkeep always kept in hand -->
+      <UpkeepHeadroom>25</UpkeepHeadroom>                   <!-- income left over upkeep below which it builds Miners beyond its style's -->
+      <CounterShift>0.5</CounterShift>                      <!-- share of the mix moved to counters -->
+      <BuildingCounterWeight>0.5</BuildingCounterWeight>    <!-- building counters against unit counters -->
+      <!-- The army. -->
+      <GatherDistance>12</GatherDistance>                   <!-- the army gathers this far from the HQ towards the enemy -->
+      <ArmyRadius>14</ArmyRadius>                           <!-- tiles around an army's centre that count as its fight -->
+      <OrderSeconds>3</OrderSeconds>                        <!-- a group is re-ordered at most this often -->
+      <ReinforceSize>4</ReinforceSize>                      <!-- units gathered at home sent on to an attack -->
+      <DefendRadius>40</DefendRadius>                       <!-- home units within this of the HQ come to defend -->
+      <BacklineDistance>6</BacklineDistance>                <!-- Artillery and Snipers stay this far behind the front -->
+      <SpotterLead>4</SpotterLead>                          <!-- its spotting Scouts go this far ahead of the front, so the gun line fires to full range -->
+      <BomberClump>3</BomberClump>                          <!-- visible enemies in a bomber's blast that make it detonate -->
+      <BomberChecks>16</BomberChecks>                       <!-- bombers checked for a detonation per think -->
+      <TurretStrength>3.0</TurretStrength>                  <!-- a Gun turret counts as this many times its cost in a strength estimate -->
+      <MaxedAttackResources>1500</MaxedAttackResources>     <!-- no upkeep room for another unit and this much in hand: attack without the strength check -->
+      <RetreatSeconds>15</RetreatSeconds>                   <!-- a retreat lasts at most this long -->
+      <RetreatLossShare>0.6</RetreatLossShare>              <!-- an attack that lost this share of its worth at a bad trade retreats -->
+      <RegroupShare>0.5</RegroupShare>                      <!-- a lost fight at the front holding under this share of the group regroups instead of retreating -->
+      <!-- Marching and staging an attack. -->
+      <StageDistance>18</StageDistance>                     <!-- an attack group gathers this far short of its target before it engages ... -->
+      <StageShare>0.7</StageShare>                          <!-- ... until this share of it is there ... -->
+      <StageSeconds>45</StageSeconds>                       <!-- ... or this long has passed since the first got there -->
+      <StageMinShare>0.35</StageMinShare>                   <!-- the staging timer starts a fight only with this share of the group there -->
+      <MarchSeconds>240</MarchSeconds>                      <!-- the staging wait starts after this long marching, even with nobody there -->
+      <MarchSlack>1.5</MarchSlack>                          <!-- ... and at the latest after the slowest unit's travel time times this -->
+      <StragglerRadius>3</StragglerRadius>                  <!-- past the march limit, units farther than this many army radii from the stage are let go -->
+      <!-- Scouting. -->
+      <ScoutAfterSeconds>20</ScoutAfterSeconds>             <!-- with no Scout by then, any unit scouts -->
+      <ScoutStopSeconds>90</ScoutStopSeconds>               <!-- a scout gives up a route stop it hasn't reached or seen in this long -->
+      <ScoutsFullMapSize>1024</ScoutsFullMapSize>           <!-- its Scouts all run on maps this big; smaller maps get fewer, at least one -->
     </Play>
-    <Policy>  <!-- AI overhaul: the best play the managers know; every difficulty plays it, at its own speed and with its own mistakes -->
-      <Builders>7</Builders>                         <!-- Builders at its base -->
-      <Peace>WhenLosingOrThirdParty</Peace>  <!-- when it accepts peace (every difficulty) -->
-      <GiftsSurplus>1</GiftsSurplus>  <!-- gifts surplus to teammates (every difficulty) -->
-      <ExtraProducers>20</ExtraProducers>            <!-- most producers beyond its style's while money piles up (the building upkeep share limits them first) -->
-      <IncomePerProducer>90</IncomePerProducer>      <!-- while money piles up but its upkeep has no room for another unit: income per producer it has before it adds another, up to its style's (0: no limit) -->
+
+    <Policy>  <!-- the best play the managers know; every difficulty plays it, at its own speed and with its own mistakes -->
+      <!-- Economy and building. -->
+      <Builders>7</Builders>                                <!-- Builders at its base -->
+      <ExtraProducers>20</ExtraProducers>                   <!-- most producers beyond its style's while money piles up (the building upkeep share limits them first) -->
+      <IncomePerProducer>90</IncomePerProducer>             <!-- while money piles up but upkeep has no room for another unit: income per producer before it adds another, up to its style's (0: no limit) -->
       <UpkeepReserveSeconds>15</UpkeepReserveSeconds>
-      <BuildingUpkeepShare>0.6</BuildingUpkeepShare> <!-- buildings costing upkeep may take this share of its projected income together -->
-      <BankHigh>1500</BankHigh>                      <!-- a balance above this ... -->
-      <BankSeconds>30</BankSeconds>                  <!-- ... this long: it adds production (fills queues, extra producers, expands) -->
-      <EarlyTurrets>1</EarlyTurrets>                 <!-- v0.21.3: no method puts these up (known-issues); only the enemy model reads it: more turrets than this + 1 looks like a Turtle -->
+      <BuildingUpkeepShare>0.6</BuildingUpkeepShare>        <!-- buildings costing upkeep may take this share of its projected income together -->
+      <BankHigh>1500</BankHigh>                             <!-- a balance above this ... -->
+      <BankSeconds>30</BankSeconds>                         <!-- ... this long: it adds production (fills queues, extra producers, expands) -->
+      <EarlyTurrets>1</EarlyTurrets>                        <!-- no method puts these up (known-issues); only the enemy model reads it: more turrets than this + 1 looks like a Turtle -->
       <DefendsChokepoints>1</DefendsChokepoints>
-      <Scouts>3</Scouts>                             <!-- Scouts kept running its route -->
-      <AttackAdvantage>1.3</AttackAdvantage>         <!-- fight-model advantage (Lanchester: strength ratio) to attack; the style scales it -->
-      <RetreatAdvantage>0.4</RetreatAdvantage>       <!-- local advantage below which it retreats -->
-      <Mistakes>  <!-- v0.21.3 §3.2: a kind fires with chance 1 − e^(−Rate × Mistakes); MaxSpread: how far off at most; Seconds: how long at most -->
+      <Scouts>3</Scouts>                                    <!-- Scouts kept running its route -->
+      <EconomyShare>0.5</EconomyShare>                      <!-- share of its actions per minute kept for the economy -->
+      <!-- Diplomacy. -->
+      <Peace>WhenLosingOrThirdParty</Peace>                 <!-- when it accepts peace -->
+      <GiftsSurplus>1</GiftsSurplus>                        <!-- gifts surplus to teammates -->
+      <!-- Fighting. -->
+      <AttackAdvantage>1.3</AttackAdvantage>                <!-- fight-model advantage (Lanchester: strength ratio) to attack; the style scales it -->
+      <RetreatAdvantage>0.4</RetreatAdvantage>              <!-- local advantage below which it retreats -->
+      <Retreats>1</Retreats>
+      <FocusFire>1</FocusFire>                              <!-- units in range attack-move onto the weakest enemy -->
+      <KeepsBacklineBack>1</KeepsBacklineBack>
+      <Spotters>1</Spotters>                                <!-- Scouts kept ahead of its Artillery and Snipers -->
+      <DigsPastWalls>1</DigsPastWalls>
+      <GatherAngle>30</GatherAngle>                         <!-- degrees its gathering point may turn off the line to the enemy -->
+      <HomeGuardShare>0.2</HomeGuardShare>                  <!-- army value kept home after a threat at its base ... -->
+      <HomeGuardSeconds>300</HomeGuardSeconds>              <!-- ... this long after it -->
+      <RaidSize>4</RaidSize>                                <!-- most units in a raid (0: no raids) -->
+      <RaidMinSpeed>6</RaidMinSpeed>                        <!-- slowest raider (Scouts 9, Bombers 8) -->
+      <!-- The fight model. -->
+      <SplashTargets>1.5</SplashTargets>                    <!-- extra targets a splash hit counts against -->
+      <ShellHitShare>0.7</ShellHitShare>                    <!-- share of Artillery shells that land on a moving target (the rest are dodged) -->
+      <RangeWeight>0.3</RangeWeight>                        <!-- damage bonus for a full range's lead -->
+      <BomberFightSeconds>10</BomberFightSeconds>           <!-- a bomber's blast spread over this much fight -->
+      <!-- Targets and learning from trades. -->
+      <HqValue>1500</HqValue>                               <!-- an enemy HQ's worth as a target -->
+      <MinerIncomeValue>150</MinerIncomeValue>              <!-- added to a Miner's worth for the income it denies -->
+      <AvoidSeconds>240</AvoidSeconds>                      <!-- a region where attacks failed GiveUpAttempts times, or whose objective was dropped, is avoided this long -->
+      <BadTrade>0.6</BadTrade>                              <!-- enemy value lost over its own below this: a bad attack (more caution, target avoided) -->
+      <GoodTrade>1.5</GoodTrade>                            <!-- above this: a good one (less caution) -->
+      <CautionUp>1.25</CautionUp>                           <!-- caution (the attack threshold's factor) after a bad trade × this ... -->
+      <CautionDown>0.9</CautionDown>                        <!-- ... after a good one × this ... -->
+      <MinCaution>0.8</MinCaution>                          <!-- ... kept within these -->
+      <MaxCaution>2</MaxCaution>
+      <TurretCounterBoost>2</TurretCounterBoost>            <!-- turrets beat an attack: its counters against turrets weigh this much more -->
+      <!-- Reading the enemy. -->
+      <ModelHalfLife>120</ModelHalfLife>                    <!-- an enemy's remembered unit counts halve this often when not seen again -->
+      <RushUnits>4</RushUnits>                              <!-- this many enemy combat units seen at once ... -->
+      <RushSeconds>240</RushSeconds>                        <!-- ... before this much play: a rusher -->
+      <FastExpandSeconds>360</FastExpandSeconds>            <!-- an enemy expansion before this: an expander -->
+      <!-- Mistakes and variety. A kind fires with chance 1 − e^(−Rate × Mistakes); MaxSpread: how far off at most;
+           Seconds: how long at most. -->
+      <Mistakes>
         <Misjudge><Rate>1.15</Rate><MaxSpread>0.4</MaxSpread></Misjudge>
         <Misread><Rate>1.15</Rate><MaxSpread>0.5</MaxSpread></Misread>
         <Stale><Rate>1.15</Rate><Seconds>60</Seconds></Stale>
@@ -541,219 +806,23 @@
         <Late><Rate>1.15</Rate><Seconds>3</Seconds></Late>
         <Idle><Rate>1.15</Rate><Seconds>5</Seconds></Idle>
       </Mistakes>
-      <SplashTargets>1.5</SplashTargets>             <!-- extra targets a splash hit counts against -->
-      <ShellHitShare>0.7</ShellHitShare>             <!-- v0.20: share of Artillery shells that land on a moving target (the rest are dodged) -->
-      <RangeWeight>0.3</RangeWeight>                 <!-- damage bonus for a full range's lead -->
-      <BomberFightSeconds>10</BomberFightSeconds>    <!-- a bomber's blast spread over this much fight -->
-      <Retreats>1</Retreats>
-      <FocusFire>1</FocusFire>                       <!-- units in range attack-move onto the weakest enemy -->
-      <KeepsBacklineBack>1</KeepsBacklineBack>
-      <Spotters>1</Spotters>                         <!-- v0.20: Scouts kept ahead of its Artillery and Snipers (Normal, Hard; Easy none) -->
-      <DigsPastWalls>1</DigsPastWalls>
-      <HqValue>1500</HqValue>                        <!-- an enemy HQ's worth as a target -->
-      <MinerIncomeValue>150</MinerIncomeValue>       <!-- added to a Miner's worth for the income it denies -->
-      <AvoidSeconds>240</AvoidSeconds>               <!-- a region where attacks failed GiveUpAttempts times, or whose objective was dropped, is avoided this long -->
-      <HomeGuardShare>0.2</HomeGuardShare>           <!-- army value kept home after a threat at its base ... -->
-      <HomeGuardSeconds>300</HomeGuardSeconds>       <!-- ... this long after it -->
-      <RaidSize>4</RaidSize>                         <!-- most units in a raid (0: no raids) -->
-      <RaidMinSpeed>6</RaidMinSpeed>                 <!-- slowest raider (Scouts 9, Suicide bombers 8) -->
-      <BadTrade>0.6</BadTrade>                       <!-- enemy value lost over its own below this: a bad attack (more caution, target avoided) -->
-      <GoodTrade>1.5</GoodTrade>                     <!-- above this: a good one (less caution) -->
-      <CautionUp>1.25</CautionUp>                    <!-- caution (the attack threshold's factor) after a bad trade × this ... -->
-      <CautionDown>0.9</CautionDown>                 <!-- ... after a good one × this ... -->
-      <MinCaution>0.8</MinCaution>                   <!-- ... kept within these -->
-      <MaxCaution>2</MaxCaution>
-      <TurretCounterBoost>2</TurretCounterBoost>     <!-- turrets beat an attack: its counters against turrets weigh this much more -->
-      <ModelHalfLife>120</ModelHalfLife>             <!-- an enemy's remembered unit counts halve this often when not seen again -->
-      <RushUnits>4</RushUnits>                       <!-- this many enemy combat units seen at once ... -->
-      <RushSeconds>240</RushSeconds>                 <!-- ... before this much play: a rusher -->
-      <FastExpandSeconds>360</FastExpandSeconds>     <!-- an enemy expansion before this: an expander -->
-      <SlipSeconds>10</SlipSeconds>                  <!-- a slip of one kind is rolled at most once this often -->
-      <EconomyShare>0.5</EconomyShare>               <!-- share of its actions per minute kept for the economy -->
-      <Variation>0.2</Variation>                     <!-- per match, its style's numbers vary by up to this share -->
-      <GatherAngle>30</GatherAngle>                  <!-- degrees its gathering point may turn off the line to the enemy -->
+      <SlipSeconds>10</SlipSeconds>                         <!-- a slip of one kind is rolled at most once this often -->
+      <Variation>0.2</Variation>                            <!-- per match, its style's numbers vary by up to this share -->
     </Policy>
-    <Counters>  <!-- spec 5.5: units weighted against each enemy unit seen (Normal, Hard) and what each enemy building makes (Hard) -->
-      <Counter seen="Heavy">Sniper:3 Artillery:1 Heavy:1</Counter>  <!-- v0.20: the Sniper is the heavy-killer -->
+
+    <Counters>  <!-- units weighted against each enemy unit seen, and against what each enemy building makes -->
+      <Counter seen="Heavy">Sniper:3 Artillery:1 Heavy:1</Counter>    <!-- the Sniper is the heavy-killer -->
       <Counter seen="Artillery">Scout:1 Tank:2 Bomber:1</Counter>
       <Counter seen="Sniper">Scout:2 Tank:2</Counter>
       <Counter seen="Tank">Flamethrower:3 Heavy:1 Artillery:1</Counter>
       <Counter seen="Scout">Flamethrower:2 Tank:1</Counter>
-      <Counter seen="Flamethrower">Artillery:2 Heavy:1</Counter>  <!-- v0.20: a Sniper does little to light units now -->
-      <Counter seen="Bomber">Tank:2 Flamethrower:2</Counter>  <!-- v0.20: gunfire before the leap; blasts barely touch Bombers -->
+      <Counter seen="Flamethrower">Artillery:2 Heavy:1</Counter>      <!-- a Sniper does little to light units -->
+      <Counter seen="Bomber">Tank:2 Flamethrower:2</Counter>          <!-- gunfire before the leap; blasts barely touch Bombers -->
       <Counter seen="Digger">Tank:2</Counter>
       <Counter building="Barracks">Flamethrower:2 Tank:1</Counter>
       <Counter building="HeavyFactory">Sniper:2 Artillery:2</Counter>
       <Counter building="SiegeWorkshop">Tank:2 Sniper:1</Counter>
-      <Counter building="GunTurret">Artillery:3 Heavy:2</Counter>  <!-- v0.20: Heavies' armour shrugs off its small rounds -->
+      <Counter building="GunTurret">Artillery:3 Heavy:2</Counter>      <!-- Heavies' armour shrugs off its small rounds -->
     </Counters>
   </Ai>
-
-  <!-- Damage multiplier per attacker unit type and target class (LightUnit, HeavyUnit, Building, Wall); 1.0 when missing. target="Unit" is shorthand for both unit classes. -->
-  <DamageTable>
-    <Entry attacker="Tank" target="LightUnit">1</Entry>
-    <Entry attacker="Tank" target="HeavyUnit">1</Entry>
-    <Entry attacker="Tank" target="Building">1</Entry>
-    <Entry attacker="Tank" target="Wall">0.2</Entry>
-    <Entry attacker="Builder" target="LightUnit">0</Entry>
-    <Entry attacker="Builder" target="HeavyUnit">0</Entry>
-    <Entry attacker="Builder" target="Building">0</Entry>
-    <Entry attacker="Builder" target="Wall">0</Entry>
-    <Entry attacker="Digger" target="LightUnit">0.5</Entry>
-    <Entry attacker="Digger" target="HeavyUnit">0.5</Entry>
-    <Entry attacker="Digger" target="Building">3</Entry>
-    <Entry attacker="Digger" target="Wall">6</Entry>
-    <Entry attacker="Scout" target="LightUnit">1</Entry>
-    <Entry attacker="Scout" target="HeavyUnit">0.25</Entry>
-    <Entry attacker="Scout" target="Building">0.25</Entry>
-    <Entry attacker="Scout" target="Wall">0.05</Entry>
-    <Entry attacker="Flamethrower" target="LightUnit">1.5</Entry>
-    <Entry attacker="Flamethrower" target="HeavyUnit">0.5</Entry>
-    <Entry attacker="Flamethrower" target="Building">0.75</Entry>
-    <Entry attacker="Flamethrower" target="Wall">0.1</Entry>
-    <Entry attacker="Heavy" target="LightUnit">1</Entry>
-    <Entry attacker="Heavy" target="HeavyUnit">1.25</Entry>
-    <Entry attacker="Heavy" target="Building">1.5</Entry>
-    <Entry attacker="Heavy" target="Wall">0.5</Entry>
-    <Entry attacker="Artillery" target="LightUnit">1</Entry>
-    <Entry attacker="Artillery" target="HeavyUnit">1</Entry>
-    <Entry attacker="Artillery" target="Building">2</Entry>
-    <Entry attacker="Artillery" target="Wall">1</Entry>
-    <Entry attacker="Sniper" target="LightUnit">0.5</Entry>  <!-- v0.20 -->
-    <Entry attacker="Sniper" target="HeavyUnit">2.0</Entry>
-    <Entry attacker="Sniper" target="Building">0.25</Entry>
-    <Entry attacker="Sniper" target="Wall">0.05</Entry>
-    <Entry attacker="Bomber" target="LightUnit">1</Entry>
-    <Entry attacker="Bomber" target="HeavyUnit">1</Entry>
-    <Entry attacker="Bomber" target="Building">2</Entry>
-    <Entry attacker="Bomber" target="Wall">2</Entry>
-    <!-- v0.13 building attackers, starting values (spec section 2.1) -->
-    <Entry attacker="GunTurret" target="LightUnit">1.5</Entry>
-    <Entry attacker="GunTurret" target="HeavyUnit">1.25</Entry>  <!-- balance 2026-11-09: 0.5, then less a Heavy's armour, let one Heavy kill a turret unharmed -->
-    <Entry attacker="GunTurret" target="Building">0.5</Entry>
-    <Entry attacker="GunTurret" target="Wall">0.25</Entry>
-  </DamageTable>
-
-  <Units>
-    <Unit type="Tank">
-      <Health>100</Health>
-      <Damage>10</Damage>
-      <Range>5.0</Range>
-      <AttackInterval>1.0</AttackInterval>
-      <MoveSpeed>5.0</MoveSpeed>
-      <UpfrontCost>50.0</UpfrontCost>
-      <RunningCost>0.5</RunningCost>
-      <Radius>0.35</Radius>       <!-- collision radius in tiles (v0.3 D2) -->
-      <SizeClass>0</SizeClass>    <!-- pathing size class: 0 small, 1 large -->
-      <Sight>8.0</Sight>          <!-- v0.5: sight radius in tiles -->
-      <Armour>Light</Armour>
-      <BuildSeconds>1.0</BuildSeconds> <!-- v0.12: seconds a producer takes to make one -->
-    </Unit>
-    <Unit type="Builder">
-      <Health>60</Health><Damage>0</Damage><Range>1.0</Range><AttackInterval>1.0</AttackInterval>
-      <MoveSpeed>5.0</MoveSpeed><UpfrontCost>60.0</UpfrontCost><RunningCost>0.5</RunningCost>
-      <Radius>0.35</Radius><SizeClass>0</SizeClass><Sight>6.0</Sight>   <!-- v0.7 -->
-      <Armour>Light</Armour><BuildSeconds>2.0</BuildSeconds>
-    </Unit>
-    <Unit type="Digger">
-      <Health>120</Health><Damage>4</Damage><Range>1.5</Range><AttackInterval>1.0</AttackInterval>
-      <MoveSpeed>4.0</MoveSpeed><UpfrontCost>120.0</UpfrontCost><RunningCost>1.0</RunningCost>
-      <Radius>0.4</Radius><SizeClass>0</SizeClass><Sight>6.0</Sight>    <!-- v0.7 -->
-      <Armour>Light</Armour><BuildSeconds>1.0</BuildSeconds>
-    </Unit>
-    <!-- v0.12 Arsenal: starting numbers from the spec (section 3), to tune in play -->
-    <Unit type="Scout">  <!-- v0.20: the spotter, with the longest sight -->
-      <Health>40</Health><Damage>4</Damage><Range>4.0</Range><AttackInterval>0.5</AttackInterval>
-      <MoveSpeed>9.0</MoveSpeed><UpfrontCost>30.0</UpfrontCost><RunningCost>0.25</RunningCost>
-      <Radius>0.3</Radius><SizeClass>0</SizeClass><Sight>21.0</Sight>  <!-- owner, 2026-11-07: 21, past the Artillery's 18 -->
-      <Armour>Light</Armour><BuildSeconds>0.7</BuildSeconds>
-    </Unit>
-    <Unit type="Flamethrower">
-      <Health>90</Health><Damage>2</Damage><Range>5.5</Range><AttackInterval>0.5</AttackInterval>
-      <MoveSpeed>4.5</MoveSpeed><UpfrontCost>70.0</UpfrontCost><RunningCost>0.5</RunningCost>
-      <Radius>0.35</Radius><SizeClass>0</SizeClass><Sight>6.0</Sight>
-      <Armour>Light</Armour><BuildSeconds>1.5</BuildSeconds>
-      <Splash>2.5</Splash>  <!-- v0.20: every hit, direct or splash, sets the target burning (<Burn>) -->
-    </Unit>
-    <Unit type="Heavy">
-      <Health>450</Health><Damage>30</Damage><Range>5.0</Range><AttackInterval>1.5</AttackInterval>
-      <MoveSpeed>2.5</MoveSpeed><UpfrontCost>200.0</UpfrontCost><RunningCost>2.0</RunningCost>
-      <Radius>0.7</Radius><SizeClass>1</SizeClass><Sight>7.0</Sight>
-      <Armour>Heavy</Armour><BuildSeconds>5.0</BuildSeconds>
-      <FlatArmour>5</FlatArmour><BlastResist>0.5</BlastResist>  <!-- v0.20 -->
-    </Unit>
-    <Unit type="Artillery">
-      <Health>120</Health><Damage>160</Damage><Range>36.0</Range><AttackInterval>15.0</AttackInterval>
-      <MoveSpeed>2.0</MoveSpeed><UpfrontCost>220.0</UpfrontCost><RunningCost>2.5</RunningCost>
-      <Radius>0.7</Radius><SizeClass>1</SizeClass><Sight>18.0</Sight>
-      <Armour>Heavy</Armour><BuildSeconds>6.0</BuildSeconds>
-      <!-- v0.20: shells fly over walls (not rock) and land in a blast of <Damage> over <BlastRadius>; it fires beyond its sight on spotters -->
-      <BlastRadius>3.5</BlastRadius><MinRange>6.0</MinRange><BlastResist>0.25</BlastResist>
-    </Unit>
-    <Unit type="Sniper">
-      <!-- v0.20: a 2×2 heavy-killer that stops and aims (<Sniper><AimSeconds>) before each shot -->
-      <Health>160</Health><Damage>160</Damage><Range>28.0</Range><AttackInterval>5.0</AttackInterval>
-      <MoveSpeed>3.0</MoveSpeed><UpfrontCost>180.0</UpfrontCost><RunningCost>1.0</RunningCost>
-      <Radius>0.7</Radius><SizeClass>1</SizeClass><Sight>12.0</Sight>
-      <Armour>Light</Armour><BuildSeconds>5.0</BuildSeconds>
-      <MinRange>5.0</MinRange>
-    </Unit>
-    <Unit type="Bomber">
-      <!-- v0.20: <Range> is the leap trigger; it shrugs off 99 % of any blast -->
-      <Health>30</Health><Damage>0</Damage><Range>4.0</Range><AttackInterval>1.0</AttackInterval>
-      <MoveSpeed>8.0</MoveSpeed><UpfrontCost>60.0</UpfrontCost><RunningCost>0.25</RunningCost>
-      <Radius>0.3</Radius><SizeClass>0</SizeClass><Sight>6.0</Sight>
-      <Armour>Light</Armour><BuildSeconds>1.0</BuildSeconds>
-      <BlastRadius>2.0</BlastRadius><BlastDamage>150.0</BlastDamage><BlastResist>0.99</BlastResist>
-    </Unit>
-  </Units>
-
-  <Buildings>
-    <Building type="Base">
-      <Health>500</Health>
-      <Width>5</Width>   <!-- 5×5 since v0.8 (owner, 2026-10-11) -->
-      <Height>5</Height>
-      <UpfrontCost>0.0</UpfrontCost>
-      <RunningCost>0.0</RunningCost>
-      <Sight>10.0</Sight>
-    </Building>
-    <Building type="Miner">
-      <Health>50</Health>
-      <Width>1</Width>
-      <Height>1</Height>
-      <UpfrontCost>50.0</UpfrontCost>
-      <RunningCost>0.0</RunningCost>
-      <Sight>4.0</Sight>
-    </Building>
-    <Building type="Barracks">
-      <Health>300</Health>
-      <Width>2</Width>
-      <Height>2</Height>
-      <UpfrontCost>200.0</UpfrontCost>
-      <RunningCost>20.0</RunningCost>
-      <Sight>6.0</Sight>
-    </Building>
-    <Building type="HeavyFactory"> <!-- v0.12 proposal: cost from the approved Figma frames -->
-      <Health>500</Health><Width>3</Width><Height>3</Height><UpfrontCost>400.0</UpfrontCost><RunningCost>30.0</RunningCost><Sight>6.0</Sight>
-    </Building>
-    <Building type="SiegeWorkshop"> <!-- v0.12 proposal -->
-      <Health>300</Health><Width>2</Width><Height>2</Height><UpfrontCost>250.0</UpfrontCost><RunningCost>20.0</RunningCost><Sight>6.0</Sight>
-    </Building>
-    <Building type="Mine"> <!-- v0.20: renamed from the Bomb -->
-      <Health>40</Health><Width>1</Width><Height>1</Height><UpfrontCost>75.0</UpfrontCost><RunningCost>1.0</RunningCost><Sight>0.0</Sight>   <!-- v0.7 -->
-    </Building>
-    <Building type="Radar">
-      <Health>200</Health><Width>2</Width><Height>2</Height><UpfrontCost>250.0</UpfrontCost><RunningCost>5.0</RunningCost><Sight>20.0</Sight>  <!-- v0.7 -->
-    </Building>
-    <!-- v0.13 Bastion: starting values from the spec (section 5), to tune in play -->
-    <Building type="GunTurret"> <!-- attacks like a unit that can't move: Bombers first (v0.20), then units, buildings, walls -->
-      <!-- v0.20: a 2×2 that fires ten shots a second, costs much more and builds very slowly (<BuildSeconds> with one Builder) -->
-      <Health>1000</Health><Width>2</Width><Height>2</Height><UpfrontCost>400.0</UpfrontCost><RunningCost>8.0</RunningCost>
-      <Sight>10.0</Sight><Damage>6</Damage><Range>9.0</Range><AttackInterval>0.1</AttackInterval><BuildSeconds>90</BuildSeconds>
-    </Building>
-    <Building type="Jammer"> <!-- jams Siege/JamRadius for players its owner doesn't share vision with -->
-      <Health>200</Health><Width>2</Width><Height>2</Height><UpfrontCost>200.0</UpfrontCost><RunningCost>6.0</RunningCost>
-      <Sight>6.0</Sight>
-    </Building>
-  </Buildings>
 </GameConfig>

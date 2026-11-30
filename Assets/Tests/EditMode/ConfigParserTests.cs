@@ -24,7 +24,7 @@ public class ConfigParserTests
   <Burn><Dps>6</Dps><Seconds>4</Seconds><LightUnit>1</LightUnit><HeavyUnit>0.5</HeavyUnit><Building>1</Building></Burn>
   <Artillery><ShellSpeed>14</ShellSpeed><LeadAim>1</LeadAim><LeadCapTiles>4</LeadCapTiles><FriendlyDamage>0.25</FriendlyDamage><IncomingSeconds>0.6</IncomingSeconds></Artillery>
   <Sniper><AimSeconds>2</AimSeconds><StillSpeed>0.5</StillSpeed></Sniper>
-  <Effects><MaxFires>512</MaxFires><SmoulderSeconds>8</SmoulderSeconds></Effects>
+  <Effects><MaxFires>512</MaxFires></Effects>
   <MinimapCombat><CellTiles>16</CellTiles><PulseSeconds>1.5</PulseSeconds><QuietSeconds>3</QuietSeconds><Max>32</Max></MinimapCombat>
   <PlacementMinimap><MarkerPixels>8</MarkerPixels></PlacementMinimap>
   <Formation><Spacing>1.2</Spacing><LooseTiles>4</LooseTiles><SlotTiles>12</SlotTiles><LostTiles>20</LostTiles></Formation>
@@ -708,6 +708,14 @@ public class ConfigParserTests
         Assert.That(ValidXml, Does.Contain(from), "the test's anchor");
         ConfigParser.Parse(ReplaceFirst(ValidXml, from, to), errors);
         Assert.That(errors, Has.Some.Contains(expected));
+    }
+
+    /// <summary>Nothing drew the smouldering wreck <c>&lt;Effects&gt;&lt;SmoulderSeconds&gt;</c> timed, so it is refused by name.</summary>
+    [Test]
+    public void SmoulderSecondsIsRefused()
+    {
+        Assert.That(ValidXml, Does.Not.Contain("<SmoulderSeconds>"), "the valid config no longer sets it");
+        BadAiValuesAreErrors("<MaxFires>512</MaxFires>", "<MaxFires>512</MaxFires><SmoulderSeconds>8</SmoulderSeconds>", "<SmoulderSeconds> was removed (nothing read it)");
     }
 
     [Test]

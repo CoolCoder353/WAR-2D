@@ -332,8 +332,6 @@ namespace Config
     {
         /// <summary>Most fires drawn at once, nearest the view's centre first.</summary>
         public int MaxFires;
-        /// <summary>Seconds a burnt wreck smokes.</summary>
-        public float SmoulderSeconds;
     }
 
     /// <summary>Target lines (v0.16).</summary>

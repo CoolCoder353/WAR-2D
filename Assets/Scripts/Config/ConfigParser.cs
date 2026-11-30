@@ -256,7 +256,8 @@ namespace Config
             if (effects != null)
             {
                 config.Effects.MaxFires = Int(effects, "MaxFires", "Effects", errors, min: 0, max: 8192);
-                config.Effects.SmoulderSeconds = Float(effects, "SmoulderSeconds", "Effects", errors, min: 0f, max: 120f);
+                // Nothing drew the smouldering wreck it timed, so a config that still sets it fails loudly.
+                if (effects.SelectSingleNode("SmoulderSeconds") != null) errors.Add("Effects: <SmoulderSeconds> was removed (nothing read it): delete it.");
             }
 
             XmlNode pulses = Require(root, "MinimapCombat", errors);
