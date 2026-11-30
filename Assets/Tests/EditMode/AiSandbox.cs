@@ -535,11 +535,18 @@ public sealed class AiSandbox
 
     private void UpdateFog()
     {
-        System.Array.Clear(visible, 0, visible.Length);
-        foreach (AiBuilding b in Buildings)
-            if (b.OwnerId == Ai && (b.Progress >= 100 || b.Type == BuildingType.Base)) Light(Footprint.VisualCenter(b.Anchor, Size(b.Type)), Game.GetBuilding(b.Type).Sight);
-        foreach (AiUnit u in Units) if (u.OwnerId == Ai) Light(u.Position, Game.GetUnit(u.Type).Sight);
+        // Perf (2026-11-30): at Hard's Speed 5 a long test grows to thousands of units, and lighting each of them every think
+        // was most of the test's time. Seeing all lights nothing, and units standing on the same spot with the same sight
+        // (a rally point, a producer's door) light the same cells, so each spot is lit once: the same fog either way.
         if (SeeAll) System.Array.Fill(visible, (byte)1);
+        else
+        {
+            System.Array.Clear(visible, 0, visible.Length);
+            lit.Clear();
+            foreach (AiBuilding b in Buildings)
+                if (b.OwnerId == Ai && (b.Progress >= 100 || b.Type == BuildingType.Base)) LightOnce(Footprint.VisualCenter(b.Anchor, Size(b.Type)), Game.GetBuilding(b.Type).Sight);
+            foreach (AiUnit u in Units) if (u.OwnerId == Ai) LightOnce(u.Position, Game.GetUnit(u.Type).Sight);
+        }
         foreach (int2 t in Blind)
         {
             int2 f = (int2)math.floor(((float2)t + 0.5f) / cell);
@@ -548,18 +555,40 @@ public sealed class AiSandbox
         for (int i = 0; i < visible.Length; i++) if (visible[i] != 0) explored[i] = 1;
     }
 
+    private readonly HashSet<(float2, float)> lit = new HashSet<(float2, float)>();
+
+    private void LightOnce(float2 at, float sight)
+    {
+        if (lit.Add((at, sight))) Light(at, sight);
+    }
+
+    /// <summary>
+    /// Lights the fog cells whose centre is within <paramref name="sight"/> of <paramref name="at"/>. Perf (2026-11-30): a row's
+    /// lit cells are one run (a disc), so each row's run is estimated and its ends settled by the same distance test; the
+    /// cells lit are the same as testing every cell of the square.
+    /// </summary>
     private void Light(float2 at, float sight)
     {
         int r = (int)math.ceil(sight / cell) + 1;
         int2 c = (int2)math.floor(at / cell);
-        for (int y = -r; y <= r; y++)
-            for (int x = -r; x <= r; x++)
-            {
-                int2 f = c + new int2(x, y);
-                if (f.x < 0 || f.y < 0 || f.x >= fogW || f.y >= fogH) continue;
-                if (math.distance(((float2)f + 0.5f) * cell, at) <= sight) visible[f.y * fogW + f.x] = 1;
-            }
+        int minX = math.max(0, c.x - r), maxX = math.min(fogW - 1, c.x + r);
+        if (minX > maxX) return;
+        for (int fy = math.max(0, c.y - r); fy <= math.min(fogH - 1, c.y + r); fy++)
+        {
+            float dy = (fy + 0.5f) * cell - at.y;
+            float half = math.sqrt(math.max(0f, sight * sight - dy * dy));
+            int lo = math.clamp((int)math.ceil((at.x - half) / cell - 0.5f), minX, maxX);
+            int hi = math.clamp((int)math.floor((at.x + half) / cell - 0.5f), minX, maxX);
+            while (lo > minX && Lit(lo - 1, fy, at, sight)) lo--;
+            while (lo <= maxX && lo <= hi + 1 && !Lit(lo, fy, at, sight)) lo++;
+            if (hi < lo - 1) hi = lo - 1;
+            while (hi < maxX && Lit(hi + 1, fy, at, sight)) hi++;
+            while (hi >= lo && !Lit(hi, fy, at, sight)) hi--;
+            for (int fx = lo; fx <= hi; fx++) visible[fy * fogW + fx] = 1;
+        }
     }
+
+    private bool Lit(int fx, int fy, float2 at, float sight) => math.distance(((float2)new int2(fx, fy) + 0.5f) * cell, at) <= sight;
 
     /// <summary>v0.21 part 3 tests: its side sees the whole map (shared vision, a Radar everywhere).</summary>
     public bool SeeAll;
@@ -578,6 +607,13 @@ public sealed class AiSandbox
     public void RevealAll()
     {
         for (int i = 0; i < explored.Length; i++) explored[i] = 1;
+    }
+
+    /// <summary>Updates what its side sees now (the fog from its units and buildings) and fills the view, without a think.</summary>
+    public void UpdateView()
+    {
+        UpdateFog();
+        BuildView();
     }
 
     /// <summary>Fills the AI's view by the client rules.</summary>
