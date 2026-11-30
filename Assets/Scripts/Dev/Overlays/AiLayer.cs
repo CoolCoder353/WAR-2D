@@ -96,7 +96,9 @@ namespace WAR2D.Dev.Overlays
             }
             foreach (AiDebugBlueprint b in s.Blueprints)
             {
-                float2 lo = b.Anchor, hi = b.Anchor + math.max(b.Size, new int2(1, 1));
+                // The blueprint's anchor is its footprint's centre tile (as a plot's), not its lower corner.
+                int2 size = math.max(b.Size, new int2(1, 1));
+                float2 lo = Footprint.Start(b.Anchor, size), hi = lo + size;
                 Box(canvas, lo, hi, ColourOf(b.State));
                 if (b.State == AiBlueprintState.Cancelled) canvas.Line(lo, hi, Red); // crossed out
             }

@@ -40,7 +40,7 @@ namespace WAR2D.Dev.DebugApi
             r.Add("units", DebugRole.Any, "units [owner] [type] [box] [limit=200]: units (server: all; client: what it knows); count is every match, truncated says the list stops at limit", a =>
                 NetworkServer.active ? Units(Require(SettledSnapshot.Current), a) : ClientUnits(a));
             r.Add("unit", DebugRole.Server, "unit id: one unit's full state", a => Unit(Require(SettledSnapshot.Current), DebugArgs.Int(a, "id")));
-            r.Add("buildings", DebugRole.Any, "buildings [owner] [type]: buildings (server: all, with queued = placements waiting for the next tick; client: what it knows)", a => Buildings(a));
+            r.Add("buildings", DebugRole.Any, "buildings [owner] [type]: buildings (server: all, with progress (100 = finished) and queued = placements waiting for the next tick; client: what it knows)", a => Buildings(a));
             r.Add("tiles", DebugRole.Any, "tiles box: ASCII map of a box (. ground, # rock, * gem, B border, W wall, w blueprint)", a =>
             {
                 MapGrid grid = WorldStateManager.Instance?.Map?.Grid ?? throw new DebugError("no map loaded");
@@ -163,7 +163,7 @@ namespace WAR2D.Dev.DebugApi
                 foreach (BuildingView v in views)
                 {
                     if ((owner.HasValue && v.OwnerId != owner.Value) || (type.HasValue && v.Type != type.Value)) continue;
-                    list.Add(new { id = v.Id, owner = v.OwnerId, type = v.Type.ToString(), pos = new[] { (float)v.Anchor.x, v.Anchor.y }, ghost = false });
+                    list.Add(new { id = v.Id, owner = v.OwnerId, type = v.Type.ToString(), pos = new[] { (float)v.Anchor.x, v.Anchor.y }, ghost = false, progress = (int)v.Progress });
                 }
                 return new { count = list.Count, queued = SimContext.Current.Commands.CountOf(SimCommandKind.CreateBuilding), paused = SimContext.Current.Pause.Paused, buildings = list };
             }

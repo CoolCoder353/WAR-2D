@@ -137,7 +137,7 @@ namespace WAR2D.Dev.Overlays
         private void DrawLines(List<(float2 a, float2 b, Color32 c)> lines)
         {
             if (lines.Count == 0) return;
-            if (lineMesh == null) { lineMesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 }; lineMaterial = new Material(Shader.Find("Universal Render Pipeline/2D/Sprite-Unlit-Default")); }
+            if (lineMesh == null) { lineMesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 }; lineMaterial = new Material(Shader.Find("Sprites/Default")) { name = "Overlay lines" }; } // always in builds (the URP sprite shader isn't: a magenta error shader there)
             var v = new Vector3[lines.Count * 2];
             var c = new Color32[lines.Count * 2];
             var idx = new int[lines.Count * 2];

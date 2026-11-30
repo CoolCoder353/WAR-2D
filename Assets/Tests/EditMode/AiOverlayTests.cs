@@ -56,4 +56,25 @@ public class AiOverlayTests
         Assert.That(canvas.Lines.Count, Is.EqualTo(5));
         foreach (var (_, _, c) in canvas.Lines) Assert.That(c, Is.EqualTo(AiLayer.ColourOf(AiBlueprintState.Cancelled)));
     }
+
+    [Test]
+    public void ABlueprintsBoxIsDrawnRoundItsFootprintNotFromItsAnchor()
+    {
+        var s = new AiDebugSnapshot();
+        s.Blueprints.Add(new AiDebugBlueprint { Type = BuildingType.Barracks, Anchor = new int2(10, 10), Size = new int2(2, 2), State = AiBlueprintState.Building });
+        var canvas = new OverlayCanvas();
+        AiLayer.DrawSnapshot(s, canvas);
+        int2 lo = Footprint.Start(new int2(10, 10), new int2(2, 2));
+        float minX = float.MaxValue, minY = float.MaxValue;
+        foreach (var (a, b, _) in canvas.Lines) { minX = math.min(minX, math.min(a.x, b.x)); minY = math.min(minY, math.min(a.y, b.y)); }
+        Assert.That(new float2(minX, minY), Is.EqualTo((float2)lo), "the box's corner is the footprint's (as the building stands), not the anchor");
+    }
+
+    [Test]
+    public void TheOverlayLinesUseAShaderPlayerBuildsInclude()
+    {
+        string src = System.IO.File.ReadAllText("Assets/Scripts/Dev/Overlays/DebugOverlays.cs");
+        Assert.That(src, Does.Not.Contain("Universal Render Pipeline/2D/Sprite-Unlit-Default"),
+            "not in player builds: Shader.Find returns null there and every line draws in the magenta error shader");
+    }
 }
