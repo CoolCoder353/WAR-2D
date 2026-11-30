@@ -4,7 +4,7 @@ Bugs, mismatches and hygiene problems. The first three roadmaps (v0.2 to v0.9, v
 
 ## Owner playtest of the v0.21.4 Development build (2026-12-01, on `release/v0.21-commander`)
 
-An 8-seat match on a 1024 map (7 AIs) with the F10 AI overlay on. All fixed:
+An 8-seat match on a 1024 map (7 AIs) with the F10 AI overlay on. All fixed. Rechecked in the same lobby (seed 1791403891, 8×) on a Development build of `7ee22a45`, sampled through the control API for 19 game minutes: no started blueprint stalled for 3 minutes, none of 161 producers, Radars and Jammers touched another building (all one tile apart), 3 Develop regions dropped for NoMethod in all seven seats, and no error in the log; the overlay draws in its colours. The lanes were checked by test (`PlannerTests`), not measured in the match.
 
 | Item | State |
 | --- | --- |
